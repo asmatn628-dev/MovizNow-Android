@@ -1,0 +1,747 @@
+package com.moviznow.app.ui.components
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.repository.ImdbRatingRepository
+import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.RoleUtils
+import com.moviznow.app.ui.components.details.OttBadge
+
+const val DEFAULT_FALLBACK_POSTER =
+    "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=400&auto=format&fit=crop&q=80"
+
+private val RainbowBrush = Brush.linearGradient(
+    colors = listOf(
+        Color(0xFFFF0000), // #ff0000
+        Color(0xFFEF4444), // #ef4444
+        Color(0xFFF97316), // #f97316
+        Color(0xFFFACC15), // #facc15
+        Color(0xFF4ADE80), // #4ade80
+        Color(0xFF06B6D4), // #06b6d4
+        Color(0xFF3B82F6), // #3b82f6
+        Color(0xFFA855F7)  // #a855f7
+    )
+)
+
+private val OuterGradientBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.Black,
+        Color.White.copy(alpha = 0.20f)
+    )
+)
+
+private val RecentlyOpenedBrush = Brush.linearGradient(
+    listOf(Color(0xFF10B981), Color(0xFF34D399))
+)
+
+private val PosterBottomScrimBrush = Brush.verticalGradient(
+    0.0f to Color.Transparent,
+    0.72f to Color.Transparent,
+    1.0f to Color.Black.copy(alpha = 0.22f)
+)
+
+private val PillShape = RoundedCornerShape(50)
+private val CompactTextStyle = androidx.compose.ui.text.TextStyle(
+    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+)
+
+private val CardInnerShapeNormal = RoundedCornerShape(14.5.dp)
+private val CardInnerShapeSmall = RoundedCornerShape(10.5.dp)
+
+private val WatchedBadgeBg = Color(0xFF059669).copy(alpha = 0.95f)
+private val ImdbBadgeBg = Color.Black.copy(alpha = 0.85f)
+private val ImdbBadgeBorder = Color(0xFFEAB308).copy(alpha = 0.45f)
+private val StarYellow = Color(0xFFFACC15)
+private val DraftBadgeBg = Color(0xFFF59E0B)
+private val ScoBadgeBg = Color(0xFFEC4899)
+private val RestrictedBadgeBg = Color(0xFFE11D48)
+private val MovieTypeBg = Color(0xFF2563EB)
+private val SeriesTypeBg = Color(0xFF9333EA)
+private val WhiteBorder25 = Color.White.copy(alpha = 0.25f)
+private val SeasonBadgeBg = Color(0xFF10B981)
+
+fun buildPosterImageRequest(
+    context: Context,
+    posterUrl: String,
+    isSmall: Boolean = false
+): ImageRequest {
+    val cleanUrl = posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
+    val targetW = if (isSmall) 260 else 340
+    val targetH = if (isSmall) 390 else 510
+    val cacheKey = "${cleanUrl}_${targetW}x${targetH}"
+    return ImageRequest.Builder(context.applicationContext)
+        .data(cleanUrl)
+        .size(targetW, targetH)
+        .precision(Precision.INEXACT)
+        .memoryCacheKey(cacheKey)
+        .placeholderMemoryCacheKey(cacheKey)
+        .diskCacheKey(cleanUrl)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .allowHardware(true)
+        .allowRgb565(true)
+        .crossfade(120)
+        .build()
+}
+
+fun getOttColor(ott: String): Pair<Color, Color> {
+    val cfg = ContentFormatters.getOttBadgeConfig(ott)
+    if (cfg != null) {
+        return Pair(Color(cfg.primaryColorHex), Color(cfg.textColorHex))
+    }
+    return Pair(Color(0xFF1E293B), Color.White)
+}
+
+fun getQualityPillColors(qualityLabel: String, qualityColorHex: String): Pair<Color, Color> {
+    val resolvedHex = qualityColorHex.trim().ifEmpty {
+        val qLower = qualityLabel.lowercase()
+        when {
+            qLower.contains("v2") || qLower.contains("hdtv") -> "#10b981"
+            qLower.contains("hdtc") || qLower.contains("predvd") || qLower.contains("cam") || qLower.contains("ts") -> "#ff0000"
+            qLower.contains("web") || qLower.contains("bluray") || qLower.contains("hdrip") || qLower.contains("4k") -> "#00ff00"
+            else -> "#10b981"
+        }
+    }
+    val bgColor = try {
+        Color(android.graphics.Color.parseColor(resolvedHex))
+    } catch (_: Exception) {
+        Color(0xFF10B981)
+    }
+    // Use black text on ultra-bright neon green (#00ff00) for crisp legibility, white text on darker/red pills
+    val luminance = (0.299f * bgColor.red + 0.587f * bgColor.green + 0.114f * bgColor.blue)
+    val textColor = if (luminance > 0.56f) Color(0xFF09090B) else Color.White
+    return bgColor to textColor
+}
+
+@Composable
+fun ContentCard(
+    content: ContentItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    userProfile: UserProfile? = null,
+    selectedYear: String? = null,
+    isSmall: Boolean = false,
+    fillWidth: Boolean = false,
+    isFavorite: Boolean = false,
+    isWatchLater: Boolean = false,
+    isWatched: Boolean = false,
+    isRecentlyOpened: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+    onToggleWatchLater: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val cardWidth: Dp = if (fillWidth) Dp.Unspecified else if (isSmall) 118.dp else 142.dp
+
+    // O(1) preloaded RAM lookup for cached IMDb rating & OTT platform ONLY when missing from content
+    val cachedImdb = remember(content.id, content.rating, content.ottPlatform) {
+        val hasRating = content.rating.isNotBlank() && content.rating != "0" && content.rating != "0.0" && content.rating != "N/A"
+        if (hasRating && content.ottPlatform.isNotBlank()) null
+        else ImdbRatingRepository.getCachedRating(context, content.id)
+    }
+
+    // Calculate access & role status matching web
+    val isOwnerOrAdmin = remember(userProfile?.role, userProfile?.email) {
+        val role = userProfile?.role?.lowercase()?.trim() ?: ""
+        val email = userProfile?.email?.lowercase()?.trim() ?: ""
+        role == "owner" || role == "admin" || RoleUtils.isWhitelistedAdminEmail(email) || RoleUtils.canManageContent(userProfile, email)
+    }
+
+    val canPlay = remember(
+        userProfile?.uid,
+        userProfile?.role,
+        userProfile?.status,
+        userProfile?.expiryDate,
+        userProfile?.assignedContent,
+        content.id,
+        content.isFree,
+        content.status,
+        isOwnerOrAdmin
+    ) {
+        if (isOwnerOrAdmin) true else RoleUtils.canUserStreamContent(userProfile, content)
+    }
+    val isLocked = !canPlay
+    val isPending = userProfile?.effectiveStatus.equals("pending", ignoreCase = true) && !isOwnerOrAdmin
+    val canSeeDraft = remember(userProfile?.role, isOwnerOrAdmin) {
+        isOwnerOrAdmin || RoleUtils.canViewDrafts(userProfile)
+    }
+
+    // Watched state: O(1) from precomputed watchedSet
+    val effectiveIsWatched = isWatched
+
+    // Matching season badge: ONLY displayed when selectedYear filter matches a season (matching web ContentCard.tsx)
+    val matchingSeasonBadgeText = remember(content.id, selectedYear) {
+        if (selectedYear.isNullOrBlank() || !content.type.equals("series", ignoreCase = true) || content.seasons.isEmpty()) {
+            null
+        } else {
+            val matched = content.seasons.firstOrNull { it.year?.toString() == selectedYear }
+            matched?.let { "S${it.seasonNumber}" }
+        }
+    }
+
+    // Pre-memoized text fields per content.id to eliminate allocations during scroll frames
+    val formattedTitle = remember(content.id, content.title, content.secondTitle, content.seasons.size) {
+        ContentFormatters.formatContentTitle(content)
+    }
+
+    val formattedRuntime = remember(content.id, content.runtime) {
+        if (content.runtime.isNotBlank()) ContentFormatters.formatRuntime(content.runtime) else ""
+    }
+
+    val genresText = remember(content.id, content.genres) {
+        if (content.genres.isNotEmpty()) content.genres.joinToString(", ") else ""
+    }
+
+    val languagesText = remember(content.id, content.languages) {
+        if (content.languages.isNotEmpty()) content.languages.joinToString(", ") else ""
+    }
+
+    val qualityLabel = remember(content.id, content.quality, content.movieLinks.size) {
+        content.quality.takeIf { it.isNotBlank() }
+            ?: if (content.movieLinks.any { it.name.contains("4K", true) || it.name.contains("2160p", true) }) "4K" else null
+    }
+
+    val cleanRating = remember(content.rating, cachedImdb?.rating) {
+        val raw = content.rating.takeIf { it.isNotBlank() && it != "0" && it != "0.0" && it != "N/A" }
+            ?: cachedImdb?.rating.orEmpty()
+        raw.replace("/10", "").trim()
+    }
+
+    val effectiveOttPlatform = remember(content.ottPlatform, cachedImdb?.ottPlatform) {
+        content.ottPlatform.takeIf { it.isNotBlank() } ?: cachedImdb?.ottPlatform.orEmpty()
+    }
+
+    val posterUrl = remember(content.posterUrl) {
+        content.posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
+    }
+
+    val imageRequest = remember(posterUrl, isSmall) {
+        buildPosterImageRequest(context, posterUrl, isSmall)
+    }
+
+    val innerShape = if (isSmall) CardInnerShapeSmall else CardInnerShapeNormal
+    val outerBorderBrush = if (isRecentlyOpened) RecentlyOpenedBrush else OuterGradientBrush
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val outerRadiusDp = if (isSmall) 12.dp else 16.dp
+    val rainbowRadiusDp = if (isSmall) 11.5.dp else 15.5.dp
+    val innerRadiusDp = if (isSmall) 10.5.dp else 14.5.dp
+
+    // Outer wrapper drawn in one cached pass (0.5dp outer hairline -> 1dp rainbow -> 0.5dp black gap -> surface fill)
+    Box(
+        modifier = modifier
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(cardWidth))
+            .drawWithCache {
+                val outerCorner = CornerRadius(outerRadiusDp.toPx(), outerRadiusDp.toPx())
+                val rainbowCorner = CornerRadius(rainbowRadiusDp.toPx(), rainbowRadiusDp.toPx())
+                val innerCorner = CornerRadius(innerRadiusDp.toPx(), innerRadiusDp.toPx())
+                val inset1 = 0.5.dp.toPx()
+                val inset2 = 1.5.dp.toPx()
+                val inset3 = 2.dp.toPx()
+                onDrawBehind {
+                    drawRoundRect(
+                        brush = outerBorderBrush,
+                        cornerRadius = outerCorner
+                    )
+                    drawRoundRect(
+                        brush = RainbowBrush,
+                        topLeft = Offset(inset1, inset1),
+                        size = Size(size.width - inset1 * 2f, size.height - inset1 * 2f),
+                        cornerRadius = rainbowCorner
+                    )
+                    drawRoundRect(
+                        color = Color.Black,
+                        topLeft = Offset(inset2, inset2),
+                        size = Size(size.width - inset2 * 2f, size.height - inset2 * 2f),
+                        cornerRadius = innerCorner
+                    )
+                    drawRoundRect(
+                        color = surfaceColor,
+                        topLeft = Offset(inset3, inset3),
+                        size = Size(size.width - inset3 * 2f, size.height - inset3 * 2f),
+                        cornerRadius = innerCorner
+                    )
+                }
+            }
+            .padding(2.dp)
+            .clip(innerShape)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            // Poster Container (aspect-[2/3])
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = content.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Ultra-light edge protection only at bottom for action icons, keeping poster bright & vivid
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PosterBottomScrimBrush)
+                )
+
+                // TOP-LEFT BADGES: Watched, IMDb Rating, Draft, SCO, Pending/Restricted Lock
+                val pillShape = PillShape
+                val compactTextStyle = CompactTextStyle
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(if (isSmall) 5.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.5.dp),
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    // 1. Watched Badge
+                    if (effectiveIsWatched) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(WatchedBadgeBg, pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 5.5.dp else 6.5.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier.wrapContentSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Watched",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (isSmall) 8.dp else 9.dp)
+                                )
+                                Text(
+                                    text = "WATCHED",
+                                    color = Color.White,
+                                    fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.2.sp,
+                                    maxLines = 1,
+                                    style = compactTextStyle
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. IMDb Rating Pill
+                    if (cleanRating.isNotBlank() && cleanRating != "0" && cleanRating != "0.0" && cleanRating != "N/A") {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(ImdbBadgeBg, pillShape)
+                                .border(0.8.dp, ImdbBadgeBorder, pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 5.5.dp else 6.5.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier.wrapContentSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = StarYellow,
+                                    modifier = Modifier.size(if (isSmall) 8.5.dp else 10.dp)
+                                )
+                                Text(
+                                    text = cleanRating,
+                                    color = StarYellow,
+                                    fontSize = if (isSmall) 8.sp else 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    style = compactTextStyle
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Draft Badge
+                    if (content.status.equals("draft", ignoreCase = true) && canSeeDraft) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(DraftBadgeBg, pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 5.5.dp else 6.5.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "DRAFT",
+                                color = Color.White,
+                                fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                style = compactTextStyle
+                            )
+                        }
+                    }
+
+                    // 4. Selected Content Only (SCO) Badge
+                    if (content.status.equals("selected_content", ignoreCase = true) && canSeeDraft) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(ScoBadgeBg, pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 5.5.dp else 6.5.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier.wrapContentSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (isSmall) 7.5.dp else 8.5.dp)
+                                )
+                                Text(
+                                    text = "SCO",
+                                    color = Color.White,
+                                    fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    style = compactTextStyle
+                                )
+                            }
+                        }
+                    }
+
+                    // 5. Pending / Restricted Lock Badge
+                    if (isLocked) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(if (isPending) DraftBadgeBg else RestrictedBadgeBg, pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 5.5.dp else 6.5.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier.wrapContentSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (isPending) Color.Black else Color.White,
+                                    modifier = Modifier.size(if (isSmall) 7.5.dp else 8.5.dp)
+                                )
+                                Text(
+                                    text = if (isPending) "PENDING" else "RESTRICTED",
+                                    color = if (isPending) Color.Black else Color.White,
+                                    fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    style = compactTextStyle
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // TOP-RIGHT BADGES: Type, OTT Platform, Quality, Matching Season (Perfect Chip Bubbles wrapping exact text)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (isSmall) 5.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.5.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    // 1. Content Type Chip Bubble: Movie (Blue-600) vs Series (Purple-600)
+                    val typeBgColor = if (content.type.equals("movie", ignoreCase = true)) MovieTypeBg else SeriesTypeBg
+                    Box(
+                        modifier = Modifier
+                            .wrapContentSize()
+                            .background(typeBgColor, pillShape)
+                            .border(0.5.dp, WhiteBorder25, pillShape)
+                            .padding(
+                                horizontal = if (isSmall) 6.dp else 7.dp,
+                                vertical = if (isSmall) 2.dp else 2.5.dp
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = content.type.trim().uppercase(),
+                            color = Color.White,
+                            fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.2.sp,
+                            maxLines = 1,
+                            style = compactTextStyle
+                        )
+                    }
+
+                    // 2. OTT Platform Chip Bubble (Exact label only, no extra icon)
+                    if (effectiveOttPlatform.isNotBlank()) {
+                        OttBadge(
+                            platform = effectiveOttPlatform,
+                            isSmall = true,
+                            showName = true,
+                            showIcon = false
+                        )
+                    }
+
+                    // 3. Quality Chip Bubble (Exact label + exact color from catalog JSON metadata.qualities)
+                    if (!qualityLabel.isNullOrBlank()) {
+                        val (qBgColor, qTextColor) = remember(qualityLabel, content.qualityColor) {
+                            getQualityPillColors(qualityLabel, content.qualityColor)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(qBgColor, pillShape)
+                                .border(0.5.dp, qTextColor.copy(alpha = 0.2f), pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 6.dp else 7.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = qualityLabel.trim(),
+                                color = qTextColor,
+                                fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.2.sp,
+                                maxLines = 1,
+                                style = compactTextStyle
+                            )
+                        }
+                    }
+
+                    // 4. Matching Season Chip Bubble (only when filtering by selectedYear)
+                    if (matchingSeasonBadgeText != null) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(SeasonBadgeBg, pillShape)
+                                .padding(
+                                    horizontal = if (isSmall) 6.dp else 7.dp,
+                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = matchingSeasonBadgeText,
+                                color = Color.White,
+                                fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                style = compactTextStyle
+                            )
+                        }
+                    }
+                }
+
+                // BOTTOM-RIGHT OVERLAY: Compact Favorite & Watch Later Action Icons
+                if (onToggleFavorite != null || onToggleWatchLater != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(if (isSmall) 4.dp else 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (onToggleFavorite != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSmall) 24.dp else 28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isFavorite) SeasonBadgeBg else surfaceColor.copy(alpha = 0.88f))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleFavorite()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                    tint = if (isFavorite) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(if (isSmall) 12.dp else 14.dp)
+                                )
+                            }
+                        }
+
+                        if (onToggleWatchLater != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSmall) 24.dp else 28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isWatchLater) SeasonBadgeBg else surfaceColor.copy(alpha = 0.88f))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleWatchLater()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isWatchLater) Icons.Default.AccessTime else Icons.Default.Schedule,
+                                    contentDescription = if (isWatchLater) "Remove from Watch Later" else "Add to Watch Later",
+                                    tint = if (isWatchLater) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(if (isSmall) 12.dp else 14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card Footer matching web ContentCard.tsx
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(if (isSmall) 7.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                // Title: up to 3 lines on normal cards, 2 lines on small cards
+                Text(
+                    text = formattedTitle,
+                    fontSize = if (isSmall) 11.sp else 13.5.sp,
+                    lineHeight = if (isSmall) 14.sp else 17.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (isSmall) 2 else 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // Year & Runtime row with circular dot separator
+                if (content.year > 0 || formattedRuntime.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 1.dp)
+                    ) {
+                        if (content.year > 0) {
+                            Text(
+                                text = content.year.toString(),
+                                fontSize = if (isSmall) 9.sp else 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (content.year > 0 && formattedRuntime.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.outline)
+                            )
+                        }
+
+                        if (formattedRuntime.isNotBlank()) {
+                            Text(
+                                text = formattedRuntime,
+                                fontSize = if (isSmall) 9.sp else 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Genres & Languages section (hidden when isSmall, separated by top border matching web)
+                if (!isSmall && (genresText.isNotEmpty() || languagesText.isNotEmpty())) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                    )
+
+                    if (genresText.isNotEmpty()) {
+                        Text(
+                            text = genresText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (languagesText.isNotEmpty()) {
+                        Text(
+                            text = languagesText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF10B981),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

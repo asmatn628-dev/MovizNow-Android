@@ -1,0 +1,340 @@
+package com.moviznow.app.ui.components
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import com.moviznow.app.data.context.LanguageManager
+import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.theme.Emerald500
+
+@Composable
+fun OfflineBanner(
+    isOnline: Boolean,
+    userProfile: UserProfile?,
+    hasCache: Boolean,
+    onLoginClick: () -> Unit,
+    onBuyMembershipClick: () -> Unit,
+    onRetryConnection: () -> Unit,
+    languageManager: LanguageManager,
+    modifier: Modifier = Modifier
+) {
+    if (isOnline) return
+
+    val role = userProfile?.role?.lowercase().orEmpty()
+    val isAuthorizedRole = userProfile != null && !userProfile.isGuest &&
+            listOf("vip", "owner", "admin", "manager", "content_manager", "user_manager").contains(role)
+
+    val currentLang by languageManager.currentLanguage.collectAsState()
+    fun t(key: String): String = languageManager.getString(key)
+
+    // Pulsing animation for ambient glow
+    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+
+    if (!isAuthorizedRole) {
+        val isLoggedIn = userProfile != null && !userProfile.isGuest
+
+        AnimatedModalDialog(
+            visible = true,
+            onDismissRequest = {},
+            style = ModalAnimationStyle.FULLSCREEN,
+            backdropColor = Color(0xFF09090B),
+            dismissOnBackdropClick = false,
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF09090B))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    if (!isLoggedIn) {
+                        // Blue Halo for Login Gate
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(110.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(90.dp)
+                                    .scale(pulseScale)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF3B82F6).copy(alpha = 0.2f))
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF3B82F6).copy(alpha = 0.15f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3B82F6).copy(alpha = 0.4f)),
+                                modifier = Modifier.size(80.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Login,
+                                        contentDescription = null,
+                                        tint = Color(0xFF60A5FA),
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Text(
+                            text = t("Login to access offline"),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = t("Please connect to the internet and login to enjoy offline access."),
+                            fontSize = 13.sp,
+                            color = Color(0xFFA1A1AA),
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.widthIn(max = 320.dp)
+                        )
+                        Spacer(modifier = Modifier.height(32.dp))
+
+                        Button(
+                            onClick = onLoginClick,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                        ) {
+                            Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = t("Login to Access"), fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = onRetryConnection,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD4D4D8)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = t("Try Reconnecting"), fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        // Amber Halo for VIP Upgrade Gate
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(110.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(90.dp)
+                                    .scale(pulseScale)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.2f))
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFF59E0B).copy(alpha = 0.15f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
+                                modifier = Modifier.size(80.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFBBF24),
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Text(
+                            text = t("Buy VIP membership to access offline"),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = t("Offline Access is a premium feature exclusive to VIP members. Please connect to the internet and buy a VIP membership to enjoy uninterrupted offline access."),
+                            fontSize = 13.sp,
+                            color = Color(0xFFA1A1AA),
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.widthIn(max = 320.dp)
+                        )
+                        Spacer(modifier = Modifier.height(32.dp))
+
+                        Button(
+                            onClick = onBuyMembershipClick,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                        ) {
+                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = t("Buy VIP Membership"), fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = onRetryConnection,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD4D4D8)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = t("Try Reconnecting"), fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if (!hasCache) {
+        AnimatedModalDialog(
+            visible = true,
+            onDismissRequest = {},
+            style = ModalAnimationStyle.FULLSCREEN,
+            backdropColor = Color(0xFF09090B),
+            dismissOnBackdropClick = false,
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF09090B))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFEF4444).copy(alpha = 0.15f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.3f)),
+                        modifier = Modifier.size(80.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.WifiOff,
+                                contentDescription = null,
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Text(
+                        text = t("No Internet Connection"),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = t("You are currently offline and we don't have any cached data to show you. Please connect to the internet and try again."),
+                        fontSize = 13.sp,
+                        color = Color(0xFFA1A1AA),
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.widthIn(max = 320.dp)
+                    )
+                    Spacer(modifier = Modifier.height(32.dp))
+                    Button(
+                        onClick = onRetryConnection,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                        modifier = Modifier.fillMaxWidth().height(52.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.Black)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = t("Try Again"), fontWeight = FontWeight.Bold, color = Color.Black)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Authorized Role with Cached Catalog: Floating bottom pill
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFFEF4444),
+            shadowElevation = 8.dp,
+            modifier = Modifier.wrapContentSize()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.WifiOff,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = t("Offline Mode"),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}

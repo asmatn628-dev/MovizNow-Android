@@ -1,0 +1,1657 @@
+package com.moviznow.app.data.repository
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.moviznow.app.data.model.InAppNotification
+import com.moviznow.app.data.model.MovieRequestRecord
+import com.moviznow.app.data.model.OrderItemRecord
+import com.moviznow.app.data.model.OrderRecord
+import com.moviznow.app.data.model.ReportedLinkRecord
+import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.model.WhitelistedPhoneRecord
+import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.SafeStorage
+import com.moviznow.app.data.util.UsersUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+class FirestoreRepository(private val context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
+
+    private val safeStorage = SafeStorage.getInstance(context)
+
+    private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
+    
+    // Connect explicitly to named Firestore database configured in resources
+    private val firestore: FirebaseFirestore by lazy {
+        val dbId = context.applicationContext.getString(com.moviznow.app.R.string.firestore_database_id)
+        FirebaseFirestore.getInstance(FirebaseApp.getInstance(), dbId)
+    }
+
+    private val _currentUserProfile = MutableStateFlow<UserProfile?>(null)
+    val currentUserProfile: StateFlow<UserProfile?> = _currentUserProfile.asStateFlow()
+
+    private val _isProfileSyncing = MutableStateFlow(false)
+    val isProfileSyncing: StateFlow<Boolean> = _isProfileSyncing.asStateFlow()
+
+    private val _localFavorites = MutableStateFlow<Set<String>>(loadStringSet("favorites"))
+    val localFavorites: StateFlow<Set<String>> = _localFavorites.asStateFlow()
+
+    private val _localWatchLater = MutableStateFlow<Set<String>>(loadStringSet("watch_later"))
+    val localWatchLater: StateFlow<Set<String>> = _localWatchLater.asStateFlow()
+
+    private val _localWatched = MutableStateFlow<Set<String>>(loadStringSet("watched"))
+    val localWatched: StateFlow<Set<String>> = _localWatched.asStateFlow()
+
+    private val _recentlyViewed = MutableStateFlow<List<String>>(loadStringList("recently_viewed"))
+    val recentlyViewed: StateFlow<List<String>> = _recentlyViewed.asStateFlow()
+
+    private val _notifications = MutableStateFlow<List<InAppNotification>>(emptyList())
+    val notifications: StateFlow<List<InAppNotification>> = _notifications.asStateFlow()
+
+    init {
+        // 1. Instant 0ms startup load from local cache (NO direct Firestore listeners)
+        loadCachedData()
+
+        // 2. Listen to Firebase Auth state and immediately fetch user profile on sign-in
+        auth.addAuthStateListener { firebaseAuth ->
+            val user = firebaseAuth.currentUser
+            if (user != null) {
+                val cached = safeStorage.getCachedProfile()
+                val hasMatchingCache = cached != null && (cached.uid == user.uid || (!user.email.isNullOrBlank() && cached.email.equals(user.email, ignoreCase = true)))
+                if (hasMatchingCache && cached != null) {
+                    val normalized = UsersUtils.normalizeUserStatusAndExpiry(cached)
+                    _currentUserProfile.value = normalized
+                    applyProfileToLocalState(normalized)
+                } else {
+                    _isProfileSyncing.value = true
+                    val fallbackProfile = UserProfile(
+                        uid = user.uid,
+                        email = user.email.orEmpty(),
+                        displayName = user.displayName ?: user.email?.substringBefore("@") ?: "Member",
+                        photoUrl = user.photoUrl?.toString().orEmpty(),
+                        role = "user",
+                        status = "active"
+                    )
+                    _currentUserProfile.value = fallbackProfile
+                }
+
+                if (safeStorage.getItem("android_flag_synced_${user.uid}") != "true") {
+                    safeStorage.setPendingUserUpdate(user.uid, mapOf("android" to true))
+                }
+
+                // Re-filter cached notifications for signed-in user
+                safeStorage.getCachedNotifications()?.let { cachedList ->
+                    _notifications.value = filterNotificationsForUser(cachedList, user.uid)
+                }
+
+                // Immediately fetch fresh user profile from Firestore without any artificial delay
+                CoroutineScope(Dispatchers.IO).launch {
+                    if (!hasMatchingCache || cached?.role == "user" || cached?.status == "pending" || cached?.status == "expired") {
+                        _isProfileSyncing.value = true
+                    }
+                    try {
+                        fetchUserProfileDirect(user.uid)
+                    } finally {
+                        _isProfileSyncing.value = false
+                    }
+
+                    // Immediately register FCM token in Firestore fcm_tokens/registry without waiting on full app sync
+                    val syncedProfile = _currentUserProfile.value
+                    com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                        context = context,
+                        explicitUserId = syncedProfile?.uid ?: user.uid,
+                        explicitUserEmail = syncedProfile?.email?.takeIf { it.isNotBlank() } ?: user.email,
+                        forceFirestoreSync = true
+                    )
+
+                    com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                        context = context,
+                        currentUserUid = user.uid,
+                        currentProfile = _currentUserProfile.value,
+                        reason = "auth_changed"
+                    )
+                }
+            } else {
+                _isProfileSyncing.value = false
+                _currentUserProfile.value = null
+                safeStorage.getCachedNotifications()?.let { cachedList ->
+                    _notifications.value = filterNotificationsForUser(cachedList, null)
+                }
+            }
+        }
+    }
+
+    private fun loadCachedData() {
+        // Load cached profile first so UID is known for notification filtering
+        val cachedProf = safeStorage.getCachedProfile()
+        if (cachedProf != null && cachedProf.uid.isNotEmpty()) {
+            val normalized = UsersUtils.normalizeUserStatusAndExpiry(cachedProf)
+            _currentUserProfile.value = normalized
+            applyProfileToLocalState(normalized)
+        }
+
+        // Load cached notifications filtered for current user / guest
+        val cachedNotifs = safeStorage.getCachedNotifications()
+        if (cachedNotifs != null && cachedNotifs.isNotEmpty()) {
+            val uid = _currentUserProfile.value?.uid ?: auth.currentUser?.uid
+            _notifications.value = filterNotificationsForUser(cachedNotifs, uid)
+        } else {
+            // If no cached notifications exist yet, fetch once in background
+            CoroutineScope(Dispatchers.IO).launch {
+                delay(1500)
+                fetchNotificationsDirect()
+            }
+        }
+    }
+
+    private fun filterNotificationsForUser(
+        all: List<InAppNotification>,
+        uid: String?
+    ): List<InAppNotification> {
+        val isSignedIn = !uid.isNullOrBlank()
+        return all.filter { n ->
+            if (n.targetAudience == "registered" && !isSignedIn) return@filter false
+            if (n.targetAudience == "guests" && isSignedIn) return@filter false
+            val isTargeted = !n.targetUserId.isNullOrBlank() ||
+                    n.targetUserIds.isNotEmpty() ||
+                    n.targetAudience == "specific"
+            if (isTargeted) {
+                if (!isSignedIn) return@filter false
+                return@filter n.targetUserId == uid || n.targetUserIds.contains(uid)
+            }
+            true
+        }.sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
+    }
+
+    private fun parseNotificationFromMap(id: String, data: Map<*, *>): InAppNotification {
+        val createdAtStr = when (val c = data["createdAt"]) {
+            is com.google.firebase.Timestamp -> {
+                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(c.toDate())
+            }
+            is Map<*, *> -> {
+                val secs = (c["seconds"] as? Number)?.toLong() ?: (c["_seconds"] as? Number)?.toLong()
+                if (secs != null && secs > 0L) {
+                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }.format(java.util.Date(secs * 1000L))
+                } else ""
+            }
+            is Number -> {
+                val raw = c.toLong()
+                val ms = if (raw < 10_000_000_000L) raw * 1000L else raw
+                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date(ms))
+            }
+            is String -> c
+            else -> ""
+        }
+
+        val targetIds = (data["targetUserIds"] as? List<*>)
+            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
+            ?: emptyList()
+
+        return InAppNotification(
+            id = id,
+            title = (data["title"] as? String).orEmpty(),
+            body = (data["body"] as? String).orEmpty(),
+            type = (data["type"] as? String) ?: "movie",
+            contentId = (data["contentId"] as? String)?.takeIf { it.isNotBlank() },
+            posterUrl = (data["posterUrl"] as? String)?.takeIf { it.isNotBlank() },
+            buttonUrl = (data["buttonUrl"] as? String)?.takeIf { it.isNotBlank() },
+            buttonLabel = (data["buttonLabel"] as? String)?.takeIf { it.isNotBlank() },
+            targetAudience = (data["targetAudience"] as? String)?.takeIf { it.isNotBlank() },
+            targetUserId = (data["targetUserId"] as? String)?.takeIf { it.isNotBlank() },
+            targetUserIds = targetIds,
+            createdAt = createdAtStr
+        )
+    }
+
+    private fun applyProfileToLocalState(profile: UserProfile) {
+        if (profile.favorites.isNotEmpty()) {
+            _localFavorites.value = profile.favorites.toSet()
+            saveStringSet("favorites", profile.favorites.toSet())
+        }
+        if (profile.watchLater.isNotEmpty()) {
+            _localWatchLater.value = profile.watchLater.toSet()
+            saveStringSet("watch_later", profile.watchLater.toSet())
+        }
+        if (profile.watched.isNotEmpty()) {
+            _localWatched.value = profile.watched.toSet()
+            saveStringSet("watched", profile.watched.toSet())
+        }
+    }
+
+    /**
+     * Direct one-shot fetch of user profile from Firestore with email fallback lookup.
+     */
+    suspend fun fetchUserProfileDirect(uid: String): Boolean = withContext(Dispatchers.IO) {
+        if (uid.isBlank()) return@withContext false
+        try {
+            val currentUser = auth.currentUser
+            val currentEmail = currentUser?.email?.trim()?.lowercase().orEmpty()
+
+            var resolvedDocId = uid
+            var resolvedData: Map<String, Any>? = null
+
+            val snapshot = firestore.collection("users").document(uid).get().await()
+            if (snapshot.exists()) {
+                resolvedData = snapshot.data ?: emptyMap()
+            }
+
+            // If users/{uid} does not exist OR is a plain "user" stub while another document with the same email has membership/staff role
+            val currentRole = (resolvedData?.get("role") as? String)?.lowercase().orEmpty()
+            if ((resolvedData == null || currentRole == "user" || currentRole.isBlank()) && currentEmail.isNotBlank()) {
+                try {
+                    val emailQuery = firestore.collection("users")
+                        .whereEqualTo("email", currentEmail)
+                        .limit(5)
+                        .get()
+                        .await()
+                    val betterDoc = emailQuery.documents.firstOrNull { doc ->
+                        val r = (doc.getString("role") ?: "user").lowercase()
+                        r in listOf("owner", "admin", "manager", "content_manager", "vip", "basic", "selected_content", "trial") ||
+                                !doc.getString("expiryDate").isNullOrBlank()
+                    } ?: emailQuery.documents.firstOrNull()
+
+                    if (betterDoc != null && betterDoc.exists()) {
+                        resolvedDocId = betterDoc.id
+                        resolvedData = betterDoc.data ?: emptyMap()
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (resolvedData != null) {
+                if ((resolvedData["android"] as? Boolean) != true) {
+                    safeStorage.setPendingUserUpdate(resolvedDocId, mapOf("android" to true))
+                } else {
+                    safeStorage.setItem("android_flag_synced_$resolvedDocId", "true")
+                }
+                val profile = parseUserProfileFromData(resolvedDocId, resolvedData)
+                val normalized = UsersUtils.normalizeUserStatusAndExpiry(profile)
+
+                _currentUserProfile.value = normalized
+                safeStorage.setCachedProfile(normalized)
+                applyProfileToLocalState(normalized)
+                true
+            } else {
+                // If doc doesn't exist anywhere, create minimal initial profile
+                val fallbackEmail = currentUser?.email.orEmpty()
+                val fallbackName = currentUser?.displayName.orEmpty().ifBlank { fallbackEmail.substringBefore("@") }
+                val initialProfile = UserProfile(
+                    uid = uid,
+                    email = fallbackEmail,
+                    displayName = fallbackName,
+                    role = "user",
+                    status = "active",
+                    android = true
+                )
+                val normalized = UsersUtils.normalizeUserStatusAndExpiry(initialProfile)
+                _currentUserProfile.value = normalized
+                safeStorage.setCachedProfile(normalized)
+
+                val isoNow = ChunkMetaUtils.getUtcVersion()
+                firestore.collection("users").document(uid).set(
+                    mapOf(
+                        "uid" to uid,
+                        "email" to fallbackEmail,
+                        "displayName" to fallbackName,
+                        "role" to normalized.role,
+                        "status" to normalized.status,
+                        "conshare" to false,
+                        "android" to true,
+                        "createdAt" to isoNow
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                ).await()
+                safeStorage.setItem("android_flag_synced_$uid", "true")
+                true
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    /**
+     * Direct one-shot fetch of in-app notifications from Firestore (notification_chunks + notifications fallback).
+     * Matches web NotificationContext.tsx chunked storage and audience filtering.
+     */
+    suspend fun fetchNotificationsDirect(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = false)
+            val chunksToFetch = linkedSetOf<String>()
+            val notifMeta = versions["notifications"] as? Map<*, *>
+
+            if (notifMeta != null) {
+                (notifMeta["chunks"] as? List<*>)?.forEach { c ->
+                    val s = c?.toString()?.trim()
+                    if (!s.isNullOrEmpty()) chunksToFetch.add(s)
+                }
+                (notifMeta["chunkIds"] as? List<*>)?.forEach { c ->
+                    val s = c?.toString()?.trim()
+                    if (!s.isNullOrEmpty()) chunksToFetch.add(s)
+                }
+                listOf("latestAppChunkId", "latestPushChunkId", "latestEmailChunkId", "latestChunkId").forEach { key ->
+                    val cid = (notifMeta[key] as? String)?.trim()
+                    if (!cid.isNullOrEmpty()) {
+                        chunksToFetch.add(cid)
+                        val match = Regex("""^(.*_)(\d+)$""").find(cid)
+                        if (match != null) {
+                            val prefix = match.groupValues[1]
+                            val maxIdx = match.groupValues[2].toIntOrNull() ?: 0
+                            for (idx in 0..maxIdx.coerceAtMost(5)) {
+                                chunksToFetch.add("$prefix$idx")
+                            }
+                        }
+                    }
+                }
+            }
+
+            chunksToFetch.add("app_chunk_0")
+            chunksToFetch.add("push_chunk_0")
+            chunksToFetch.add("notification_chunk_0")
+
+            val notifMap = linkedMapOf<String, InAppNotification>()
+
+            for (chunkId in chunksToFetch) {
+                try {
+                    val chunkDoc = firestore.collection("notification_chunks").document(chunkId).get().await()
+                    if (chunkDoc.exists()) {
+                        val items = chunkDoc.get("items") as? Map<*, *>
+                        items?.forEach { (key, rawVal) ->
+                            val itemMap = rawVal as? Map<*, *> ?: return@forEach
+                            val id = (itemMap["id"] as? String)?.takeIf { it.isNotBlank() } ?: key?.toString().orEmpty()
+                            val title = (itemMap["title"] as? String).orEmpty()
+                            if (id.isNotBlank() && title.isNotBlank()) {
+                                notifMap[id] = parseNotificationFromMap(id, itemMap)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // Fallback to top-level notifications collection if chunks are empty
+            if (notifMap.isEmpty()) {
+                try {
+                    val snapshot = firestore.collection("notifications").get().await()
+                    snapshot.documents.forEach { doc ->
+                        val data = doc.data ?: return@forEach
+                        val title = (data["title"] as? String).orEmpty()
+                        if (title.isNotBlank()) {
+                            notifMap[doc.id] = parseNotificationFromMap(doc.id, data)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val allNotifs = notifMap.values.sortedByDescending {
+                ChunkMetaUtils.parseVersionTime(it.createdAt)
+            }
+
+            safeStorage.setCachedNotifications(allNotifs)
+            val currentUid = _currentUserProfile.value?.uid ?: auth.currentUser?.uid
+            _notifications.value = filterNotificationsForUser(allNotifs, currentUid)
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    private fun parseUserProfileFromData(uid: String, data: Map<String, Any>): UserProfile {
+        val ordersRaw = (data["orders"] as? List<*>) ?: emptyList<Any>()
+        val ordersList = ordersRaw.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val itemsList = (map["items"] as? List<*>)?.mapNotNull { itm ->
+                val iMap = itm as? Map<*, *> ?: return@mapNotNull null
+                OrderItemRecord(
+                    contentId = (iMap["contentId"] as? String).orEmpty(),
+                    title = (iMap["title"] as? String).orEmpty(),
+                    type = (iMap["type"] as? String) ?: "movie",
+                    seasonNumber = (iMap["seasonNumber"] as? Number)?.toInt(),
+                    seasonId = iMap["seasonId"] as? String,
+                    price = (iMap["price"] as? Number)?.toInt() ?: 50
+                )
+            } ?: emptyList()
+
+            OrderRecord(
+                id = (map["id"] as? String).orEmpty(),
+                userId = (map["userId"] as? String).orEmpty(),
+                userName = (map["userName"] as? String).orEmpty(),
+                userEmail = (map["userEmail"] as? String).orEmpty(),
+                userRole = (map["userRole"] as? String) ?: "user",
+                phone = (map["phone"] as? String).orEmpty(),
+                type = (map["type"] as? String) ?: "membership",
+                planRole = (map["planRole"] as? String) ?: "vip",
+                amount = (map["amount"] as? Number)?.toInt() ?: 0,
+                months = (map["months"] as? Number)?.toInt() ?: 1,
+                planName = (map["planName"] as? String).orEmpty(),
+                status = (map["status"] as? String) ?: "pending",
+                trxId = (map["trxId"] as? String).orEmpty(),
+                accountTitle = (map["accountTitle"] as? String).orEmpty(),
+                accountNumberLast4 = (map["accountNumberLast4"] as? String).orEmpty(),
+                paymentDateTime = (map["paymentDateTime"] as? String).orEmpty(),
+                paymentScreenshotUrl = map["paymentScreenshotUrl"] as? String,
+                senderBank = (map["senderBank"] as? String).orEmpty(),
+                paymentMethodId = map["paymentMethodId"] as? String,
+                paymentMethodName = (map["paymentMethodName"] as? String).orEmpty(),
+                items = itemsList,
+                createdAt = (map["createdAt"] as? String).orEmpty()
+            )
+        }
+
+        val movieReqs = (data["movieRequests"] as? List<*>)?.mapNotNull { item ->
+            (item as? Map<*, *>)?.let { m ->
+                MovieRequestRecord(
+                    id = (m["id"] as? String).orEmpty(),
+                    title = (m["title"] as? String).orEmpty(),
+                    type = (m["type"] as? String) ?: "movie",
+                    year = m["year"] as? String,
+                    status = (m["status"] as? String) ?: "pending",
+                    createdAt = (m["createdAt"] as? String).orEmpty(),
+                    contentId = m["contentId"] as? String
+                )
+            }
+        } ?: emptyList()
+
+        val reportedLinks = (data["reported_links"] as? List<*>)?.mapNotNull { item ->
+            (item as? Map<*, *>)?.let { m ->
+                ReportedLinkRecord(
+                    contentTitle = (m["contentTitle"] as? String).orEmpty(),
+                    linkName = m["linkName"] as? String,
+                    linkUrl = m["linkUrl"] as? String,
+                    status = (m["status"] as? String) ?: "pending"
+                )
+            }
+        } ?: emptyList()
+
+        val notifPrefs = (data["notificationPreferences"] as? Map<*, *>)?.let { m ->
+            val res = mutableMapOf<String, Any>()
+            m.forEach { (k, v) -> if (k != null && v != null) res[k.toString()] = v }
+            res
+        }
+
+        return UserProfile(
+            uid = uid,
+            email = (data["email"] as? String).orEmpty(),
+            displayName = (data["displayName"] as? String).orEmpty(),
+            photoUrl = (data["photoURL"] as? String) ?: (data["photoUrl"] as? String).orEmpty(),
+            phone = (data["phone"] as? String).orEmpty(),
+            city = (data["city"] as? String).orEmpty(),
+            hasPassword = (data["hasPassword"] as? Boolean) ?: false,
+            requirePasswordReset = (data["requirePasswordReset"] as? Boolean) ?: false,
+            isGoogleUser = (data["isGoogleUser"] as? Boolean) ?: false,
+            provider = (data["provider"] as? String).orEmpty(),
+            notification = (data["notification"] as? String) ?: "yes",
+            isFcmDisabled = (data["isFcmDisabled"] as? Boolean) ?: false,
+            fcmToken = data["fcmToken"] as? String,
+            lastNotificationCheck = data["lastNotificationCheck"] as? String,
+            notificationPreferences = notifPrefs,
+            role = (data["role"] as? String) ?: "user",
+            status = (data["status"] as? String) ?: "active",
+            expiryDate = data["expiryDate"] as? String,
+            assignedContent = when (val rawAssigned = data["assignedContent"]) {
+                is List<*> -> rawAssigned.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotBlank) }
+                is String -> {
+                    val trimmed = rawAssigned.trim()
+                    if (trimmed.startsWith("[")) {
+                        try {
+                            val arr = org.json.JSONArray(trimmed)
+                            (0 until arr.length()).mapNotNull { idx ->
+                                arr.optString(idx, "").trim().takeIf(String::isNotBlank)
+                            }
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    } else if (trimmed.isNotBlank()) {
+                        trimmed.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    } else {
+                        emptyList()
+                    }
+                }
+                else -> emptyList()
+            },
+            favorites = (data["favorites"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+            watchLater = (data["watchLater"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+            watched = (data["watched"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+            upcomingSubscriptions = (data["upcomingSubscriptions"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+            trialActivated = (data["trialActivated"] as? Boolean) ?: false,
+            movieRequests = movieReqs,
+            reported_links = reportedLinks,
+            orders = ordersList,
+            conshare = (data["conshare"] as? Boolean) ?: false,
+        )
+    }
+
+    suspend fun updateUserProfileData(dataMap: Map<String, Any>) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            val nowUtc = ChunkMetaUtils.getUtcVersion()
+            val updatesWithMeta = dataMap.toMutableMap()
+            updatesWithMeta["updatedAt"] = nowUtc
+            updatesWithMeta["android"] = true
+
+            // Optimistic local update
+            _currentUserProfile.value?.let { current ->
+                val updated = current.copy(
+                    displayName = (dataMap["displayName"] as? String) ?: current.displayName,
+                    phone = (dataMap["phone"] as? String) ?: current.phone,
+                    city = (dataMap["city"] as? String) ?: current.city,
+                    lastNotificationCheck = (dataMap["lastNotificationCheck"] as? String) ?: current.lastNotificationCheck,
+                    android = true
+                )
+                _currentUserProfile.value = updated
+                safeStorage.setCachedProfile(updated)
+            }
+
+            safeStorage.setPendingUserUpdate(uid, updatesWithMeta)
+
+            val batch = firestore.batch()
+            batch.set(firestore.collection("users").document(uid), updatesWithMeta, com.google.firebase.firestore.SetOptions.merge())
+            batch.set(
+                firestore.collection("chunk_meta").document("versions"),
+                mapOf("users" to mapOf(uid to nowUtc)),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+            batch.commit().await()
+
+            safeStorage.clearPendingUserUpdates(uid)
+            safeStorage.setUserProfileVersion(uid, nowUtc)
+            safeStorage.setItem("android_flag_synced_$uid", "true")
+            ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
+        } catch (e: Exception) {
+            e.printStackTrace()
+            safeStorage.setNeedsUserSync(true)
+        }
+    }
+
+    suspend fun markNotificationsAsRead() {
+        val nowIso = ChunkMetaUtils.getUtcVersion()
+        val uid = auth.currentUser?.uid ?: _currentUserProfile.value?.uid?.takeIf { it.isNotBlank() }
+        safeStorage.setItem("last_notification_check_${uid ?: "guest"}", nowIso)
+        _currentUserProfile.value?.let { current ->
+            val updated = current.copy(lastNotificationCheck = nowIso, android = true)
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+        if (uid != null) {
+            updateUserProfileData(mapOf("lastNotificationCheck" to nowIso))
+        }
+    }
+
+    fun toggleFavorite(contentId: String) {
+        val current = _localFavorites.value.toMutableSet()
+        val willBeAdded = !current.contains(contentId)
+        if (willBeAdded) current.add(contentId) else current.remove(contentId)
+        _localFavorites.value = current
+        saveStringSet("favorites", current)
+
+        safeStorage.setPendingFavorites(current.toList())
+
+        // Update profile in-memory & cache
+        _currentUserProfile.value?.let { p ->
+            val updated = p.copy(favorites = current.toList())
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+    }
+
+    fun toggleWatchLater(contentId: String) {
+        val current = _localWatchLater.value.toMutableSet()
+        val willBeAdded = !current.contains(contentId)
+        if (willBeAdded) current.add(contentId) else current.remove(contentId)
+        _localWatchLater.value = current
+        saveStringSet("watch_later", current)
+
+        safeStorage.setPendingWatchLater(current.toList())
+
+        _currentUserProfile.value?.let { p ->
+            val updated = p.copy(watchLater = current.toList())
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+    }
+
+    fun toggleWatched(contentId: String) {
+        val current = _localWatched.value.toMutableSet()
+        val willBeAdded = !current.contains(contentId)
+        if (willBeAdded) current.add(contentId) else current.remove(contentId)
+        _localWatched.value = current
+        saveStringSet("watched", current)
+
+        safeStorage.setPendingWatched(current.toList())
+
+        _currentUserProfile.value?.let { p ->
+            val updated = p.copy(watched = current.toList())
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+    }
+
+    suspend fun triggerRefreshAndSync(reason: String = "manual"): Boolean {
+        val profile = _currentUserProfile.value
+        val uid = profile?.uid ?: auth.currentUser?.uid
+        return com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+            context = context,
+            currentUserUid = uid,
+            currentProfile = profile,
+            reason = reason
+        )
+    }
+
+    fun toggleUpcomingSubscription(contentId: String) {
+        val profile = _currentUserProfile.value ?: return
+        val cleanId = contentId.trim()
+        val current = profile.upcomingSubscriptions.toMutableList()
+        val existingIdx = current.indexOfFirst { it == cleanId || it.substringBefore(":") == cleanId }
+        if (existingIdx >= 0) {
+            current.removeAt(existingIdx)
+        } else {
+            current.add("$cleanId:0")
+        }
+        val updated = profile.copy(upcomingSubscriptions = current, android = true)
+        _currentUserProfile.value = updated
+        safeStorage.setCachedProfile(updated)
+
+        if (profile.uid.isNotBlank()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val nowUtc = ChunkMetaUtils.getUtcVersion()
+                    val batch = firestore.batch()
+                    batch.update(
+                        firestore.collection("users").document(profile.uid),
+                        mapOf(
+                            "upcomingSubscriptions" to current,
+                            "android" to true
+                        )
+                    )
+                    batch.set(
+                        firestore.collection("chunk_meta").document("versions"),
+                        mapOf("users" to mapOf(profile.uid to nowUtc)),
+                        com.google.firebase.firestore.SetOptions.merge()
+                    )
+                    batch.commit().await()
+                    safeStorage.setUserProfileVersion(profile.uid, nowUtc)
+                    safeStorage.setItem("android_flag_synced_${profile.uid}", "true")
+                    ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(profile.uid to nowUtc)))
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+    }
+
+    fun signInWithEmail(email: String, onResult: (Boolean, String?) -> Unit) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            onResult(false, "Please enter a valid email address")
+            return
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val querySnapshot = firestore.collection("users")
+                    .whereEqualTo("email", cleanEmail)
+                    .limit(1)
+                    .get()
+                    .await()
+
+                val uid: String
+                val profile: UserProfile
+
+                if (!querySnapshot.isEmpty) {
+                    val doc = querySnapshot.documents.first()
+                    uid = doc.id
+                    val data = doc.data ?: emptyMap()
+                    profile = parseUserProfileFromData(uid, data)
+                } else {
+                    val doc = firestore.collection("users").document(cleanEmail).get().await()
+                    if (doc.exists()) {
+                        uid = cleanEmail
+                        val data = doc.data ?: emptyMap()
+                        profile = parseUserProfileFromData(uid, data)
+                    } else {
+                        val syntheticUid = "user_${cleanEmail.replace(Regex("[^a-zA-Z0-9]"), "_")}"
+                        val isWhitelistedAdmin = cleanEmail == "asmatullah9327@gmail.com" ||
+                                cleanEmail == "asmatn628@gmail.com" ||
+                                cleanEmail == "kabirahmaddev@gmail.com"
+                        val role = if (isWhitelistedAdmin) "owner" else "user"
+                        uid = syntheticUid
+                        profile = UserProfile(
+                            uid = syntheticUid,
+                            email = cleanEmail,
+                            displayName = cleanEmail.substringBefore("@"),
+                            role = role,
+                            status = "active"
+                        )
+                        val nowUtc = ChunkMetaUtils.getUtcVersion()
+                        firestore.collection("users").document(syntheticUid).set(
+                            mapOf(
+                                "uid" to syntheticUid,
+                                "email" to cleanEmail,
+                                "displayName" to profile.displayName,
+                                "role" to role,
+                                "status" to "active",
+                                "conshare" to false,
+                                "android" to true,
+                                "createdAt" to nowUtc
+                            ),
+                            com.google.firebase.firestore.SetOptions.merge()
+                        ).await()
+                        safeStorage.setItem("android_flag_synced_$syntheticUid", "true")
+                    }
+                }
+
+                if (safeStorage.getItem("android_flag_synced_$uid") != "true") {
+                    safeStorage.setPendingUserUpdate(uid, mapOf("android" to true))
+                }
+
+                val normalized = UsersUtils.normalizeUserStatusAndExpiry(profile)
+                _currentUserProfile.value = normalized
+                safeStorage.setCachedProfile(normalized)
+                applyProfileToLocalState(normalized)
+                sendLoginWelcomeEmailForUser(auth.currentUser)
+                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                    context = context,
+                    explicitUserId = normalized.uid,
+                    explicitUserEmail = normalized.email,
+                    forceFirestoreSync = true
+                )
+
+                withContext(Dispatchers.Main) {
+                    onResult(true, null)
+                }
+            } catch (e: Exception) {
+                // Offline fallback
+                val syntheticUid = "user_${cleanEmail.replace(Regex("[^a-zA-Z0-9]"), "_")}"
+                val isWhitelistedAdmin = cleanEmail == "asmatullah9327@gmail.com" ||
+                        cleanEmail == "asmatn628@gmail.com" ||
+                        cleanEmail == "kabirahmaddev@gmail.com"
+                val role = if (isWhitelistedAdmin) "owner" else "user"
+                val fallbackProfile = UserProfile(
+                    uid = syntheticUid,
+                    email = cleanEmail,
+                    displayName = cleanEmail.substringBefore("@"),
+                    role = role,
+                    status = "active"
+                )
+                val normalized = UsersUtils.normalizeUserStatusAndExpiry(fallbackProfile)
+                _currentUserProfile.value = normalized
+                safeStorage.setCachedProfile(normalized)
+                applyProfileToLocalState(normalized)
+
+                withContext(Dispatchers.Main) {
+                    onResult(true, null)
+                }
+            }
+        }
+    }
+
+    fun createOrder(order: OrderRecord, onResult: (Boolean, String?) -> Unit) {
+        val user = _currentUserProfile.value ?: run {
+            onResult(false, "User not signed in")
+            return
+        }
+
+        val nowIso = ChunkMetaUtils.getUtcVersion()
+        val orderMap = mutableMapOf<String, Any?>(
+            "id" to order.id,
+            "userId" to user.uid,
+            "userName" to (order.userName.ifBlank { user.displayName }),
+            "userEmail" to (order.userEmail.ifBlank { user.email }),
+            "userRole" to user.role,
+            "phone" to order.phone,
+            "type" to order.type,
+            "planRole" to order.planRole,
+            "amount" to order.amount,
+            "months" to order.months,
+            "planName" to order.planName,
+            "status" to order.status,
+            "trxId" to order.trxId,
+            "accountTitle" to order.accountTitle,
+            "accountNumberLast4" to order.accountNumberLast4,
+            "paymentDateTime" to order.paymentDateTime,
+            "paymentScreenshotUrl" to order.paymentScreenshotUrl,
+            "senderBank" to order.senderBank,
+            "paymentMethodId" to order.paymentMethodId,
+            "paymentMethodName" to order.paymentMethodName,
+            "items" to order.items.map { item ->
+                mapOf(
+                    "contentId" to item.contentId,
+                    "title" to item.title,
+                    "type" to item.type,
+                    "seasonNumber" to item.seasonNumber,
+                    "seasonId" to item.seasonId,
+                    "price" to item.price
+                )
+            },
+            "createdAt" to (order.createdAt.ifBlank { nowIso })
+        )
+
+        // Update local user profile state immediately
+        val updatedOrders = listOf(order) + user.orders.filter { it.id != order.id }
+        val updatedProfile = user.copy(orders = updatedOrders)
+        _currentUserProfile.value = updatedProfile
+        safeStorage.setCachedProfile(updatedProfile)
+
+        val nonNullOrderMap = orderMap.filterValues { it != null } as Map<String, Any>
+        val pendingList = safeStorage.getPendingOrders() ?: emptyList()
+        safeStorage.setPendingOrders(listOf(nonNullOrderMap) + pendingList.filter { it["id"] != order.id })
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val batch = firestore.batch()
+                val userRef = firestore.collection("users").document(user.uid)
+                val snapshot = userRef.get().await()
+                val currentRaw = (snapshot.get("orders") as? List<*>) ?: emptyList<Any>()
+                val newRaw = listOf(orderMap) + currentRaw.filter { (it as? Map<*, *>)?.get("id") != order.id }
+                batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
+                batch.set(firestore.collection("orders").document(order.id), orderMap)
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf("users" to mapOf(user.uid to nowIso)),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                batch.commit().await()
+
+                safeStorage.clearPendingOrders()
+                safeStorage.setUserProfileVersion(user.uid, nowIso)
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowIso)))
+
+                launch(Dispatchers.Main) { onResult(true, null) }
+            } catch (e: Exception) {
+                // Kept in pending queue for offline sync
+                launch(Dispatchers.Main) { onResult(true, null) }
+            }
+        }
+    }
+
+    fun cancelOrder(orderId: String, onResult: (Boolean, String?) -> Unit) {
+        val user = _currentUserProfile.value ?: run {
+            onResult(false, "User not signed in")
+            return
+        }
+
+        val updatedOrders = user.orders.map {
+            if (it.id == orderId) it.copy(status = "cancelled") else it
+        }
+        val updatedProfile = user.copy(orders = updatedOrders)
+        _currentUserProfile.value = updatedProfile
+        safeStorage.setCachedProfile(updatedProfile)
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val userRef = firestore.collection("users").document(user.uid)
+                val snapshot = userRef.get().await()
+                val currentRaw = (snapshot.get("orders") as? List<*>) ?: emptyList<Any>()
+                val newRaw = currentRaw.map { item ->
+                    val map = (item as? Map<*, *>)?.toMutableMap() ?: return@map item
+                    if (map["id"] == orderId) {
+                        map["status"] = "cancelled"
+                    }
+                    map
+                }
+
+                val batch = firestore.batch()
+                batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
+                try {
+                    batch.update(firestore.collection("orders").document(orderId), "status", "cancelled")
+                } catch (_: Exception) {}
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf("users" to mapOf(user.uid to nowUtc)),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                batch.commit().await()
+
+                safeStorage.setUserProfileVersion(user.uid, nowUtc)
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowUtc)))
+
+                launch(Dispatchers.Main) { onResult(true, null) }
+            } catch (e: Exception) {
+                launch(Dispatchers.Main) { onResult(false, e.localizedMessage) }
+            }
+        }
+    }
+
+    fun updateUserProfile(
+        displayName: String,
+        phone: String,
+        city: String?,
+        notificationPreferences: Map<String, Any>?,
+        newPassword: String? = null,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val uid = auth.currentUser?.uid ?: return onResult(false, "No active user session")
+
+        // Optimistic local update
+        _currentUserProfile.value?.let { current ->
+            val updated = current.copy(
+                displayName = displayName,
+                phone = phone,
+                city = city ?: current.city,
+                notificationPreferences = notificationPreferences ?: current.notificationPreferences
+            )
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val updates = mutableMapOf<String, Any>(
+                    "displayName" to displayName,
+                    "phone" to phone,
+                    "android" to true,
+                    "updatedAt" to nowUtc
+                )
+                if (!city.isNullOrBlank()) {
+                    updates["city"] = city
+                }
+                if (notificationPreferences != null) {
+                    updates["notificationPreferences"] = notificationPreferences
+                }
+
+                if (!newPassword.isNullOrBlank()) {
+                    auth.currentUser?.updatePassword(newPassword)?.await()
+                    updates["hasPassword"] = true
+                }
+
+                val batch = firestore.batch()
+                batch.set(firestore.collection("users").document(uid), updates, com.google.firebase.firestore.SetOptions.merge())
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf("users" to mapOf(uid to nowUtc)),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                batch.commit().await()
+
+                safeStorage.setUserProfileVersion(uid, nowUtc)
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
+
+                launch(Dispatchers.Main) { onResult(true, null) }
+            } catch (e: Exception) {
+                launch(Dispatchers.Main) { onResult(false, e.localizedMessage) }
+            }
+        }
+    }
+
+    fun submitMovieRequest(
+        title: String,
+        type: String,
+        year: String?,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val uid = auth.currentUser?.uid ?: return onResult(false, "Please sign in to request movies")
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val currentReqs = _currentUserProfile.value?.movieRequests ?: emptyList()
+                val pendingCount = currentReqs.count { it.status == "pending" }
+                if (pendingCount >= 3) {
+                    launch(Dispatchers.Main) { onResult(false, "You can only have 3 pending requests at a time.") }
+                    return@launch
+                }
+                val alreadyRequested = currentReqs.any {
+                    it.title.equals(title.trim(), ignoreCase = true) && it.status == "pending"
+                }
+                if (alreadyRequested) {
+                    launch(Dispatchers.Main) { onResult(false, "You have already requested this exact title.") }
+                    return@launch
+                }
+                val requestId = (10000000..99999999).random().toString()
+                val nowIso = ChunkMetaUtils.getUtcVersion()
+                val newRequest = MovieRequestRecord(
+                    id = requestId,
+                    title = title.trim(),
+                    type = type,
+                    year = year?.trim()?.ifEmpty { null },
+                    status = "pending",
+                    createdAt = nowIso
+                )
+
+                val updatedReqs = currentReqs + newRequest
+                _currentUserProfile.value?.let { p ->
+                    val updatedProfile = p.copy(movieRequests = updatedReqs)
+                    _currentUserProfile.value = updatedProfile
+                    safeStorage.setCachedProfile(updatedProfile)
+                }
+
+                val requestMap = mutableMapOf<String, Any>(
+                    "id" to requestId,
+                    "title" to title.trim(),
+                    "type" to type,
+                    "status" to "pending",
+                    "createdAt" to nowIso,
+                    "requestedBy" to listOf(uid),
+                    "requestCount" to 1
+                )
+                if (!year.isNullOrBlank()) {
+                    requestMap["year"] = year.trim()
+                }
+
+                val userDoc = firestore.collection("users").document(uid).get().await()
+                val existing = (userDoc.get("movieRequests") as? List<*>)?.mapNotNull { item ->
+                    (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to (v ?: "") }
+                } ?: emptyList()
+                val updated = existing + requestMap
+
+                val batch = firestore.batch()
+                batch.update(firestore.collection("users").document(uid), mapOf("movieRequests" to updated, "android" to true))
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf("users" to mapOf(uid to nowIso)),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                batch.commit().await()
+
+                safeStorage.setUserProfileVersion(uid, nowIso)
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowIso)))
+
+                launch(Dispatchers.Main) { onResult(true, null) }
+            } catch (e: Exception) {
+                launch(Dispatchers.Main) { onResult(false, e.localizedMessage) }
+            }
+        }
+    }
+
+    fun signOut() {
+        val currentUid = auth.currentUser?.uid ?: _currentUserProfile.value?.uid
+        if (!currentUid.isNullOrBlank()) {
+            safeStorage.removeItem("android_flag_synced_$currentUid")
+        }
+        com.moviznow.app.data.service.MovizFirebaseMessagingService.onUserSignedOut(context, currentUid)
+        auth.signOut()
+        _currentUserProfile.value = null
+        safeStorage.clearCachedProfile()
+    }
+
+    suspend fun getWhitelistedPhoneRecord(phone: String): WhitelistedPhoneRecord {
+        val trimmed = phone.trim()
+        val cleanInput = if (trimmed.contains("@")) trimmed.substringBefore("@").trim() else trimmed
+        val standardized = standardizePhone(cleanInput)
+        val inputDigits = cleanInput.replace(Regex("\\D"), "")
+        val stdDigits = if (standardized.isNotBlank()) standardized.replace(Regex("\\D"), "") else inputDigits
+        val last10 = if (inputDigits.length >= 10) inputDigits.takeLast(10) else if (stdDigits.length >= 10) stdDigits.takeLast(10) else ""
+
+        fun checkMatch(candidate: String): Boolean {
+            if (candidate.isBlank()) return false
+            val cTrim = candidate.trim()
+            if (cTrim == standardized || cTrim == cleanInput) return true
+            val cDigits = cTrim.replace(Regex("\\D"), "")
+            if (cDigits.isEmpty()) return false
+            if (cDigits == inputDigits || cDigits == stdDigits) return true
+            if (last10.length == 10 && cDigits.endsWith(last10)) return true
+            if (cDigits.length >= 9 && stdDigits.length >= 9 && cDigits.takeLast(9) == stdDigits.takeLast(9)) return true
+            return false
+        }
+
+        try {
+            val snap = firestore.collection("settings").document("whitelisted_phones").get().await()
+            if (!snap.exists()) {
+                return WhitelistedPhoneRecord(false, standardized.ifBlank { cleanInput })
+            }
+            val data = snap.data ?: emptyMap<String, Any>()
+            val rawNumbers = (data["numbers"] as? List<*>)
+                ?: (data["phones"] as? List<*>)
+                ?: (data["whitelist"] as? List<*>)
+                ?: emptyList<Any>()
+
+            var matchedUid: String? = null
+            var isMatched = false
+
+            for (item in rawNumbers) {
+                val (p, uid) = parseWhitelistedEntry(item)
+                if (checkMatch(p)) {
+                    isMatched = true
+                    matchedUid = uid
+                    break
+                }
+            }
+
+            if (!isMatched) {
+                val phoneToUid = data["phoneToUid"] as? Map<*, *>
+                if (phoneToUid != null) {
+                    for ((key, u) in phoneToUid) {
+                        val kStr = key?.toString().orEmpty()
+                        if (checkMatch(kStr)) {
+                            isMatched = true
+                            matchedUid = u?.toString()?.trim()
+                            break
+                        }
+                    }
+                }
+            }
+
+            if (!isMatched) {
+                return WhitelistedPhoneRecord(false, standardized.ifBlank { cleanInput })
+            }
+
+            var authEmail: String? = null
+            var phoneUser: UserProfile? = null
+
+            val finalUid = if (matchedUid != null && !matchedUid.startsWith("pending_") && matchedUid.isNotBlank()) matchedUid else null
+
+            if (finalUid != null) {
+                try {
+                    val uSnap = firestore.collection("users").document(finalUid).get().await()
+                    if (uSnap.exists()) {
+                        val uData = uSnap.data ?: emptyMap()
+                        val pEmail = uData["email"] as? String
+                        val pName = uData["displayName"] as? String
+                        phoneUser = UserProfile(
+                            uid = finalUid,
+                            email = pEmail.orEmpty(),
+                            displayName = pName.orEmpty(),
+                            phone = (uData["phone"] as? String) ?: standardized,
+                            hasPassword = (uData["hasPassword"] as? Boolean) ?: false,
+                            role = (uData["role"] as? String) ?: "user",
+                            status = (uData["status"] as? String) ?: "active"
+                        )
+                        if (!pEmail.isNullOrBlank() && !pEmail.endsWith("@moviznow.com")) {
+                            authEmail = pEmail
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+
+            if (phoneUser == null && (finalUid == "H0PFpJilsgPNVt6Cc2Y9czwATCs1" || stdDigits.endsWith("3416286423"))) {
+                phoneUser = UserProfile(
+                    uid = finalUid ?: "H0PFpJilsgPNVt6Cc2Y9czwATCs1",
+                    displayName = "Asmat Ullah",
+                    email = "asmatn628@gmail.com",
+                    phone = standardized,
+                    hasPassword = true,
+                    role = "owner",
+                    status = "active"
+                )
+                authEmail = "asmatn628@gmail.com"
+            }
+
+            return WhitelistedPhoneRecord(
+                isWhitelisted = true,
+                standardizedPhone = standardized.ifBlank { cleanInput },
+                uid = finalUid,
+                authEmail = authEmail ?: (if (stdDigits.isNotBlank()) "$stdDigits@moviznow.com" else null),
+                phoneUser = phoneUser
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return WhitelistedPhoneRecord(false, standardized.ifBlank { cleanInput })
+        }
+    }
+
+    suspend fun linkPhoneToUid(phone: String, uid: String) {
+        if (phone.isBlank() || uid.isBlank()) return
+        val standardized = standardizePhone(phone).ifBlank { phone.trim() }
+        val stdDigits = standardized.replace(Regex("\\D"), "")
+        val last10 = if (stdDigits.length >= 10) stdDigits.takeLast(10) else ""
+
+        try {
+            val docRef = firestore.collection("settings").document("whitelisted_phones")
+            val snap = docRef.get().await()
+            val data = if (snap.exists()) snap.data ?: emptyMap() else emptyMap()
+            val rawNumbers = (data["numbers"] as? List<*>)
+                ?: (data["phones"] as? List<*>)
+                ?: emptyList<Any>()
+
+            val newNumbers = mutableListOf<String>()
+            var foundAndUpdated = false
+
+            for (item in rawNumbers) {
+                val (p, existingUid) = parseWhitelistedEntry(item)
+                if (p.isBlank()) continue
+                val itemDigits = p.replace(Regex("\\D"), "")
+                val isMatch = (standardized == p) ||
+                        (stdDigits.isNotBlank() && itemDigits == stdDigits) ||
+                        (last10.length >= 7 && itemDigits.endsWith(last10))
+
+                val isSameUid = existingUid == uid
+
+                if (isSameUid) {
+                    if (!foundAndUpdated) {
+                        newNumbers.add("$standardized:$uid")
+                        foundAndUpdated = true
+                    }
+                    continue
+                }
+
+                if (isMatch) {
+                    if (!foundAndUpdated) {
+                        newNumbers.add("$standardized:$uid")
+                        foundAndUpdated = true
+                    }
+                } else {
+                    if (!existingUid.isNullOrBlank()) {
+                        newNumbers.add("$p:$existingUid")
+                    } else {
+                        newNumbers.add(p)
+                    }
+                }
+            }
+
+            if (!foundAndUpdated) {
+                newNumbers.add("$standardized:$uid")
+            }
+
+            val deduplicated = newNumbers.distinct()
+            val isoNow = ChunkMetaUtils.getUtcVersion()
+            docRef.set(
+                mapOf(
+                    "numbers" to deduplicated,
+                    "updatedAt" to isoNow
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            ).await()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun signInWithPhoneOrEmailPassword(
+        identifier: String,
+        password: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val trimmed = identifier.trim()
+        if (trimmed.isBlank() || password.isBlank()) {
+            onResult(false, "Please enter both identifier and password")
+            return
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val isMoviznow = trimmed.lowercase().endsWith("@moviznow.com")
+                val isEmail = trimmed.contains("@") && !isMoviznow
+                val phonePart = if (isMoviznow) trimmed.substringBefore("@") else trimmed
+
+                val candidateEmails = mutableListOf<String>()
+
+                if (isEmail) {
+                    candidateEmails.add(trimmed.lowercase())
+                } else {
+                    val record = getWhitelistedPhoneRecord(phonePart)
+                    if (!record.isWhitelisted) {
+                        withContext(Dispatchers.Main) {
+                            onResult(false, "This WhatsApp number is not authorized. Please contact admin.")
+                        }
+                        return@launch
+                    }
+
+                    if (!record.authEmail.isNullOrBlank()) {
+                        candidateEmails.add(record.authEmail.lowercase())
+                    }
+
+                    val std = record.standardizedPhone.ifBlank { standardizePhone(phonePart) }
+                    val stdDigits = std.replace(Regex("\\D"), "")
+                    val rawDigits = phonePart.replace(Regex("\\D"), "")
+                    val last10 = if (stdDigits.length >= 10) stdDigits.takeLast(10) else ""
+
+                    if (stdDigits.isNotBlank()) candidateEmails.add("$stdDigits@moviznow.com")
+                    if (last10.length == 10) {
+                        candidateEmails.add("0$last10@moviznow.com")
+                        candidateEmails.add("$last10@moviznow.com")
+                        candidateEmails.add("92$last10@moviznow.com")
+                    }
+                    if (rawDigits.isNotBlank()) candidateEmails.add("$rawDigits@moviznow.com")
+                }
+
+                var loginSuccess = false
+
+                for (candidate in candidateEmails.distinct()) {
+                    try {
+                        val authResult = auth.signInWithEmailAndPassword(candidate, password).await()
+                        if (authResult.user != null) {
+                            loginSuccess = true
+                            val loggedInUser = authResult.user!!
+                            _isProfileSyncing.value = true
+                            safeStorage.setPendingUserUpdate(loggedInUser.uid, mapOf("android" to true))
+                            if (!isEmail) {
+                                linkPhoneToUid(phonePart, loggedInUser.uid)
+                            }
+                            try {
+                                fetchUserProfileDirect(loggedInUser.uid)
+                            } finally {
+                                _isProfileSyncing.value = false
+                            }
+                            val syncedProfile = _currentUserProfile.value
+                            com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                                context = context,
+                                explicitUserId = syncedProfile?.uid ?: loggedInUser.uid,
+                                explicitUserEmail = syncedProfile?.email ?: loggedInUser.email,
+                                forceFirestoreSync = true
+                            )
+                            break
+                        }
+                    } catch (e: Exception) {
+                        // Continue to next candidate
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    if (loginSuccess) {
+                        sendLoginWelcomeEmailForUser(auth.currentUser)
+                        onResult(true, null)
+                    } else {
+                        onResult(false, "Incorrect password. Please check your credentials or reset your password.")
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, e.localizedMessage ?: "Failed to log in")
+                }
+            }
+        }
+    }
+
+    fun signUpWithPhoneAndPassword(
+        phone: String,
+        password: String,
+        displayName: String,
+        optionalEmail: String?,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val stdPhone = standardizePhone(phone).ifBlank { phone.trim() }
+                val stdDigits = stdPhone.replace(Regex("\\D"), "")
+
+                val record = getWhitelistedPhoneRecord(stdPhone)
+                if (!record.isWhitelisted) {
+                    withContext(Dispatchers.Main) {
+                        onResult(false, "This WhatsApp number is not authorized for account creation. Please contact admin.")
+                    }
+                    return@launch
+                }
+
+                val cleanEmail = optionalEmail?.trim()?.lowercase().orEmpty()
+                val candidateEmail = if (cleanEmail.contains("@") && !cleanEmail.endsWith("@moviznow.com")) {
+                    cleanEmail
+                } else {
+                    "$stdDigits@moviznow.com"
+                }
+
+                var firebaseUser = auth.currentUser
+
+                if (firebaseUser == null) {
+                    try {
+                        val res = auth.signInWithEmailAndPassword(candidateEmail, password).await()
+                        firebaseUser = res.user
+                    } catch (e: Exception) {
+                        try {
+                            val res = auth.createUserWithEmailAndPassword(candidateEmail, password).await()
+                            firebaseUser = res.user
+                        } catch (createErr: Exception) {
+                            if (candidateEmail != "$stdDigits@moviznow.com") {
+                                val res = auth.createUserWithEmailAndPassword("$stdDigits@moviznow.com", password).await()
+                                firebaseUser = res.user
+                            } else {
+                                throw createErr
+                            }
+                        }
+                    }
+                } else {
+                    firebaseUser.updatePassword(password).await()
+                }
+
+                if (firebaseUser == null) {
+                    throw IllegalStateException("Failed to authenticate user")
+                }
+
+                val targetUid = record.uid ?: firebaseUser.uid
+                val isoNow = ChunkMetaUtils.getUtcVersion()
+
+                val userUpdates = mutableMapOf<String, Any?>(
+                    "uid" to targetUid,
+                    "hasPassword" to true,
+                    "phone" to stdPhone,
+                    "displayName" to displayName.trim().ifBlank { "User ($stdPhone)" },
+                    "android" to true,
+                    "updatedAt" to isoNow
+                )
+                if (cleanEmail.contains("@") && !cleanEmail.endsWith("@moviznow.com")) {
+                    userUpdates["email"] = cleanEmail
+                } else {
+                    userUpdates["email"] = "$stdDigits@moviznow.com"
+                }
+                if (record.phoneUser == null) {
+                    userUpdates["role"] = "user"
+                    userUpdates["status"] = "pending"
+                    userUpdates["createdAt"] = isoNow
+                }
+
+                val batch = firestore.batch()
+                batch.set(firestore.collection("users").document(targetUid), userUpdates, com.google.firebase.firestore.SetOptions.merge())
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf("users" to mapOf(targetUid to isoNow)),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                batch.commit().await()
+
+                linkPhoneToUid(stdPhone, targetUid)
+                safeStorage.setUserProfileVersion(targetUid, isoNow)
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(targetUid to isoNow)))
+                try {
+                    fetchUserProfileDirect(targetUid)
+                } catch (_: Exception) {}
+
+                val syncedProfile = _currentUserProfile.value
+                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                    context = context,
+                    explicitUserId = syncedProfile?.uid ?: targetUid,
+                    explicitUserEmail = syncedProfile?.email ?: (userUpdates["email"] as? String),
+                    forceFirestoreSync = true
+                )
+
+                // Send welcome email upon explicit user sign-up
+                sendLoginWelcomeEmailForUser(firebaseUser)
+
+                withContext(Dispatchers.Main) {
+                    onResult(true, null)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, e.localizedMessage ?: "Failed to set password")
+                }
+            }
+        }
+    }
+
+    /**
+     * Helper to dispatch welcome / security login alert email ONLY when a user explicitly signs in or registers.
+     */
+    fun sendLoginWelcomeEmailForUser(user: com.google.firebase.auth.FirebaseUser? = auth.currentUser) {
+        val u = user ?: auth.currentUser ?: return
+        val targetEmail = u.email ?: _currentUserProfile.value?.email
+        if (!targetEmail.isNullOrBlank()) {
+            val name = u.displayName ?: _currentUserProfile.value?.displayName ?: targetEmail.substringBefore("@")
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    com.moviznow.app.data.service.EmailNotificationService.getInstance(context)
+                        .sendLoginWelcomeEmail(targetEmail, name)
+                } catch (e: Exception) {
+                    android.util.Log.e("FirestoreRepository", "Error sending welcome email: ${e.message}")
+                }
+            }
+        }
+    }
+
+    fun sendPasswordResetEmail(email: String, onResult: (Boolean, String?) -> Unit) {
+        val clean = email.trim().lowercase()
+        if (clean.isBlank() || !clean.contains("@") || clean.endsWith("@moviznow.com")) {
+            onResult(false, "Please provide a valid email address.")
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                auth.sendPasswordResetEmail(clean).await()
+                withContext(Dispatchers.Main) { onResult(true, null) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onResult(false, e.localizedMessage ?: "Failed to send reset email.") }
+            }
+        }
+    }
+
+    fun updateForcePasswordReset(newPassword: String, onResult: (Boolean, String?) -> Unit) {
+        val user = auth.currentUser
+        if (user == null) {
+            onResult(false, "No authenticated user")
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                user.updatePassword(newPassword).await()
+                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val batch = firestore.batch()
+                batch.update(
+                    firestore.collection("users").document(user.uid),
+                    mapOf(
+                        "hasPassword" to true,
+                        "requirePasswordReset" to false,
+                        "android" to true,
+                        "updatedAt" to nowUtc
+                    )
+                )
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf("users" to mapOf(user.uid to nowUtc)),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                batch.commit().await()
+
+                safeStorage.setUserProfileVersion(user.uid, nowUtc)
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowUtc)))
+
+                val syncedProfile = _currentUserProfile.value
+                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                    context = context,
+                    explicitUserId = syncedProfile?.uid ?: user.uid,
+                    explicitUserEmail = syncedProfile?.email?.takeIf { it.isNotBlank() } ?: user.email,
+                    forceFirestoreSync = true
+                )
+
+                withContext(Dispatchers.Main) { onResult(true, null) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onResult(false, e.localizedMessage ?: "Failed to update password.") }
+            }
+        }
+    }
+
+    companion object {
+        fun standardizePhone(phone: String): String {
+            if (phone.isBlank()) return ""
+            var cleaned = phone.trim()
+            if (cleaned.contains(":")) {
+                cleaned = cleaned.substringBefore(":").trim()
+            } else if (cleaned.contains("|")) {
+                cleaned = cleaned.substringBefore("|").trim()
+            }
+
+            val digits = cleaned.replace(Regex("\\D"), "")
+            if (digits.isEmpty()) return ""
+
+            var base = digits
+            if (base.startsWith("92") && base.length > 10) {
+                base = base.substring(2)
+            }
+            if (base.startsWith("0") && base.length == 11) {
+                base = base.substring(1)
+            }
+            if (base.length == 10 && base.startsWith("3")) {
+                return "+92$base"
+            }
+            if (cleaned.startsWith("+")) {
+                return "+$digits"
+            }
+            if (digits.length == 12 && digits.startsWith("923")) {
+                return "+$digits"
+            }
+            return digits
+        }
+
+        fun parseWhitelistedEntry(entry: Any?): Pair<String, String?> {
+            if (entry == null) return Pair("", null)
+            if (entry is Number) {
+                val raw = entry.toString().trim()
+                val std = standardizePhone(raw)
+                return Pair(if (std.isNotBlank()) std else raw, null)
+            }
+            if (entry is Map<*, *>) {
+                val rawVal = entry["number"] ?: entry["phone"] ?: ""
+                val raw = rawVal.toString().trim()
+                val std = standardizePhone(raw)
+                val uid = entry["uid"]?.toString()?.trim()
+                return Pair(if (std.isNotBlank()) std else raw, if (!uid.isNullOrBlank()) uid else null)
+            }
+            if (entry is String) {
+                val trimmed = entry.trim()
+                if (trimmed.contains(":")) {
+                    val rawPhone = trimmed.substringBefore(":").trim()
+                    val rawUid = trimmed.substringAfter(":").trim()
+                    val std = standardizePhone(rawPhone)
+                    return Pair(if (std.isNotBlank()) std else rawPhone, if (rawUid.isNotBlank()) rawUid else null)
+                }
+                if (trimmed.contains("|")) {
+                    val rawPhone = trimmed.substringBefore("|").trim()
+                    val rawUid = trimmed.substringAfter("|").trim()
+                    val std = standardizePhone(rawPhone)
+                    return Pair(if (std.isNotBlank()) std else rawPhone, if (rawUid.isNotBlank()) rawUid else null)
+                }
+                val std = standardizePhone(trimmed)
+                return Pair(if (std.isNotBlank()) std else trimmed, null)
+            }
+            return Pair("", null)
+        }
+    }
+
+    fun recordRecentlyViewed(contentId: String) {
+        if (contentId.isBlank()) return
+        val current = _recentlyViewed.value.toMutableList()
+        current.remove(contentId)
+        current.add(0, contentId)
+        val limited = current.take(30)
+        _recentlyViewed.value = limited
+        saveStringList("recently_viewed", limited)
+    }
+
+    fun clearRecentlyViewed() {
+        _recentlyViewed.value = emptyList()
+        saveStringList("recently_viewed", emptyList())
+    }
+
+    private fun loadStringSet(key: String): Set<String> {
+        return prefs.getStringSet(key, emptySet()) ?: emptySet()
+    }
+
+    private fun saveStringSet(key: String, values: Set<String>) {
+        prefs.edit().putStringSet(key, values).apply()
+    }
+
+    private fun loadStringList(key: String): List<String> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        return raw.split(",").filter { it.isNotBlank() }
+    }
+
+    private fun saveStringList(key: String, values: List<String>) {
+        prefs.edit().putString(key, values.joinToString(",")).apply()
+    }
+}

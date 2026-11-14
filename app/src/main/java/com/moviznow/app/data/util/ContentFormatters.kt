@@ -1,0 +1,388 @@
+package com.moviznow.app.data.util
+
+import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.model.EpisodeItem
+import com.moviznow.app.data.model.StreamLink
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+data class OttBadgeConfig(
+    val name: String,
+    val key: String,
+    val primaryColorHex: Long = 0xFF1E293B,
+    val textColorHex: Long = 0xFFFFFFFF
+)
+
+object ContentFormatters {
+
+    private val NON_ROMANIZED_REGEX = Regex("""[^\u0000-\u024F\u1E00-\u1EFF\u2000-\u206F]""")
+    private val GENERIC_EPISODE_TITLE_REGEX = Regex(
+        """^(?:(?:episode|ep\.?)\s*\d+|s\d+\s*e\d+|e\d+|tba|untitled|n/a)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val ILLEGAL_FILENAME_CHARS_REGEX = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
+    private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
+    private val MEDIA_EXTENSION_REGEX = Regex("""\.(mp4|mkv|zip|webm|avi|mov|m4v|ts|rar)$""", RegexOption.IGNORE_CASE)
+
+    fun isRomanized(str: String?): Boolean {
+        if (str.isNullOrBlank()) return false
+        return !NON_ROMANIZED_REGEX.containsMatchIn(str)
+    }
+
+    fun isGenericEpisodeTitle(episodeTitle: String?): Boolean {
+        val trimmed = episodeTitle?.trim().orEmpty()
+        if (trimmed.isEmpty()) return true
+        return GENERIC_EPISODE_TITLE_REGEX.matches(trimmed)
+    }
+
+    fun resolvePlaybackQuality(linkName: String?, fallbackQuality: String? = null): String {
+        val raw = linkName?.trim().orEmpty()
+        val isPlaceholder = raw.isEmpty() ||
+            raw.equals("Standard", ignoreCase = true) ||
+            raw.equals("Stream", ignoreCase = true) ||
+            raw.equals("Direct Stream", ignoreCase = true) ||
+            raw.equals("Direct Server", ignoreCase = true) ||
+            raw.equals("Selected", ignoreCase = true) ||
+            raw.equals("N/A", ignoreCase = true)
+        if (!isPlaceholder) return raw
+        return fallbackQuality?.trim().orEmpty()
+            .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
+            .orEmpty()
+    }
+
+    fun formatMoviePlaybackTitle(
+        title: String,
+        year: Int = 0,
+        quality: String? = null
+    ): String {
+        val cleanTitle = title.trim().ifBlank { "MovizNow Video" }
+        val cleanQuality = resolvePlaybackQuality(quality)
+        return buildString {
+            append(cleanTitle)
+            if (year > 0) {
+                append(" ($year)")
+            }
+            if (cleanQuality.isNotBlank()) {
+                append(" - $cleanQuality")
+            }
+        }
+    }
+
+    fun formatSeriesEpisodePlaybackTitle(
+        seriesTitle: String,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        episodeTitle: String? = null,
+        quality: String? = null
+    ): String {
+        val cleanTitle = seriesTitle.trim().ifBlank { "MovizNow Series" }
+        val sPad = seasonNumber.coerceAtLeast(0).toString().padStart(2, '0')
+        val ePad = episodeNumber.coerceAtLeast(0).toString().padStart(2, '0')
+        val cleanEpTitle = episodeTitle?.trim()?.takeIf { !isGenericEpisodeTitle(it) }
+        val cleanQuality = resolvePlaybackQuality(quality)
+        return buildString {
+            append("$cleanTitle S${sPad}E${ePad}")
+            if (!cleanEpTitle.isNullOrBlank()) {
+                append(" $cleanEpTitle")
+            }
+            if (cleanQuality.isNotBlank()) {
+                append(" - $cleanQuality")
+            }
+        }
+    }
+
+    fun formatSeasonPackPlaybackTitle(
+        seriesTitle: String,
+        seasonNumber: Int,
+        quality: String? = null
+    ): String {
+        val cleanTitle = seriesTitle.trim().ifBlank { "MovizNow Series" }
+        val sPad = seasonNumber.coerceAtLeast(0).toString().padStart(2, '0')
+        val cleanQuality = resolvePlaybackQuality(quality)
+        return buildString {
+            append("$cleanTitle S$sPad")
+            if (cleanQuality.isNotBlank()) {
+                append(" - $cleanQuality")
+            }
+        }
+    }
+
+    fun formatPlaybackTitle(
+        content: ContentItem,
+        link: StreamLink? = null,
+        seasonNumber: Int? = null,
+        episode: EpisodeItem? = null
+    ): String {
+        val quality = resolvePlaybackQuality(link?.name, content.quality)
+        return if (content.type.equals("series", ignoreCase = true)) {
+            when {
+                episode != null && seasonNumber != null -> formatSeriesEpisodePlaybackTitle(
+                    seriesTitle = content.title,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episode.episodeNumber,
+                    episodeTitle = episode.title,
+                    quality = quality
+                )
+                seasonNumber != null -> formatSeasonPackPlaybackTitle(
+                    seriesTitle = content.title,
+                    seasonNumber = seasonNumber,
+                    quality = quality
+                )
+                else -> formatMoviePlaybackTitle(
+                    title = content.title,
+                    year = content.year,
+                    quality = quality
+                )
+            }
+        } else {
+            formatMoviePlaybackTitle(
+                title = content.title,
+                year = content.year,
+                quality = quality
+            )
+        }
+    }
+
+    fun buildDownloadFileName(
+        displayTitle: String,
+        streamUrl: String = "",
+        linkName: String = "",
+        forceMkvForVideo: Boolean = true
+    ): String {
+        val sanitizedBase = displayTitle
+            .replace(ILLEGAL_FILENAME_CHARS_REGEX, " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('.')
+            .ifBlank { "MovizNow_Video" }
+
+        val baseExtMatch = MEDIA_EXTENSION_REGEX.find(sanitizedBase)
+        if (baseExtMatch != null) {
+            val baseExt = baseExtMatch.groupValues.getOrNull(1)?.lowercase()
+            return if (forceMkvForVideo && baseExt == "mp4") {
+                sanitizedBase.replace(MEDIA_EXTENSION_REGEX, ".mkv")
+            } else {
+                sanitizedBase
+            }
+        }
+
+        val urlPath = streamUrl.substringBefore('?').substringBefore('#')
+        val urlExt = MEDIA_EXTENSION_REGEX.find(urlPath)?.groupValues?.getOrNull(1)?.lowercase()
+        val ext = when {
+            urlExt == "zip" || urlExt == "rar" -> urlExt
+            linkName.contains("zip", ignoreCase = true) -> "zip"
+            linkName.contains("rar", ignoreCase = true) -> "rar"
+            !urlExt.isNullOrBlank() && (!forceMkvForVideo || urlExt != "mp4") -> urlExt
+            else -> "mkv"
+        }
+        return "$sanitizedBase.$ext"
+    }
+
+    fun resolveDownloadMimeType(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "mkv" -> "video/x-matroska"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "avi" -> "video/x-msvideo"
+            "mov" -> "video/quicktime"
+            "ts" -> "video/mp2t"
+            "zip" -> "application/zip"
+            "rar" -> "application/vnd.rar"
+            else -> "video/x-matroska"
+        }
+    }
+
+    fun formatContentTitle(content: ContentItem): String {
+        val hasDistinctSecond = content.secondTitle.isNotBlank() &&
+                !content.secondTitle.equals(content.title, ignoreCase = true) &&
+                isRomanized(content.secondTitle)
+        val baseTitle = if (hasDistinctSecond) "${content.title} (${content.secondTitle})" else content.title
+
+        if (content.type.equals("movie", ignoreCase = true)) {
+            return baseTitle
+        }
+
+        val seasons = content.seasons
+        if (seasons.isEmpty()) return baseTitle
+
+        return if (seasons.size == 1) {
+            val season = seasons[0]
+            val episodes = season.episodes
+            val lastEp = if (episodes.isNotEmpty()) episodes.maxOfOrNull { it.episodeNumber } ?: 0 else 0
+            if (lastEp > 0) {
+                "$baseTitle (Season ${season.seasonNumber} Episode $lastEp)"
+            } else {
+                "$baseTitle (Season ${season.seasonNumber})"
+            }
+        } else if (seasons.size == 2) {
+            val nums = seasons.map { it.seasonNumber }.sorted()
+            "$baseTitle (Season ${nums.joinToString(",")})"
+        } else {
+            val nums = seasons.map { it.seasonNumber }.sorted()
+            "$baseTitle (Season ${nums.first()}-${nums.last()})"
+        }
+    }
+
+    fun formatReleaseDate(dateString: String?): String {
+        if (dateString.isNullOrBlank()) return ""
+        val clean = dateString.trim().split("T")[0]
+        val parts = clean.split("-", "/", ".")
+        if (parts.size == 3) {
+            if (parts[0].length == 4) {
+                val year = parts[0]
+                val month = parts[1].padStart(2, '0')
+                val day = parts[2].padStart(2, '0')
+                return "$day-$month-$year"
+            } else if (parts[2].length == 4) {
+                val p1 = parts[0].padStart(2, '0')
+                val p2 = parts[1].padStart(2, '0')
+                val year = parts[2]
+                return "$p1-$p2-$year"
+            }
+        }
+        return dateString
+    }
+
+    fun isFutureAirDate(dateString: String?): Boolean {
+        if (dateString.isNullOrBlank()) return false
+        val clean = dateString.trim().split("T")[0]
+        val formats = listOf("yyyy-MM-dd", "dd-MM-yyyy", "yyyy/MM/dd", "dd/MM/yyyy")
+        for (fmt in formats) {
+            try {
+                val sdf = SimpleDateFormat(fmt, Locale.US)
+                sdf.timeZone = TimeZone.getDefault()
+                val parsed = sdf.parse(clean)
+                if (parsed != null) {
+                    val endOfDay = Date(parsed.time + 86400000L - 1L)
+                    return endOfDay.after(Date())
+                }
+            } catch (_: Exception) {}
+        }
+        return false
+    }
+
+    fun formatRuntime(runtime: String?): String {
+        if (runtime.isNullOrBlank()) return ""
+        val trimmed = runtime.trim()
+
+        val colonMatch = Regex("""^(\d{1,2}):(\d{2})$""").find(trimmed)
+        if (colonMatch != null) {
+            val hours = colonMatch.groupValues[1].toIntOrNull() ?: 0
+            val minutes = colonMatch.groupValues[2].toIntOrNull() ?: 0
+            return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m"
+        }
+
+        var totalMinutes = 0
+        val isEpisode = trimmed.contains("/episode", ignoreCase = true)
+
+        val hMatch = Regex("""(\d+)\s*h""", RegexOption.IGNORE_CASE).find(trimmed)
+        val mMatch = Regex("""(\d+)\s*m""", RegexOption.IGNORE_CASE).find(trimmed)
+
+        if (hMatch != null || mMatch != null) {
+            if (hMatch != null) totalMinutes += (hMatch.groupValues[1].toIntOrNull() ?: 0) * 60
+            if (mMatch != null) totalMinutes += mMatch.groupValues[1].toIntOrNull() ?: 0
+        } else {
+            val numMatch = Regex("""^(\d+)$""").find(trimmed)
+            if (numMatch != null) {
+                totalMinutes = numMatch.groupValues[1].toIntOrNull() ?: 0
+            }
+        }
+
+        if (totalMinutes > 0) {
+            val h = totalMinutes / 60
+            val m = totalMinutes % 60
+            val res = if (h > 0) "${h}h ${m}m" else "${m}m"
+            return if (isEpisode) "$res/episode" else res
+        }
+
+        return runtime
+    }
+
+    fun formatDateToMonDDYYYY(dateString: String?): String {
+        if (dateString.isNullOrBlank()) return ""
+        val clean = dateString.trim().split("T")[0]
+        val formats = listOf("yyyy-MM-dd", "dd-MM-yyyy", "yyyy/MM/dd")
+        val outSdf = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+        for (fmt in formats) {
+            try {
+                val sdf = SimpleDateFormat(fmt, Locale.US)
+                val d = sdf.parse(clean)
+                if (d != null) return outSdf.format(d)
+            } catch (_: Exception) {}
+        }
+        return dateString
+    }
+
+    fun getOttBadgeConfig(platform: String?): OttBadgeConfig? {
+        if (platform.isNullOrBlank()) return null
+        val p = platform.trim().lowercase()
+
+        return when {
+            p.contains("netflix") -> OttBadgeConfig("Netflix", "netflix", 0xFFE50914, 0xFFFFFFFF)
+            p.contains("amazon") || p.contains("prime") -> OttBadgeConfig("Prime Video", "prime", 0xFF00A8E1, 0xFFFFFFFF)
+            p.contains("disney") -> OttBadgeConfig("Disney+", "disney", 0xFF113CCF, 0xFFFFFFFF)
+            p.contains("apple") -> OttBadgeConfig("Apple TV+", "apple", 0xFF18181B, 0xFFFFFFFF)
+            p.contains("hbo") || p.contains("max") -> OttBadgeConfig("HBO Max", "hbo", 0xFF6814D4, 0xFFFFFFFF)
+            p.contains("hulu") -> OttBadgeConfig("Hulu", "hulu", 0xFF1CE783, 0xFF000000)
+            p.contains("paramount") -> OttBadgeConfig("Paramount+", "paramount", 0xFF0064FF, 0xFFFFFFFF)
+            p.contains("peacock") -> OttBadgeConfig("Peacock", "peacock", 0xFF00C2CB, 0xFF000000)
+            p.contains("jiocinema") || p.contains("jio") -> OttBadgeConfig("JioCinema", "jiocinema", 0xFFDB2777, 0xFFFFFFFF)
+            p.contains("globo") -> OttBadgeConfig("TV Globo", "globo", 0xFF1D71B8, 0xFFFFFFFF)
+            p.contains("natgeo") || p.contains("national geographic") -> OttBadgeConfig("National Geographic", "natgeo", 0xFF141414, 0xFFFFCC00)
+            p.contains("skyshowtime") || p.contains("skyshow") -> OttBadgeConfig("SkyShowtime", "skyshowtime", 0xFF003B95, 0xFFFFFFFF)
+            p.contains("gmm") -> OttBadgeConfig("GMM 25", "gmm25", 0xFF00529C, 0xFFFFFFFF)
+            p.contains("one31") || p.contains("one 31") -> OttBadgeConfig("one 31", "one31", 0xFFD3122A, 0xFFFFFFFF)
+            p.contains("starz") -> OttBadgeConfig("STARZ", "starz", 0xFF000000, 0xFFFFFFFF)
+            p.contains("vod") || p.contains("rental") -> OttBadgeConfig("VOD Rental", "vodrental", 0xFFD97706, 0xFFFFFFFF)
+            p.contains("freeform") -> OttBadgeConfig("Freeform", "freeform", 0xFF00A8B5, 0xFFFFFFFF)
+            p.contains("zee5") || p.contains("zee") -> OttBadgeConfig("ZEE5", "zee5", 0xFFFFFFFF, 0xFF000000)
+            p.contains("kableone") || p.contains("kable one") -> OttBadgeConfig("KableOne", "kableone", 0xFF581C87, 0xFFFFFFFF)
+            p.contains("sbs") -> OttBadgeConfig("SBS", "sbs", 0xFF004799, 0xFFFFFFFF)
+            p.contains("bloodstream") -> OttBadgeConfig("Bloodstream", "bloodstream", 0xFF450A0A, 0xFFFEE2E2)
+            p.contains("wavve") -> OttBadgeConfig("Wavve", "wavve", 0xFF0051FF, 0xFFFFFFFF)
+            p.contains("kocowa") -> OttBadgeConfig("Kocowa", "kocowa", 0xFF5D3BFF, 0xFFFFFFFF)
+            p.contains("philo") -> OttBadgeConfig("Philo", "philo", 0xFF00D09C, 0xFFFFFFFF)
+            p.contains("xumo") -> OttBadgeConfig("Xumo Play", "xumoplay", 0xFFFFD800, 0xFF000000)
+            p.contains("fandango") || p.contains("vudu") -> OttBadgeConfig("Fandango at Home", "fandangoathome", 0xFF0073E6, 0xFFFFFFFF)
+            p.contains("nippon") -> OttBadgeConfig("Nippon TV", "nippontv", 0xFFE60012, 0xFFFFFFFF)
+            p.contains("hoopla") -> OttBadgeConfig("Hoopla", "hoopla", 0xFF0082C8, 0xFFFFFFFF)
+            p.contains("fuji") -> OttBadgeConfig("Fuji TV", "fujitv", 0xFFE60012, 0xFFFFFFFF)
+            p.contains("bbc") -> OttBadgeConfig(if (p.contains("one")) "BBC One" else "BBC", "bbcone", 0xFFBB1919, 0xFFFFFFFF)
+            p.contains("tvn") -> OttBadgeConfig("tvN", "tvn", 0xFFFF0033, 0xFFFFFFFF)
+            p.contains("angel") -> OttBadgeConfig("Angel Studios", "angelstudios", 0xFF064E3B, 0xFFFDE68A)
+            p.contains("plex") -> OttBadgeConfig("Plex", "plex", 0xFFE5A00D, 0xFF000000)
+            p.contains("player") -> OttBadgeConfig("PLAYER", "player", 0xFFFF5500, 0xFFFFFFFF)
+            p.contains("spectrum") -> OttBadgeConfig("Spectrum", "spectrum", 0xFF0066CC, 0xFFFFFFFF)
+            p.contains("hungama") -> OttBadgeConfig("Hungama", "hungama", 0xFFE91E63, 0xFFFFFFFF)
+            p.contains("gunma") -> OttBadgeConfig("Gunma TV", "gunmatv", 0xFF008080, 0xFFFFFFFF)
+            p.contains("color") -> OttBadgeConfig("COLORS TV", "colors", 0xFF8E24AA, 0xFFFFFFFF)
+            p.contains("fox") -> OttBadgeConfig("FOX", "fox", 0xFF09090B, 0xFFFFFFFF)
+            p.contains("kbs") -> OttBadgeConfig(if (p.contains("2")) "KBS2" else "KBS", "kbs2", 0xFF003B7A, 0xFFFFFFFF)
+            p.contains("mbc") -> OttBadgeConfig("MBC", "mbc", 0xFF0055A5, 0xFFFFFFFF)
+            p.contains("kutingg") -> OttBadgeConfig("Kutingg", "kutingg", 0xFFFF5722, 0xFFFFFFFF)
+            p.contains("youku") -> OttBadgeConfig("Youku", "youku", 0xFF0084FF, 0xFFFFFFFF)
+            p.contains("hoichoi") -> OttBadgeConfig("Hoichoi", "hoichoi", 0xFFE31E24, 0xFFFFFFFF)
+            p.contains("sun nxt") || p.contains("sunnxt") -> OttBadgeConfig("Sun NXT", "sunnxt", 0xFFE41B23, 0xFFFFFFFF)
+            p.contains("google play") || p.contains("google tv") || p.contains("play movies") -> OttBadgeConfig("Google Play Movies", "googleplay", 0xFF4285F4, 0xFFFFFFFF)
+            p.contains("shemaroo") -> OttBadgeConfig("ShemarooMe", "shemaroome", 0xFFEC1C24, 0xFFFFFFFF)
+            p.contains("fubo") -> OttBadgeConfig("fuboTV", "fubo", 0xFFFF4E00, 0xFFFFFFFF)
+            p.contains("brew") -> OttBadgeConfig("Brew", "brew", 0xFF78350F, 0xFFFEF3C7)
+            p.contains("tubi") -> OttBadgeConfig("Tubi TV", "tubi", 0xFFFA2E00, 0xFFFFFFFF)
+            p.contains("tencent") -> OttBadgeConfig("Tencent Video", "tencent", 0xFF0072FF, 0xFFFFFFFF)
+            p.contains("watcha") -> OttBadgeConfig("Watcha", "watcha", 0xFFFF0558, 0xFFFFFFFF)
+            p.contains("tokyo mx") || p.contains("tokyomx") -> OttBadgeConfig("Tokyo MX", "tokyomx", 0xFF00A1E9, 0xFFFFFFFF)
+            p.contains("youtube") -> OttBadgeConfig(if (p.contains("free")) "YouTube Free" else "YouTube", "youtube", 0xFFFF0000, 0xFFFFFFFF)
+            p.contains("aha") -> OttBadgeConfig("aha", "aha", 0xFFFF5000, 0xFFFFFFFF)
+            p.contains("epix") || p.contains("mgm") -> OttBadgeConfig("EPIX", "epix", 0xFF09090B, 0xFFFBBF24)
+            p.contains("sonyliv") || p.contains("sony") -> OttBadgeConfig("SonyLIV", "sonyliv", 0xFFD97706, 0xFFFFFFFF)
+            p.contains("hotstar") -> OttBadgeConfig("Hotstar", "hotstar", 0xFF0C2044, 0xFFFBBF24)
+            p.contains("crunchyroll") -> OttBadgeConfig("Crunchyroll", "crunchyroll", 0xFFF97316, 0xFFFFFFFF)
+            p.contains("viki") || p.contains("rakuten") -> OttBadgeConfig("Rakuten Viki", "viki", 0xFF0D9488, 0xFFFFFFFF)
+            p.contains("lionsgate") -> OttBadgeConfig("Lionsgate Play", "lionsgate", 0xFFCA8A04, 0xFFFFFFFF)
+            else -> OttBadgeConfig(platform.trim(), p, 0xFF27272A, 0xFFFFFFFF)
+        }
+    }
+}

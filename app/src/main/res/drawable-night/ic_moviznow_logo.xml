@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="150dp"
+    android:viewportWidth="512"
+    android:viewportHeight="384">
+    <group android:translateY="20">
+        <!-- Dark theme M emblem: White (#FFFFFF) -->
+        <path
+            android:pathData="M 90,300 L 90,50 L 256,180 L 422,50 L 422,300"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="65"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- Play triangle: Emerald (#10B981) -->
+        <path
+            android:pathData="M 215,110 L 330,180 L 215,250 Z"
+            android:fillColor="#10B981"
+            android:strokeColor="#10B981"
+            android:strokeWidth="24"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

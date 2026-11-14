@@ -1,0 +1,376 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the MovizNow app.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The user's unique ID." },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "referralCode": { "type": "string", "description": "The user's unique referral code." },
+        "referredBy": { "type": "string", "description": "The UID of the user who referred this user." },
+        "referralRewardClaimed": { "type": "boolean", "description": "Whether the inviter has been rewarded for this user's activation." },
+        "notificationRewardClaimed": { "type": "boolean", "description": "Whether the user claimed the notification reward." },
+        "pwaRewardClaimed": { "type": "boolean", "description": "Whether the user claimed the PWA install reward." },
+        "role": { "type": "string", "enum": ["admin", "owner", "manager", "user_manager", "content_manager", "user", "trial", "selected_content", "temporary", "editor"] },
+        "permissions": { "type": "array", "items": { "type": "string" }, "description": "Specific administrative permissions." },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended", "expired"] },
+        "phone": { "type": "string" },
+        "expiryDate": { "type": "string", "format": "date-time" },
+        "assignedContent": { "type": "array", "items": { "type": "string" } },
+        "watchLater": { "type": "array", "items": { "type": "string" } },
+        "favorites": { "type": "array", "items": { "type": "string" } },
+        "watched": { "type": "array", "items": { "type": "string" }, "description": "Minimal keys of watched movies/episodes (max 50, e.g. id or id:s#e#)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "sessionsCount": { "type": "number" },
+        "timeSpent": { "type": "number" },
+        "conshare": { "type": "boolean", "description": "Whether the content share modal with extracted direct links is enabled for this user." },
+        "android": { "type": "boolean", "description": "Whether the user signed in and synced from the Android app." }
+      },
+      "required": ["uid", "email", "role", "status", "createdAt"]
+    },
+    "Genre": {
+      "title": "Genre",
+      "description": "A movie or series genre.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "Language": {
+      "title": "Language",
+      "description": "A movie or series language.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "Content": {
+      "title": "Content",
+      "description": "A movie or series.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["movie", "series"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "trailerUrl": { "type": "string" },
+        "genreIds": { "type": "array", "items": { "type": "string" } },
+        "languageIds": { "type": "array", "items": { "type": "string" } },
+        "qualityIds": { "type": "array", "items": { "type": "string" } },
+        "cast": { "type": "array", "items": { "type": "string" } },
+        "year": { "type": "number" },
+        "runtime": { "type": "string" },
+        "releaseDate": { "type": "string" },
+        "country": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "movieLinks": { "type": "string", "description": "JSON stringified movie links" },
+        "sampleLinks": { "type": "string", "description": "JSON stringified sample/preview links" },
+        "seasons": { "type": "string", "description": "JSON stringified seasons array" }
+      },
+      "required": ["id", "type", "title", "posterUrl", "createdAt", "updatedAt"]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "An event tracked for analytics.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["session_start", "content_view", "link_click", "watch_time"] },
+        "userId": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "contentId": { "type": "string" },
+        "contentTitle": { "type": "string" },
+        "quality": { "type": "string" },
+        "duration": { "type": "number" }
+      },
+      "required": ["type", "userId", "timestamp"]
+    },
+    "Quality": {
+      "title": "Quality",
+      "description": "A movie or series quality.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "A notification for users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "contentId": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "targetUserId": { "type": "string", "description": "Optional user ID for targeted notifications." },
+        "targetUserIds": { "type": "array", "items": { "type": "string" }, "description": "List of user IDs for targeted notifications." },
+        "targetUserNames": { "type": "array", "items": { "type": "string" }, "description": "List of user names for targeted notifications." },
+        "buttonLabel": { "type": "string" },
+        "buttonUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "title", "body", "createdAt", "createdBy"]
+    },
+    "NotificationTemplate": {
+      "title": "NotificationTemplate",
+      "description": "A template for notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "buttonLabel": { "type": "string" },
+        "buttonUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "title", "body", "createdAt"]
+    },
+    "FCMToken": {
+      "title": "FCMToken",
+      "description": "A Firebase Cloud Messaging token for a user or guest.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string" },
+        "userId": { "type": "string" },
+        "isGuest": { "type": "boolean" },
+        "guestId": { "type": "string" },
+        "platform": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "userId", "updatedAt"]
+    },
+    "MovieRequest": {
+      "title": "MovieRequest",
+      "description": "A request for a movie or series from a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["movie", "series"] },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "requestedBy": { "type": "array", "items": { "type": "string" }, "description": "List of user IDs who requested this." },
+        "requestCount": { "type": "number", "description": "Number of users who requested this." },
+        "linkedContentId": { "type": "string", "description": "The ID of the content that fulfills this request." },
+        "adminComment": { "type": "string", "description": "A comment from the administrator regarding this request." }
+      },
+      "required": ["id", "title", "userId", "status", "createdAt", "requestedBy", "requestCount"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A user order for membership or content.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["membership", "content"] },
+        "items": { "type": "array", "items": { "type": "object" } },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "orderId": { "type": "string" }
+      },
+      "required": ["id", "userId", "type", "totalAmount", "status", "createdAt", "orderId"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global application settings.",
+      "type": "object",
+      "properties": {
+        "headerText": { "type": "string" },
+        "scrollingText": { "type": "string" },
+        "membershipFee": { "type": "number" },
+        "movieFee": { "type": "number" },
+        "seasonFee": { "type": "number" },
+        "paymentDetails": { "type": "string" }
+      }
+    },
+    "Collection": {
+      "title": "Collection",
+      "description": "A collection of content.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "contentIds": { "type": "array", "items": { "type": "string" } },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "contentIds"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "A user review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "rating": { "type": "number" },
+        "text": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "rating", "text", "date"]
+    },
+    "ReferralStore": {
+      "title": "ReferralStore",
+      "description": "Stores all referral codes, joins and statistics.",
+      "type": "object",
+      "properties": {
+        "codes": {
+          "type": "object",
+          "description": "Mapping of user UID to their referral code."
+        },
+        "codeToUid": {
+          "type": "object",
+          "description": "Mapping of referral code to user UID."
+        },
+        "joins": {
+          "type": "object",
+          "description": "Mapping of joined user UID to join details."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Mapping of inviter UID to their total stats."
+        }
+      }
+    },
+    "WhitelistedPhonesStore": {
+      "title": "WhitelistedPhonesStore",
+      "description": "Stores whitelisted phone numbers with optional UID attached (e.g. +923001234567:UID).",
+      "type": "object",
+      "properties": {
+        "numbers": { "type": "array", "items": { "type": "string" }, "description": "Standard +92 numbers with optional :<uid> when registered" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "firestore": {
+    "/referral/all": {
+      "schema": { "$ref": "#/entities/ReferralStore" },
+      "description": "Stores all unified referral records in a single root document."
+    },
+    "/settings/whitelisted_phones": {
+      "schema": { "$ref": "#/entities/WhitelistedPhonesStore" },
+      "description": "Stores whitelisted phone numbers and tracks user UIDs mapped to each number."
+    },
+    "/settings/app_settings": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Stores global app settings."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Stores user orders."
+    },
+    "/movie_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/MovieRequest" },
+      "description": "Stores movie requests."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Stores notifications."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Stores user profiles."
+    },
+    "/genres/{genreId}": {
+      "schema": { "$ref": "#/entities/Genre" },
+      "description": "Stores genres."
+    },
+    "/languages/{languageId}": {
+      "schema": { "$ref": "#/entities/Language" },
+      "description": "Stores languages."
+    },
+    "/content/{contentId}": {
+      "schema": { "$ref": "#/entities/Content" },
+      "description": "Stores movies and series."
+    },
+    "/analytics/{eventId}": {
+      "schema": { "$ref": "#/entities/AnalyticsEvent" },
+      "description": "Stores analytics events."
+    },
+    "/qualities/{qualityId}": {
+      "schema": { "$ref": "#/entities/Quality" },
+      "description": "Stores movie and series qualities."
+    },
+    "/fcm_tokens/{chunkId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "object", "additionalProperties": { "$ref": "#/entities/FCMToken" } },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "description": "Stores FCM tokens for push notifications in chunks of 2000."
+    },
+    "/notification_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/NotificationTemplate" },
+      "description": "Stores notification templates."
+    },
+    "/notification_chunks/{chunkId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "object", "additionalProperties": { "$ref": "#/entities/Notification" } },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "description": "Stores notifications in chunks of 500 to optimize reads."
+    },
+    "/content_chunks/{chunkId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "object", "additionalProperties": { "$ref": "#/entities/Content" } }
+        }
+      },
+      "description": "Stores content in chunks to optimize reads."
+    },
+    "/search_index_chunks/{chunkId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "data": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "description": "Stores search index metadata in chunks."
+    },
+    "/collection_chunks/{chunkId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "object", "additionalProperties": { "$ref": "#/entities/Collection" } },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "description": "Stores collections in chunks to optimize reads."
+    },
+    "/review_chunks/{chunkId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "object", "additionalProperties": { "$ref": "#/entities/Review" } }
+        }
+      },
+      "description": "Stores user reviews in chunks."
+    }
+  }
+}

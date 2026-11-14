@@ -1,0 +1,1216 @@
+package com.moviznow.app.ui.components.details
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.model.EpisodeItem
+import com.moviznow.app.data.model.SeasonItem
+import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.UpcomingSubscriptionManager
+
+private fun parseLinkSizeToMB(sizeStr: String, unit: String): Double {
+    val value = sizeStr.trim().toDoubleOrNull() ?: 0.0
+    if (value <= 0.0) return Double.MAX_VALUE
+    return if (unit.equals("GB", ignoreCase = true)) value * 1000.0 else value
+}
+
+fun sortStreamLinksBySize(links: List<StreamLink>): List<StreamLink> {
+    return links.sortedBy { parseLinkSizeToMB(it.size, it.unit) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SeasonProgressCard(
+    content: ContentItem,
+    watchedEpisodeIds: Set<String>,
+    extractingLinkId: String? = null,
+    onToggleEpisodeWatched: (String) -> Unit,
+    onToggleSeasonWatched: ((List<String>, Boolean) -> Unit)? = null,
+    onPlayEpisode: (Int, EpisodeItem, StreamLink) -> Unit,
+    onDownloadEpisode: (Int, EpisodeItem, StreamLink) -> Unit = onPlayEpisode,
+    onTelegramEpisode: (Int, EpisodeItem, StreamLink) -> Unit = onPlayEpisode,
+    onPlaySeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onDownloadSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onTelegramSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    isSeasonAccessible: (SeasonItem) -> Boolean = { true },
+    onNavigateToCart: (() -> Unit)? = null,
+    onNavigateToMembership: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    if (content.seasons.isEmpty()) return
+    val context = LocalContext.current
+
+    val accessibleSeasonKey = content.seasons
+        .filter { isSeasonAccessible(it) }
+        .joinToString(",") { it.seasonNumber.toString() }
+
+    // Sort accessible seasons first, then by seasonNumber ascending (matching web MovieDetails.tsx lines 4273-4279)
+    val sortedSeasons = remember(content.seasons, content.id, accessibleSeasonKey) {
+        content.seasons.sortedWith { a, b ->
+            val aAcc = isSeasonAccessible(a)
+            val bAcc = isSeasonAccessible(b)
+            if (aAcc && !bAcc) -1
+            else if (!aAcc && bAcc) 1
+            else a.seasonNumber.compareTo(b.seasonNumber)
+        }
+    }
+
+    var selectedSeasonNumber by remember(content.id) {
+        val lastEp = com.moviznow.app.data.util.PlaybackProgressStore.getLastSeriesEpisode(context, content.id)
+        val initial = lastEp?.seasonNumber?.takeIf { sNum ->
+            sortedSeasons.any { it.seasonNumber == sNum && isSeasonAccessible(it) }
+        } ?: sortedSeasons.firstOrNull { isSeasonAccessible(it) }?.seasonNumber
+            ?: sortedSeasons.first().seasonNumber
+        mutableIntStateOf(initial)
+    }
+
+    // Re-promote and auto-select the first accessible season whenever assignedContent/profile updates asynchronously
+    LaunchedEffect(content.id, accessibleSeasonKey) {
+        val currentIsAccessible = sortedSeasons.any { it.seasonNumber == selectedSeasonNumber && isSeasonAccessible(it) }
+        if (!currentIsAccessible) {
+            val firstAccessible = sortedSeasons.firstOrNull { isSeasonAccessible(it) }
+            if (firstAccessible != null) {
+                val lastEp = com.moviznow.app.data.util.PlaybackProgressStore.getLastSeriesEpisode(context, content.id)
+                val preferred = lastEp?.seasonNumber?.takeIf { sNum ->
+                    sortedSeasons.any { it.seasonNumber == sNum && isSeasonAccessible(it) }
+                } ?: firstAccessible.seasonNumber
+                selectedSeasonNumber = preferred
+            }
+        }
+    }
+
+    val currentSeason = sortedSeasons.find { it.seasonNumber == selectedSeasonNumber } ?: sortedSeasons.first()
+    val seasonAccessible = isSeasonAccessible(currentSeason)
+
+    // Calculate watched percentage for current season
+    val totalEpisodes = currentSeason.episodes.size
+    val seasonEpisodeKeys = remember(content.id, currentSeason.seasonNumber, currentSeason.episodes) {
+        currentSeason.episodes.map { ep ->
+            "${content.id}_s${currentSeason.seasonNumber}_e${ep.episodeNumber}"
+        }
+    }
+    val watchedCount = remember(seasonEpisodeKeys, watchedEpisodeIds) {
+        seasonEpisodeKeys.count { watchedEpisodeIds.contains(it) }
+    }
+    val isAllSeasonWatched = totalEpisodes > 0 && watchedCount == totalEpisodes
+    val progressFraction = if (totalEpisodes > 0) watchedCount.toFloat() / totalEpisodes.toFloat() else 0f
+    val percentageInt = (progressFraction * 100).toInt()
+
+    val isSeasonUpcoming = remember(currentSeason) {
+        val hasSeasonLinks = currentSeason.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } } ||
+                currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
+                currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+        if (hasSeasonLinks) {
+            false
+        } else {
+            currentSeason.isUpcoming || currentSeason.episodes.isEmpty() || currentSeason.episodes.all { ep -> ContentFormatters.isFutureAirDate(ep.airDate) }
+        }
+    }
+
+    var isSeasonSubscribed by remember(content.id, currentSeason.seasonNumber) {
+        mutableStateOf(
+            UpcomingSubscriptionManager.isSubscribed(
+                context,
+                content.id,
+                currentSeason.seasonNumber,
+                null
+            )
+        )
+    }
+
+    val cardBorderBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF10B981).copy(alpha = 0.45f),
+                Color(0xFF14B8A6).copy(alpha = 0.35f),
+                Color(0xFF06B6D4).copy(alpha = 0.45f)
+            )
+        )
+    }
+
+    val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+    val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(surfaceColor)
+            .border(1.dp, cardBorderBrush, RoundedCornerShape(22.dp))
+            .padding(16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 1. Section Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Tv,
+                        contentDescription = null,
+                        tint = Color(0xFF10B981),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Seasons & Episodes",
+                        color = onSurfaceColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+
+                if (isSeasonUpcoming) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.15f))
+                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "✨ Coming Soon",
+                            color = Color(0xFFD97706),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else if (!seasonAccessible) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFEF4444).copy(alpha = 0.15f))
+                            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Restricted",
+                                color = Color(0xFFEF4444),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 2. Season Tabs Horizontal Row
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(
+                    items = sortedSeasons,
+                    key = { "season_tab_${it.seasonNumber}" }
+                ) { season ->
+                    val isSelected = season.seasonNumber == selectedSeasonNumber
+                    val accessible = isSeasonAccessible(season)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isSelected) Color(0xFF10B981)
+                                else surfaceVariantColor
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) Color(0xFF10B981)
+                                else if (!accessible) Color(0xFFEF4444).copy(alpha = 0.35f)
+                                else outlineColor.copy(alpha = 0.3f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable { selectedSeasonNumber = season.seasonNumber }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!accessible) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Locked",
+                                    tint = if (isSelected) Color.Black else Color(0xFFEF4444),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Text(
+                                text = buildString {
+                                    append("Season ${season.seasonNumber}")
+                                    if (!season.title.equals("Season ${season.seasonNumber}", true) && season.title.isNotBlank()) {
+                                        append(" - ${season.title}")
+                                    }
+                                    if (season.year != null && season.year > 0) {
+                                        append(" (${season.year})")
+                                    }
+                                },
+                                color = if (isSelected) Color.Black else onSurfaceColor,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Restricted Season Actions Banner (Matching web MovieDetails.tsx lines 4312-4361)
+            if (!seasonAccessible) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFEF4444).copy(alpha = 0.08f))
+                        .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onNavigateToCart != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF10B981).copy(alpha = 0.16f))
+                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                    .clickable { onNavigateToCart() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.ShoppingCart,
+                                        contentDescription = null,
+                                        tint = Color(0xFF10B981),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Add to Cart (Rs 100)",
+                                        color = Color(0xFF10B981),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onNavigateToMembership != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
+                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                    .clickable { onNavigateToMembership() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD97706),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Get Membership",
+                                        color = Color(0xFFD97706),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // WhatsApp Admin button
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF25D366).copy(alpha = 0.16f))
+                                .border(1.dp, Color(0xFF25D366).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    try {
+                                        val msg = Uri.encode("Hello Admin, I want to access ${content.title} - Season ${currentSeason.seasonNumber}")
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {}
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Contact Admin",
+                                color = Color(0xFF16A34A),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Full Season Zip & Full Season MKV Links (Matching web MovieDetails.tsx lines 4369-4572)
+            val allSeasonPackLinks = remember(currentSeason.seasonZipLinks, currentSeason.seasonMkvLinks) {
+                val zips = sortStreamLinksBySize(currentSeason.seasonZipLinks.filter { it.url.isNotBlank() }).map {
+                    if (it.name.isBlank() || it.name == "Standard") it.copy(name = "Full Season Zip") else it
+                }
+                val mkvs = sortStreamLinksBySize(currentSeason.seasonMkvLinks.filter { it.url.isNotBlank() }).map {
+                    if (it.name.isBlank() || it.name == "Standard") it.copy(name = "Full Season MKV") else it
+                }
+                zips + mkvs
+            }
+
+            if (allSeasonPackLinks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    allSeasonPackLinks.forEach { packLink ->
+                        val linkKey = "season_${currentSeason.seasonNumber}_${packLink.id}"
+                        StreamLinkActionCard(
+                            link = packLink,
+                            isLocked = !seasonAccessible,
+                            isExtracting = extractingLinkId == linkKey,
+                            onPlay = { onPlaySeasonPack?.invoke(currentSeason, packLink) },
+                            onDownload = { onDownloadSeasonPack?.invoke(currentSeason, packLink) },
+                            onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
+                        )
+                    }
+                }
+            }
+
+            // 5. Season Progress Bar & "Mark All Season as Watched" Button (Matching web MovieDetails.tsx lines 4588-4643)
+            if (totalEpisodes > 0) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(surfaceVariantColor.copy(alpha = 0.65f))
+                        .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                        .padding(14.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "SEASON ${currentSeason.seasonNumber} PROGRESS",
+                                        color = Color(0xFF10B981),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.8.sp
+                                    )
+                                    if (percentageInt == 100) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0xFF10B981).copy(alpha = 0.15f))
+                                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "✨ Completed",
+                                                color = Color(0xFF10B981),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "$watchedCount / $totalEpisodes Episodes Watched",
+                                    color = onSurfaceColor,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(surfaceColor)
+                                        .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "$percentageInt%",
+                                        color = Color(0xFF10B981),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isAllSeasonWatched) Color(0xFF10B981)
+                                            else surfaceColor
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isAllSeasonWatched) Color(0xFF10B981)
+                                            else outlineColor.copy(alpha = 0.3f),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            if (onToggleSeasonWatched != null) {
+                                                onToggleSeasonWatched(seasonEpisodeKeys, isAllSeasonWatched)
+                                            } else {
+                                                seasonEpisodeKeys.forEach { key ->
+                                                    val currentlyWatched = watchedEpisodeIds.contains(key)
+                                                    if (isAllSeasonWatched && currentlyWatched) {
+                                                        onToggleEpisodeWatched(key)
+                                                    } else if (!isAllSeasonWatched && !currentlyWatched) {
+                                                        onToggleEpisodeWatched(key)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = if (isAllSeasonWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
+                                            contentDescription = "Mark Season Watched",
+                                            tint = if (isAllSeasonWatched) Color.Black else onSurfaceColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isAllSeasonWatched) "Unwatch All" else "Mark All",
+                                            color = if (isAllSeasonWatched) Color.Black else onSurfaceColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            color = Color(0xFF10B981),
+                            trackColor = outlineColor.copy(alpha = 0.25f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 6. Episodes List or Upcoming Season Card
+            if (currentSeason.episodes.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFFF59E0B).copy(alpha = 0.12f),
+                                    Color(0xFFF97316).copy(alpha = 0.12f)
+                                )
+                            )
+                        )
+                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "✨ Season ${currentSeason.seasonNumber} Coming Soon",
+                                color = Color(0xFFD97706),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Get notified as soon as episodes are added.",
+                                color = onSurfaceVariantColor,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSeasonSubscribed) Color(0xFF10B981).copy(alpha = 0.2f)
+                                    else Color(0xFFF59E0B)
+                                )
+                                .clickable {
+                                    isSeasonSubscribed = UpcomingSubscriptionManager.toggleSubscription(
+                                        context,
+                                        content.id,
+                                        currentSeason.seasonNumber,
+                                        null
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (isSeasonSubscribed) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                                    contentDescription = "Notify",
+                                    tint = if (isSeasonSubscribed) Color(0xFF10B981) else Color.Black,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isSeasonSubscribed) "Subscribed" else "Notify Me",
+                                    color = if (isSeasonSubscribed) Color(0xFF10B981) else Color.Black,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    currentSeason.episodes.forEach { episode ->
+                        val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
+                        val isWatched = watchedEpisodeIds.contains(epKey)
+
+                        EpisodeItemRow(
+                            contentId = content.id,
+                            seasonNumber = currentSeason.seasonNumber,
+                            episode = episode,
+                            isWatched = isWatched,
+                            isSeasonAccessible = seasonAccessible,
+                            extractingLinkId = extractingLinkId,
+                            onToggleWatched = { onToggleEpisodeWatched(epKey) },
+                            onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
+                            onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
+                            onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EpisodeItemRow(
+    contentId: String,
+    seasonNumber: Int,
+    episode: EpisodeItem,
+    isWatched: Boolean,
+    isSeasonAccessible: Boolean = true,
+    extractingLinkId: String? = null,
+    onToggleWatched: () -> Unit,
+    onPlay: (StreamLink) -> Unit,
+    onDownload: (StreamLink) -> Unit = onPlay,
+    onTelegram: (StreamLink) -> Unit = onPlay
+) {
+    val context = LocalContext.current
+    val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+    val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+
+    var isDescriptionExpanded by remember(contentId, seasonNumber, episode.episodeNumber) {
+        mutableStateOf(false)
+    }
+
+    var isSubscribed by remember(contentId, seasonNumber, episode.episodeNumber) {
+        mutableStateOf(
+            UpcomingSubscriptionManager.isSubscribed(
+                context,
+                contentId,
+                seasonNumber,
+                episode.episodeNumber
+            )
+        )
+    }
+
+    val validSortedLinks = remember(episode.links) {
+        sortStreamLinksBySize(episode.links.filter { it.url.isNotBlank() })
+    }
+
+    val isEpisodeFuture = remember(episode.airDate) { ContentFormatters.isFutureAirDate(episode.airDate) }
+    val isUpcomingEpisode = validSortedLinks.isEmpty() && (isEpisodeFuture || (episode.isUpcoming && episode.airDate.isBlank()))
+    val formattedDuration = remember(episode.duration) {
+        ContentFormatters.formatRuntime(episode.duration)
+    }
+    val formattedAirDate = remember(episode.airDate) {
+        ContentFormatters.formatReleaseDate(episode.airDate)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(surfaceVariantColor.copy(alpha = 0.55f))
+            .border(
+                1.dp,
+                if (isWatched) Color(0xFF10B981).copy(alpha = 0.45f)
+                else outlineColor.copy(alpha = 0.25f),
+                RoundedCornerShape(16.dp)
+            )
+            .padding(14.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top Row: E{num} + Title + Chevron on Left, AirDate/Duration/Watched on Right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    // E{num} Badge matching web MovieDetails.tsx
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "E${episode.episodeNumber}",
+                            color = Color(0xFF10B981),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = episode.title.ifBlank { "Episode ${episode.episodeNumber}" },
+                                color = if (isWatched) onSurfaceVariantColor else onSurfaceColor,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (episode.description.isNotBlank()) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (isDescriptionExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = "Toggle description",
+                                    tint = onSurfaceVariantColor,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { isDescriptionExpanded = !isDescriptionExpanded }
+                                )
+                            }
+                        }
+
+                        // Metadata badges under episode title: Air Date, Duration, Coming Soon
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            if (isUpcomingEpisode) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFF59E0B).copy(alpha = 0.15f))
+                                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "✨ Coming Soon",
+                                        color = Color(0xFFD97706),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            if (formattedAirDate.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarToday,
+                                        contentDescription = null,
+                                        tint = if (isUpcomingEpisode) Color(0xFFD97706) else onSurfaceVariantColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (isUpcomingEpisode) "Expected: $formattedAirDate" else formattedAirDate,
+                                        color = if (isUpcomingEpisode) Color(0xFFD97706) else onSurfaceVariantColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isUpcomingEpisode) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            if (formattedDuration.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        tint = onSurfaceVariantColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = formattedDuration,
+                                        color = onSurfaceVariantColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Watched Toggle Button on Top-Right
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isWatched) Color(0xFF10B981)
+                            else surfaceColor
+                        )
+                        .border(
+                            1.dp,
+                            if (isWatched) Color(0xFF10B981)
+                            else outlineColor.copy(alpha = 0.3f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onToggleWatched() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
+                        contentDescription = if (isWatched) "Watched" else "Mark as Watched",
+                        tint = if (isWatched) Color.Black else onSurfaceVariantColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Expandable Episode Description
+            AnimatedVisibility(visible = isDescriptionExpanded && episode.description.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(surfaceColor.copy(alpha = 0.85f))
+                        .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = episode.description,
+                        color = onSurfaceVariantColor,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Episode Links or Coming Soon Notify Row (Always visible, matching web MovieDetails.tsx lines 4739-4887)
+            if (validSortedLinks.isNotEmpty()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    validSortedLinks.forEach { link ->
+                        val linkKey = "ep_${seasonNumber}_${episode.episodeNumber}_${link.id}"
+                        StreamLinkActionCard(
+                            link = link,
+                            isLocked = !isSeasonAccessible,
+                            isExtracting = extractingLinkId == linkKey,
+                            onPlay = { onPlay(link) },
+                            onDownload = { onDownload(link) },
+                            onTelegram = { onTelegram(link) }
+                        )
+                    }
+                }
+            } else {
+                // Coming Soon Episode Card with Notify Me button
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFFF59E0B).copy(alpha = 0.12f),
+                                    Color(0xFFF97316).copy(alpha = 0.12f)
+                                )
+                            )
+                        )
+                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "✨ Coming Soon",
+                                color = Color(0xFFD97706),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (formattedAirDate.isNotBlank()) "Expected Air Date: $formattedAirDate" else "Air Date TBA",
+                                color = onSurfaceVariantColor,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSubscribed) Color(0xFF10B981).copy(alpha = 0.2f)
+                                    else Color(0xFFF59E0B)
+                                )
+                                .clickable {
+                                    isSubscribed = UpcomingSubscriptionManager.toggleSubscription(
+                                        context,
+                                        contentId,
+                                        seasonNumber,
+                                        episode.episodeNumber
+                                    )
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (isSubscribed) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                                    contentDescription = "Notify",
+                                    tint = if (isSubscribed) Color(0xFF10B981) else Color.Black,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isSubscribed) "Subscribed" else "Notify Me",
+                                    color = if (isSubscribed) Color(0xFF10B981) else Color.Black,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StreamLinkActionCard(
+    link: StreamLink,
+    isLocked: Boolean,
+    isExtracting: Boolean = false,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onTelegram: () -> Unit
+) {
+    val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+    val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+
+    val isHubcloud = remember(link.url) {
+        val u = link.url.lowercase()
+        u.contains("hubcloud") || u.contains("hubcould") ||
+                u.contains("hubdrive") || u.contains("vcloud") ||
+                u.contains("pixeldrain") || u.contains("tg://") || u.contains("t.me")
+    }
+
+    val playBrush = remember(isLocked, surfaceVariantColor) {
+        if (isLocked) {
+            Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF0D9488)))
+        }
+    }
+
+    val downloadBrush = remember(isLocked, surfaceVariantColor) {
+        if (isLocked) {
+            Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
+        } else {
+            Brush.horizontalGradient(listOf(Color(0xFF0891B2), Color(0xFF2563EB)))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(surfaceVariantColor.copy(alpha = 0.6f))
+            .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .padding(10.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Link Name + Size Pill Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(surfaceColor)
+                        .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = link.name.ifBlank { "1080p" },
+                        color = onSurfaceColor,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (link.size.isNotBlank() || isLocked) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (isLocked) "Locked" else "${link.size} ${link.unit}".trim(),
+                            color = Color(0xFF10B981),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 3-Button Row: [Play], [Download], [Telegram]
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Play Button
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(playBrush)
+                        .then(
+                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                            else Modifier
+                        )
+                        .clickable(enabled = !isExtracting) { onPlay() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isExtracting) {
+                            CircularProgressIndicator(
+                                color = Color.Black,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.PlayArrow,
+                                contentDescription = "Play",
+                                tint = if (isLocked) Color(0xFFEF4444) else Color.Black,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isLocked) "Locked" else "Play",
+                            color = if (isLocked) Color(0xFFEF4444) else Color.Black,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+
+                // Download Button
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(downloadBrush)
+                        .then(
+                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                            else Modifier
+                        )
+                        .clickable(enabled = !isExtracting) { onDownload() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isExtracting) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Download,
+                                contentDescription = "Download",
+                                tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isLocked) "Locked" else "Download",
+                            color = if (isLocked) Color(0xFFEF4444) else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Telegram Button
+                if (isHubcloud) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                if (isLocked) surfaceVariantColor
+                                else Color(0xFF24A1DE)
+                            )
+                            .then(
+                                if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                                else Modifier
+                            )
+                            .clickable { onTelegram() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Send,
+                            contentDescription = "Telegram",
+                            tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

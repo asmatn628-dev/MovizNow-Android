@@ -1,0 +1,418 @@
+package com.moviznow.app.data.util
+
+import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.model.SeasonItem
+import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.model.UserProfile
+
+/**
+ * Unified role and access control utilities matching the web application's
+ * `src/utils/roleUtils.ts` and `MovieDetails_78d816f2.tsx`.
+ */
+object RoleUtils {
+
+    val STAFF_ROLES = setOf(
+        "owner",
+        "admin",
+        "content_manager",
+        "user_manager",
+        "manager",
+        "editor"
+    )
+
+    val CONTENT_MANAGEMENT_ROLES = setOf(
+        "owner",
+        "admin",
+        "content_manager",
+        "editor",
+        "manager"
+    )
+
+    val USER_MANAGEMENT_ROLES = setOf(
+        "owner",
+        "admin",
+        "user_manager",
+        "manager"
+    )
+
+    val ADMIN_EMAILS = setOf(
+        "asmatullah9327@gmail.com",
+        "wmoviznow@gmail.com"
+    )
+
+    /**
+     * Checks if a user is an admin by email whitelist
+     */
+    fun isWhitelistedAdminEmail(email: String?): Boolean {
+        if (email.isNullOrBlank()) return false
+        return ADMIN_EMAILS.contains(email.lowercase().trim())
+    }
+
+    /**
+     * Checks if user is an owner or admin
+     */
+    fun isSuperAdmin(profile: UserProfile? = null, userEmail: String? = null): Boolean {
+        val email = (userEmail ?: profile?.email)?.lowercase()?.trim()
+        if (isWhitelistedAdminEmail(email)) return true
+        val role = profile?.role?.lowercase()?.trim() ?: ""
+        return role == "owner" || role == "admin"
+    }
+
+    /**
+     * Checks if the user has permission to manage catalog content (movies, series, collections, genres)
+     */
+    fun canManageContent(profile: UserProfile? = null, userEmail: String? = null): Boolean {
+        val email = (userEmail ?: profile?.email)?.lowercase()?.trim()
+        if (isWhitelistedAdminEmail(email)) return true
+        if (profile == null) return false
+        val role = profile.role.lowercase().trim()
+        return CONTENT_MANAGEMENT_ROLES.contains(role)
+    }
+
+    /**
+     * Checks if the user has permission to manage users, roles, and subscriptions
+     */
+    fun canManageUsers(profile: UserProfile? = null, userEmail: String? = null): Boolean {
+        val email = (userEmail ?: profile?.email)?.lowercase()?.trim()
+        if (isWhitelistedAdminEmail(email)) return true
+        if (profile == null) return false
+        val role = profile.role.lowercase().trim()
+        return USER_MANAGEMENT_ROLES.contains(role)
+    }
+
+    /**
+     * Checks if the user is any staff member
+     */
+    fun isStaffMember(profile: UserProfile? = null, userEmail: String? = null): Boolean {
+        val email = (userEmail ?: profile?.email)?.lowercase()?.trim()
+        if (isWhitelistedAdminEmail(email)) return true
+        if (profile == null) return false
+        val role = profile.role.lowercase().trim()
+        return STAFF_ROLES.contains(role)
+    }
+
+    /**
+     * Checks if the user is allowed to view draft / unpublished content
+     */
+    fun canViewDrafts(profile: UserProfile? = null, userEmail: String? = null): Boolean {
+        return canManageContent(profile, userEmail)
+    }
+
+    private fun normalizeAssignedEntries(profile: UserProfile?): List<String> {
+        return profile?.assignedContent
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+    }
+
+    /**
+     * Returns true if the content (whole item or any specific season like "contentId:s2")
+     * is explicitly assigned to the user via assignedContent.
+     */
+    fun isContentAssigned(profile: UserProfile?, contentId: String): Boolean {
+        val cleanId = contentId.trim()
+        if (cleanId.isBlank()) return false
+        return normalizeAssignedEntries(profile).any { entry ->
+            entry.equals(cleanId, ignoreCase = true) ||
+                entry.startsWith("$cleanId:", ignoreCase = true)
+        }
+    }
+
+    /**
+     * Returns true if the whole content (all seasons / full movie) is explicitly assigned
+     * to the user via assignedContent (entry without ":season" or with ":all" / ":*").
+     */
+    fun hasFullContentAssignment(profile: UserProfile?, contentId: String): Boolean {
+        val cleanId = contentId.trim()
+        if (cleanId.isBlank()) return false
+        return normalizeAssignedEntries(profile).any { entry ->
+            entry.equals(cleanId, ignoreCase = true) ||
+                entry.equals("$cleanId:all", ignoreCase = true) ||
+                entry.equals("$cleanId:*", ignoreCase = true)
+        }
+    }
+
+    /**
+     * Returns true if an assignedContent season identifier (e.g. "s2", "2", "S02", "Season 2")
+     * matches the given season number or title.
+     */
+    fun matchesSeasonIdentifier(
+        identifier: String,
+        seasonNumber: Int,
+        seasonTitle: String? = null
+    ): Boolean {
+        val norm = identifier.trim().lowercase()
+        if (norm.isBlank()) return false
+        if (norm == "all" || norm == "*") return true
+        if (norm == seasonNumber.toString()) return true
+        if (norm == "s$seasonNumber") return true
+        if (norm == "season $seasonNumber" || norm == "season_$seasonNumber" || norm == "season$seasonNumber") {
+            return true
+        }
+        val numMatch = Regex("""^(?:s|season[\s_-]*)?0*(\d+)$""").find(norm)
+        if (numMatch != null && numMatch.groupValues[1].toIntOrNull() == seasonNumber) {
+            return true
+        }
+        if (!seasonTitle.isNullOrBlank() && norm == seasonTitle.trim().lowercase()) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Priority tier for ordering catalog items:
+     * 2 = Explicitly assigned in assignedContent
+     * 1 = Otherwise playable/accessible for the user
+     * 0 = Locked / restricted
+     */
+    fun getAccessSortPriority(profile: UserProfile?, content: ContentItem): Int {
+        if (isContentAssigned(profile, content.id)) return 2
+        if (canUserStreamContent(profile, content)) return 1
+        return 0
+    }
+
+    /**
+     * Stable-sorts items so assigned and accessible items always appear first everywhere,
+     * while preserving the caller's existing sort order within each access tier.
+     */
+    fun sortAccessibleFirst(items: List<ContentItem>, profile: UserProfile?): List<ContentItem> {
+        if (items.size <= 1) return items
+        val normalizedAssigned = normalizeAssignedEntries(profile)
+        val role = profile?.role?.lowercase()?.trim() ?: ""
+        val email = profile?.email?.lowercase()?.trim() ?: ""
+        val isStaffOrAdmin = profile != null &&
+            (role == "owner" || role == "admin" || isWhitelistedAdminEmail(email) || canManageContent(profile, email))
+        val isGuest = profile == null || profile.isGuest
+        val isGeneralActiveSubscriber = !isGuest &&
+            role != "user" &&
+            role != "selected_content" &&
+            profile!!.effectiveStatus.lowercase().trim() == "active"
+
+        return items.sortedByDescending { item ->
+            val cleanId = item.id.trim()
+            val isAssigned = cleanId.isNotBlank() && normalizedAssigned.any { entry ->
+                entry.equals(cleanId, ignoreCase = true) ||
+                    entry.startsWith("$cleanId:", ignoreCase = true)
+            }
+            when {
+                isAssigned -> 2
+                item.isFree || isStaffOrAdmin -> 1
+                isGeneralActiveSubscriber && !item.status.equals("selected_content", ignoreCase = true) -> 1
+                else -> 0
+            }
+        }
+    }
+
+    /**
+     * Checks if a user can stream / play a specific content item.
+     * Assigned content always grants access regardless of account status (pending/expired/active) or role.
+     */
+    fun canUserStreamContent(profile: UserProfile?, content: ContentItem?): Boolean {
+        if (content == null) return false
+        if (content.isFree) return true
+        if (profile == null) return false
+
+        val role = profile.role.lowercase().trim()
+        val email = profile.email.lowercase().trim()
+        if (role == "owner" || role == "admin" || isWhitelistedAdminEmail(email) || canManageContent(profile, email)) {
+            return true
+        }
+
+        if (profile.isGuest) return false
+
+        if (isContentAssigned(profile, content.id)) return true
+
+        val effectiveStatus = profile.effectiveStatus.lowercase().trim()
+        val isSelectedContent = role == "selected_content"
+        val isContentSelectedOnly = content.status.equals("selected_content", ignoreCase = true)
+
+        return (
+            role != "user" &&
+            effectiveStatus == "active" &&
+            !(isSelectedContent || isContentSelectedOnly)
+        )
+    }
+
+    /**
+     * Checks if user has full access across all seasons and content items
+     */
+    fun hasFullAccess(profile: UserProfile?, content: ContentItem): Boolean {
+        if (content.isFree) return true
+        if (profile == null) return false
+
+        val role = profile.role.lowercase().trim()
+        val email = profile.email.lowercase().trim()
+        if (role == "owner" || role == "admin" || isWhitelistedAdminEmail(email) || canManageContent(profile, email)) {
+            return true
+        }
+
+        if (profile.isGuest) return false
+        if (hasFullContentAssignment(profile, content.id)) return true
+
+        val effectiveStatus = profile.effectiveStatus.lowercase().trim()
+        val isSelectedContent = role == "selected_content"
+        val isContentSelectedOnly = content.status.equals("selected_content", ignoreCase = true)
+
+        return (
+            role != "user" &&
+            effectiveStatus == "active" &&
+            !(isSelectedContent || isContentSelectedOnly)
+        )
+    }
+
+    /**
+     * Returns list of allowed season numbers or IDs explicitly assigned to the user
+     */
+    fun getAllowedSeasonIdentifiers(profile: UserProfile?, contentId: String): List<String> {
+        val cleanId = contentId.trim()
+        if (profile == null || cleanId.isBlank()) return emptyList()
+        return normalizeAssignedEntries(profile)
+            .filter { it.startsWith("$cleanId:", ignoreCase = true) }
+            .map { it.substringAfter(":").trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    /**
+     * Checks if a specific season is accessible for series playback
+     */
+    fun isSeasonAccessible(
+        season: SeasonItem,
+        profile: UserProfile?,
+        content: ContentItem
+    ): Boolean {
+        if (content.isFree) return true
+        if (hasFullAccess(profile, content)) return true
+        if (profile == null || profile.isGuest) return false
+        val allowed = getAllowedSeasonIdentifiers(profile, content.id)
+        return allowed.any { matchesSeasonIdentifier(it, season.seasonNumber, season.title) }
+    }
+
+    /**
+     * Checks if the user is authorized to use AI translation features.
+     * AI translation is strictly restricted to: admin, owner & VIP users only.
+     */
+    fun canUserUseAiTranslation(profile: UserProfile? = null, userEmail: String? = null): Boolean {
+        val email = userEmail ?: profile?.email
+        if (isWhitelistedAdminEmail(email)) return true
+        if (profile == null) return false
+
+        if (profile.role in listOf("owner", "admin", "manager", "content_manager", "user_manager")) {
+            return true
+        }
+
+        if (profile.role.equals("vip", ignoreCase = true) &&
+            (profile.status.equals("active", ignoreCase = true) || profile.status.isEmpty())
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    enum class ActionType {
+        NONE,
+        LOGIN,
+        MEMBERSHIP,
+        CART,
+        CONTACT
+    }
+
+    data class EligibilityResult(
+        val isEligible: Boolean,
+        val title: String = "",
+        val message: String = "",
+        val actionType: ActionType = ActionType.NONE,
+        val actionLabel: String = ""
+    )
+
+    /**
+     * Checks eligibility to play a stream link or start playback, returning
+     * user-facing title, message, and direct action if locked.
+     */
+    fun checkEligibility(
+        profile: UserProfile?,
+        content: ContentItem,
+        link: StreamLink? = null,
+        seasonNumber: Int? = null,
+        seasonTitle: String? = null
+    ): EligibilityResult {
+        // Sample link or free content is always allowed for everyone (including guests)
+        if (link?.isSample == true || link?.id.equals("sample", ignoreCase = true) ||
+            link?.name?.contains("sample", ignoreCase = true) == true ||
+            link?.url?.contains("sample", ignoreCase = true) == true ||
+            content.isFree
+        ) {
+            return EligibilityResult(isEligible = true)
+        }
+
+        // Unauthenticated guest check
+        if (profile == null || profile.isGuest) {
+            return EligibilityResult(
+                isEligible = false,
+                title = "Sign in required",
+                message = "Please sign in or log in to access links and watch this content.",
+                actionType = ActionType.LOGIN,
+                actionLabel = "Log In"
+            )
+        }
+
+        val hasFull = hasFullAccess(profile, content)
+        val isSeasonOk = if (seasonNumber != null && !hasFull) {
+            val allowed = getAllowedSeasonIdentifiers(profile, content.id)
+            allowed.any { matchesSeasonIdentifier(it, seasonNumber, seasonTitle) }
+        } else {
+            true
+        }
+
+        val canPlay = canUserStreamContent(profile, content) && isSeasonOk
+
+        if (!canPlay) {
+            val effStatus = profile.effectiveStatus.lowercase().trim()
+            val isPending = effStatus == "pending"
+            val isExpired = effStatus == "expired"
+            val isSelectedContent = profile.role.equals("selected_content", ignoreCase = true) ||
+                content.status.equals("selected_content", ignoreCase = true)
+
+            if (isSelectedContent) {
+                return EligibilityResult(
+                    isEligible = false,
+                    title = "Content Locked",
+                    message = "You don't have access to this content. Contact Admin.",
+                    actionType = ActionType.CONTACT,
+                    actionLabel = "Contact Support"
+                )
+            } else if (isPending) {
+                return EligibilityResult(
+                    isEligible = false,
+                    title = "Account Pending",
+                    message = "Your account activation is pending. Please Get Membership or Add any content to cart to activate your account.",
+                    actionType = ActionType.MEMBERSHIP,
+                    actionLabel = "Get Membership"
+                )
+            } else if (isExpired) {
+                val isTrial = profile.role.equals("trial", ignoreCase = true)
+                return EligibilityResult(
+                    isEligible = false,
+                    title = if (isTrial) "Trial Expired" else "Membership Expired",
+                    message = if (isTrial) {
+                        "Your free Trial has expired. Please get Membership to continue watching."
+                    } else {
+                        "Your membership has expired. Please renew to continue watching."
+                    },
+                    actionType = ActionType.MEMBERSHIP,
+                    actionLabel = if (isTrial) "Buy Membership" else "Renew Now"
+                )
+            } else {
+                return EligibilityResult(
+                    isEligible = false,
+                    title = "Access Restricted",
+                    message = "This content is locked. Please get a Membership or add it to cart to access links.",
+                    actionType = ActionType.MEMBERSHIP,
+                    actionLabel = "Get Membership"
+                )
+            }
+        }
+
+        return EligibilityResult(isEligible = true)
+    }
+}

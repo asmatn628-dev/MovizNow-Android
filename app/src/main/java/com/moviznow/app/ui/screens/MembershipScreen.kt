@@ -1,0 +1,871 @@
+package com.moviznow.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.moviznow.app.data.context.AppSettings
+import com.moviznow.app.data.model.*
+import com.moviznow.app.ui.components.details.ContactSupportButtons
+import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald700
+
+@Composable
+fun MembershipScreen(
+    userProfile: UserProfile?,
+    settings: AppSettings,
+    trendingMovies: List<ContentItem> = emptyList(),
+    onSelectPlan: (String) -> Unit,
+    onContentClick: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var selectedTier by remember { mutableStateOf("vip") }
+    var selectedPlanId by remember { mutableStateOf("1m") }
+
+    val currentPlans = if (selectedTier == "vip") VIP_PLANS else BASIC_PLANS
+    val activePlan = remember(selectedPlanId, selectedTier) {
+        ALL_MEMBERSHIP_PLANS.firstOrNull { it.id == selectedPlanId } ?: currentPlans.first()
+    }
+
+    val adminPhone = remember(settings.supportNumber) {
+        settings.supportNumber.ifBlank { "03416286423" }.replace("+", "").replace("-", "")
+    }
+
+    fun openWhatsApp(plan: String, price: String) {
+        val msg = "Assalam O Alaikum! I want to get the $plan plan for $price."
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            data = Uri.parse("https://wa.me/$adminPhone?text=${Uri.encode(msg)}")
+        }
+        context.startActivity(intent)
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp)
+    ) {
+
+        // 1. HERO HEADER WITH GUARANTEES RIBBON
+        item {
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Ambient Top Glow Line
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, Color(0xFFF59E0B), Color.Transparent)
+                                )
+                            )
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFFF59E0B).copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "VIP MEMBERSHIP & PRICING",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.sp,
+                                    color = Color(0xFFF59E0B)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Simple, honest pricing",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+
+                        Text(
+                            text = "Pay per title, or join the group and get 6–7 fresh HD movies delivered every single day.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+
+                        // Guarantees Ribbon
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
+                                Text("Instant Activation", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Emerald500)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                                Text("Daily Fresh HD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B))
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Default.Shield, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(16.dp))
+                                Text("No Hidden Fees", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA855F7))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. INTERACTIVE MEMBERSHIP PLANS SELECTOR
+        item {
+            Card(
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Membership Plans",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = Emerald500.copy(alpha = 0.12f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.3f))
+                        ) {
+                            Text(
+                                text = activePlan.name,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                color = Emerald500,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Plan Tier Switcher Tabs: VIP vs Basic
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+                                        else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                                    )
+                                    .clickable {
+                                        selectedTier = "vip"
+                                        if (!VIP_PLANS.any { it.id == selectedPlanId }) selectedPlanId = "1m"
+                                    }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = if (selectedTier == "vip") Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    Text("VIP", fontWeight = FontWeight.Black, fontSize = 13.sp, color = if (selectedTier == "vip") Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selectedTier == "basic") Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
+                                        else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                                    )
+                                    .clickable {
+                                        selectedTier = "basic"
+                                        if (!BASIC_PLANS.any { it.id == selectedPlanId }) selectedPlanId = "basic_1m"
+                                    }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = if (selectedTier == "basic") Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    Text("Basic", fontWeight = FontWeight.Black, fontSize = 13.sp, color = if (selectedTier == "basic") Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+
+                    // Plan Items List
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        currentPlans.forEach { plan ->
+                            val isSelected = plan.id == activePlan.id
+                            val is2Y = plan.id == "2y"
+                            val is1Y = plan.id == "1y"
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        if (isSelected) {
+                                            if (is2Y) Color(0xFF581C87).copy(alpha = 0.2f)
+                                            else if (is1Y) Color(0xFFF59E0B).copy(alpha = 0.15f)
+                                            else Emerald500.copy(alpha = 0.12f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                        }
+                                    )
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            if (is2Y) Color(0xFFA855F7)
+                                            else if (is1Y) Color(0xFFF59E0B)
+                                            else Emerald500
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                        },
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                    .clickable { selectedPlanId = plan.id }
+                                    .padding(14.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (is2Y) Brush.linearGradient(listOf(Color(0xFFE11D48), Color(0xFFA855F7), Color(0xFFF59E0B)))
+                                                else if (is1Y) Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+                                                else if (selectedTier == "basic") Brush.linearGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
+                                                else Brush.linearGradient(listOf(Color(0xFF059669), Color(0xFF0D9488)))
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(plan.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(plan.name, fontWeight = FontWeight.Black, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                if (plan.headerBadge.isNotBlank()) {
+                                                    Surface(shape = CircleShape, color = Color(0xFFF59E0B)) {
+                                                        Text(plan.headerBadge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                    }
+                                                }
+                                            }
+                                            Text("Rs. %,d".format(plan.price), fontWeight = FontWeight.Black, fontSize = 15.sp, color = Emerald500)
+                                        }
+
+                                        Spacer(modifier = Modifier.height(2.dp))
+
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("Rs. %,d / month".format(plan.perMonth), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (plan.saveBadge.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = Emerald500.copy(alpha = 0.15f),
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f))
+                                                ) {
+                                                    Text(plan.saveBadge, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Emerald500, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Instant Action CTA Button -> Opens TopUpScreen
+                    Button(
+                        onClick = { onSelectPlan(activePlan.id) },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent
+                        ),
+                        contentPadding = PaddingValues(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+                                else Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
+                            )
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Subscribe Now — Rs. %,d".format(activePlan.price),
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp,
+                                color = Color.White
+                            )
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. SIDE-BY-SIDE CLEAR DIFFERENCE COMPARISON TABLE
+        item {
+            Card(
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Emerald500.copy(alpha = 0.12f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f))
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald500, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("SIDE-BY-SIDE COMPARISON", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Emerald500)
+                        }
+                    }
+
+                    Text("Clear Difference Between Tiers", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Choose the subscription tier that best matches your watching preferences and budget.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    // Table Layout
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            // Header Row
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Features", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1.5f))
+                                Text("VIP", fontWeight = FontWeight.Black, fontSize = 12.sp, color = Color(0xFFF59E0B), textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(0.7f))
+                                Text("Basic", fontWeight = FontWeight.Black, fontSize = 12.sp, color = Color(0xFF0284C7), textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(0.7f))
+                            }
+
+                            val rows = listOf(
+                                Triple("All Movies & Series", true, true),
+                                Triple("Full HD 1080p Streaming", true, true),
+                                Triple("Instant AI Auto-Approval", true, true),
+                                Triple("Titles & Description Translation", true, false),
+                                Triple("Free Demanding", true, false),
+                                Triple("Offline Access", true, false),
+                                Triple("Priority 24/7 WhatsApp Support", true, false)
+                            )
+
+                            rows.forEachIndexed { idx, (feature, vipHas, basicHas) ->
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = feature,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (!basicHas) FontWeight.Bold else FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1.5f)
+                                    )
+                                    Box(modifier = Modifier.weight(0.7f), contentAlignment = Alignment.Center) {
+                                        if (vipHas) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
+                                        else Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                    Box(modifier = Modifier.weight(0.7f), contentAlignment = Alignment.Center) {
+                                        if (basicHas) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
+                                        else Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pro Tip Box
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Pro-Tip: Choose VIP for unlimited HD streaming, downloads and free demanding, or select Basic for super budget-friendly daily streaming.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. BASIC PLANS SECTION
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = CircleShape, color = Color(0xFF0284C7).copy(alpha = 0.15f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("BASIC PLANS", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color(0xFF0284C7))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Basic Plans", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                    Text("Full access to our entire catalog of HD movies and web series at budget-friendly prices.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+
+                BASIC_PLANS.forEach { plan ->
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (plan.popular) 2.dp else 1.dp,
+                            color = if (plan.popular) Color(0xFF0284C7) else Color(0xFF0284C7).copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Surface(shape = CircleShape, color = Color(0xFF0284C7).copy(alpha = 0.15f)) {
+                                    Text(
+                                        text = when (plan.id) {
+                                            "basic_1m" -> "ENTRY LEVEL"
+                                            "basic_3m" -> "QUARTERLY"
+                                            "basic_6m" -> "SEMI-ANNUAL"
+                                            else -> "ANNUAL PASS"
+                                        },
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF0284C7),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (plan.saveBadge.isNotBlank()) {
+                                    Surface(shape = CircleShape, color = Color(0xFF0284C7)) {
+                                        Text(plan.saveBadge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                    }
+                                }
+                            }
+
+                            Text(plan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                            Text("PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF0284C7))
+                            Text("≈ PKR %,d/month".format(plan.perMonth), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(14.dp))
+                                    Text("All movies & web series", fontSize = 12.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(14.dp))
+                                    Text("Full HD 1080p quality", fontSize = 12.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(14.dp))
+                                    Text("Instant AI Auto-Approval", fontSize = 12.sp)
+                                }
+                            }
+
+                            Button(
+                                onClick = { onSelectPlan(plan.id) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                            ) {
+                                Text("Join ${plan.name}", fontWeight = FontWeight.Black, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. PAY PER TITLE SECTION
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Emerald500.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Movie, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                    }
+                    Column {
+                        Text("Pay Per Title", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                        Text("Ideal if you just want specific movies or series on demand", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                PAY_PER_TITLE_PLANS.forEach { itemPlan ->
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.15f)) {
+                                    Text(itemPlan.badge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = Emerald500, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                }
+                                Icon(if (itemPlan.id == "single_movie") Icons.Default.Movie else Icons.Default.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            }
+
+                            Text(itemPlan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                            Text("PKR %,d".format(itemPlan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
+                            Text(itemPlan.subtitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                itemPlan.features.forEach { feat ->
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                        Text(feat, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = { openWhatsApp(itemPlan.name, "PKR ${itemPlan.price}") },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.Chat, contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.size(16.dp))
+                                    Text("Get on WhatsApp", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. VIP MEMBERSHIP PLANS SECTION
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = CircleShape, color = Color(0xFFE11D48).copy(alpha = 0.15f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFFE11D48), modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("SAVE UP TO 44% WITH VIP PASSES", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color(0xFFE11D48))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("VIP Membership Plans", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                    Text("Unlimited premium HD streaming + daily 6–7 HD movies delivered on WhatsApp.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+
+                // Explicit VIP Guarantee Box
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Emerald500.copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "VIP Guarantee: Unlimited High-Speed HD Streaming & Direct Downloads",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                            color = Emerald500
+                        )
+                    }
+                }
+
+                // VIP 1M, 3M, 6M, 1Y
+                VIP_PLANS.filter { it.id != "2y" }.forEach { plan ->
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (plan.popular) 2.dp else 1.dp,
+                            color = if (plan.popular) Color(0xFFF59E0B) else Emerald500.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(plan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                                Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.15f)) {
+                                    Text("VIP PASS", fontSize = 9.sp, fontWeight = FontWeight.Black, color = Emerald500, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                }
+                            }
+
+                            Text("PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
+                            Text("≈ PKR %,d/month".format(plan.perMonth), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Text("Unlimited HD Streaming & Downloads", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Text("Daily 6–7 HD movies", fontSize = 12.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Text("Latest web series", fontSize = 12.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Text("Priority WhatsApp support", fontSize = 12.sp)
+                                }
+                            }
+
+                            Button(
+                                onClick = { onSelectPlan(plan.id) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (plan.popular) Color(0xFFF59E0B) else Emerald500
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                            ) {
+                                Text(
+                                    text = if (plan.id == "1y") "Join 1-Year VIP" else "Join VIP Now",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2 Years VIP Mega Banner
+                val plan2Y = VIP_PLANS.first { it.id == "2y" }
+                Card(
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFA855F7)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Surface(shape = CircleShape, color = Color(0xFFA855F7).copy(alpha = 0.2f)) {
+                                Text("✨ UNLIMITED HD STREAMING & DOWNLOADS", fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color(0xFFA855F7), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                            Surface(shape = CircleShape, color = Color(0xFFE11D48)) {
+                                Text("👑 Mega VIP • Save 44%", fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                        }
+
+                        Text("2 Years VIP Pass", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("PKR %,d".format(plan2Y.price), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color(0xFFA855F7))
+                            Text("≈ PKR %,d/month".format(plan2Y.perMonth), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("PKR 7,200", fontSize = 13.sp, textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE11D48).copy(alpha = 0.15f)) {
+                                Text("Save PKR 3,200", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color(0xFFE11D48), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        }
+
+                        Button(
+                            onClick = { onSelectPlan("2y") },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                            contentPadding = PaddingValues(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFFE11D48), Color(0xFFA855F7), Color(0xFFF59E0B))))
+                        ) {
+                            Text("Join 2-Year VIP Pass", fontWeight = FontWeight.Black, fontSize = 14.sp, color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. FEATURE BADGES GRID
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceAround
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.Movie, contentDescription = null, tint = Emerald500, modifier = Modifier.size(24.dp))
+                        Text("Daily 6–7 Movies", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("Fresh HD catalog", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.Tv, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(24.dp))
+                        Text("Latest Series", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("Full releases", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.HighQuality, contentDescription = null, tint = Color(0xFF0D9488), modifier = Modifier.size(24.dp))
+                        Text("1080p Quality", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("Zero loss", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.Chat, contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.size(24.dp))
+                        Text("Priority Support", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("WhatsApp care", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        // 8. TRENDING MOVIES SECTION
+        if (trendingMovies.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color(0xFFF43F5E), modifier = Modifier.size(20.dp))
+                            Text("Trending Movies", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp)
+                    ) {
+                        items(trendingMovies.take(10)) { movie ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .width(110.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clickable { onContentClick(movie.id) }
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    AsyncImage(
+                                        model = movie.posterUrl,
+                                        contentDescription = movie.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 9. SUPPORT BUTTONS
+        item {
+            ContactSupportButtons(
+                content = null,
+                userProfile = userProfile
+            )
+        }
+    }
+}

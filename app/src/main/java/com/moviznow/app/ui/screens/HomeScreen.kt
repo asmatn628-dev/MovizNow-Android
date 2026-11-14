@@ -1,0 +1,1436 @@
+package com.moviznow.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ElectricBolt
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moviznow.app.data.model.*
+import com.moviznow.app.data.util.RoleUtils
+import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.home.*
+import com.moviznow.app.ui.theme.BadgeImdb
+import com.moviznow.app.ui.theme.Emerald400
+import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Zinc800
+import com.moviznow.app.ui.theme.Zinc900
+
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import coil.imageLoader
+import com.moviznow.app.ui.components.buildPosterImageRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+@Stable
+class HomeUiState {
+    val listState = LazyListState()
+    val recentlyViewedListState = LazyListState()
+    val trendingListState = LazyListState()
+    val newlyAddedListState = LazyListState()
+    val curatedListState = LazyListState()
+    val comingSoonListState = LazyListState()
+    val collectionModalGridState = LazyGridState()
+
+    var search by mutableStateOf("")
+    var sort by mutableStateOf("default")
+    var selectedType by mutableStateOf("")
+    var selectedGenre by mutableStateOf("")
+    var selectedLanguage by mutableStateOf("")
+    var selectedQuality by mutableStateOf("")
+    var selectedYear by mutableStateOf("")
+    var selectedOttPlatform by mutableStateOf("")
+    var selectedResolution by mutableStateOf("")
+
+    var showCatalogFilters by mutableStateOf(false)
+    var isRecentlyViewedVisible by mutableStateOf(true)
+    var isTrendingVisible by mutableStateOf(true)
+    var isNewlyAddedVisible by mutableStateOf(true)
+    var isCuratedVisible by mutableStateOf(true)
+    var isComingSoonVisible by mutableStateOf(true)
+
+    var activeModalCollection by mutableStateOf<CollectionItem?>(null)
+    var isCollectionsGridModalOpen by mutableStateOf(false)
+    var isVersionModalOpen by mutableStateOf(false)
+    var pendingHomeView by mutableStateOf<String?>(null)
+    var pendingCollectionId by mutableStateOf<String?>(null)
+
+    var currentPage by mutableIntStateOf(1)
+    var lastOpenedContentId by mutableStateOf<String?>(null)
+    var lastSyncedHeaderQuery by mutableStateOf("")
+
+    val hasActiveFilters: Boolean
+        get() = search.isNotBlank() ||
+                (sort.isNotBlank() && sort != "default") ||
+                selectedType.isNotBlank() ||
+                selectedGenre.isNotBlank() ||
+                selectedLanguage.isNotBlank() ||
+                selectedQuality.isNotBlank() ||
+                selectedYear.isNotBlank() ||
+                selectedOttPlatform.isNotBlank() ||
+                selectedResolution.isNotBlank()
+
+    fun clearAll() {
+        search = ""
+        sort = "default"
+        selectedType = ""
+        selectedGenre = ""
+        selectedLanguage = ""
+        selectedQuality = ""
+        selectedYear = ""
+        selectedOttPlatform = ""
+        selectedResolution = ""
+        currentPage = 1
+    }
+}
+
+@Composable
+fun HomeScreen(
+    allContent: List<ContentItem>,
+    userProfile: UserProfile?,
+    scrollingText: String = "",
+    isRefreshing: Boolean = false,
+    isProfileSyncing: Boolean = false,
+    searchQuery: String = "",
+    genres: List<GenreItem> = emptyList(),
+    languages: List<LanguageItem> = emptyList(),
+    qualities: List<QualityItem> = emptyList(),
+    collections: List<CollectionItem> = emptyList(),
+    favorites: Set<String> = emptySet(),
+    watchLater: Set<String> = emptySet(),
+    watched: Set<String> = emptySet(),
+    recentlyViewedIds: List<String> = emptyList(),
+    onContentClick: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit = {},
+    onToggleWatchLater: (String) -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onNavigateToMembership: () -> Unit = {},
+    onNavigateToReviews: () -> Unit = {},
+    onNavigate: (String) -> Unit = {},
+    onClearBackStack: () -> Unit = {},
+    reviews: List<ReviewItem> = emptyList(),
+    lastExportedAtPkt: String = "",
+    homeUiState: HomeUiState = remember { HomeUiState() },
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+
+    var showAccountStatusAlert by remember(userProfile?.uid, isProfileSyncing) { mutableStateOf(false) }
+    LaunchedEffect(userProfile?.uid, userProfile?.status, isProfileSyncing) {
+        if (isProfileSyncing || userProfile == null || (userProfile.status != "pending" && userProfile.status != "expired")) {
+            showAccountStatusAlert = false
+            return@LaunchedEffect
+        }
+        delay(5000)
+        if (!isProfileSyncing) {
+            showAccountStatusAlert = true
+        }
+    }
+
+    // Only sync top bar search query when the header search query itself changes
+    LaunchedEffect(searchQuery) {
+        if (homeUiState.lastSyncedHeaderQuery != searchQuery) {
+            homeUiState.lastSyncedHeaderQuery = searchQuery
+            homeUiState.search = searchQuery
+            homeUiState.currentPage = 1
+        }
+    }
+
+    val search = homeUiState.search
+    val sort = homeUiState.sort
+    val selectedType = homeUiState.selectedType
+    val selectedGenre = homeUiState.selectedGenre
+    val selectedLanguage = homeUiState.selectedLanguage
+    val selectedQuality = homeUiState.selectedQuality
+    val selectedYear = homeUiState.selectedYear
+    val selectedOttPlatform = homeUiState.selectedOttPlatform
+    val selectedResolution = homeUiState.selectedResolution
+    val currentPage = homeUiState.currentPage
+    val itemsPerPage = 18
+
+    val handleContentOpen = remember(onContentClick, homeUiState) {
+        { id: String ->
+            homeUiState.lastOpenedContentId = id
+            onContentClick(id)
+        }
+    }
+
+    // Content Map for fast O(1) lookups
+    val contentMap = remember(allContent) {
+        allContent.associateBy { it.id }
+    }
+
+    // Precompute O(1) watched Set including episode watch entries ("contentId,season,episode")
+    val watchedList = remember(userProfile?.watched) {
+        userProfile?.watched ?: emptyList()
+    }
+    val watchedSet = remember(watched, watchedList) {
+        val set = HashSet<String>(watched.size + watchedList.size)
+        watched.forEach { w ->
+            set.add(w)
+            val base = w.substringBefore(",")
+            if (base.isNotEmpty()) set.add(base)
+        }
+        watchedList.forEach { w ->
+            set.add(w)
+            val base = w.substringBefore(",")
+            if (base.isNotEmpty()) set.add(base)
+        }
+        set
+    }
+
+    // Recently viewed items with assigned/accessible first
+    val recentlyViewedItems = remember(recentlyViewedIds, contentMap, userProfile) {
+        RoleUtils.sortAccessibleFirst(recentlyViewedIds.mapNotNull { contentMap[it] }, userProfile)
+    }
+
+    // Unique Years for dropdown
+    val uniqueYears = remember(allContent) {
+        allContent.map { it.year }.filter { it > 1900 }.distinct().sortedDescending()
+    }
+
+    // Check active filters flag
+    val hasActiveFilters = remember(
+        search, sort, selectedType, selectedGenre,
+        selectedLanguage, selectedQuality, selectedYear,
+        selectedOttPlatform, selectedResolution
+    ) {
+        search.isNotBlank() ||
+                (sort.isNotBlank() && sort != "default") ||
+                selectedType.isNotBlank() ||
+                selectedGenre.isNotBlank() ||
+                selectedLanguage.isNotBlank() ||
+                selectedQuality.isNotBlank() ||
+                selectedYear.isNotBlank() ||
+                selectedOttPlatform.isNotBlank() ||
+                selectedResolution.isNotBlank()
+    }
+
+    fun clearAllFilters() {
+        homeUiState.search = ""
+        homeUiState.sort = "default"
+        homeUiState.selectedType = ""
+        homeUiState.selectedGenre = ""
+        homeUiState.selectedLanguage = ""
+        homeUiState.selectedQuality = ""
+        homeUiState.selectedYear = ""
+        homeUiState.selectedOttPlatform = ""
+        homeUiState.selectedResolution = ""
+        homeUiState.currentPage = 1
+    }
+
+    // Filter & Sort Items (assigned & accessible always shown first)
+    val filteredContent = remember(
+        allContent, search, sort, selectedType, selectedGenre,
+        selectedLanguage, selectedQuality, selectedYear,
+        selectedOttPlatform, selectedResolution, userProfile
+    ) {
+        val q = search.trim().lowercase()
+        val genreName = genres.find { it.id == selectedGenre }?.name?.lowercase() ?: selectedGenre.lowercase()
+        val langName = languages.find { it.id == selectedLanguage }?.name?.lowercase() ?: selectedLanguage.lowercase()
+        val qualityName = qualities.find { it.id == selectedQuality }?.name?.lowercase() ?: selectedQuality.lowercase()
+
+        var result = allContent.filter { item ->
+            // Type filter
+            if (selectedType.isNotBlank() && item.type != selectedType) return@filter false
+
+            // Search query filter
+            if (q.isNotBlank()) {
+                val matchesTitle = item.title.lowercase().contains(q) || item.secondTitle.lowercase().contains(q)
+                val matchesCast = item.cast.any { it.lowercase().contains(q) }
+                val matchesGenre = item.genres.any { it.lowercase().contains(q) }
+                val matchesYear = item.year.toString().contains(q)
+                val matchesDesc = item.description.lowercase().contains(q)
+                if (!matchesTitle && !matchesCast && !matchesGenre && !matchesYear && !matchesDesc) {
+                    return@filter false
+                }
+            }
+
+            // Genre filter
+            if (selectedGenre.isNotBlank()) {
+                val matches = item.genres.any { it.lowercase().contains(genreName) }
+                if (!matches) return@filter false
+            }
+
+            // Language filter
+            if (selectedLanguage.isNotBlank()) {
+                val matches = item.languages.any { it.lowercase().contains(langName) }
+                if (!matches) return@filter false
+            }
+
+            // Quality filter
+            if (selectedQuality.isNotBlank()) {
+                val matches = item.quality.lowercase().contains(qualityName) ||
+                        item.movieLinks.any { it.name.lowercase().contains(qualityName) }
+                if (!matches) return@filter false
+            }
+
+            // Year filter
+            if (selectedYear.isNotBlank()) {
+                if (item.year.toString() != selectedYear) return@filter false
+            }
+
+            // OTT Platform filter
+            if (selectedOttPlatform.isNotBlank()) {
+                val matches = item.ottPlatform.equals(selectedOttPlatform, ignoreCase = true)
+                if (!matches) return@filter false
+            }
+
+            // Resolution filter
+            if (selectedResolution.isNotBlank()) {
+                val resLow = selectedResolution.lowercase()
+                val matches = item.movieLinks.any { it.name.lowercase().contains(resLow) } ||
+                        item.quality.lowercase().contains(resLow)
+                if (!matches) return@filter false
+            }
+
+            true
+        }
+
+        // Apply sort, then prioritize assigned & accessible content first
+        result = when (sort) {
+            "reverse" -> result.reversed()
+            "newest" -> result.sortedByDescending { it.order }
+            "year" -> result.sortedByDescending { it.year }
+            "az" -> result.sortedBy { it.title.lowercase() }
+            else -> result
+        }
+
+        RoleUtils.sortAccessibleFirst(result, userProfile)
+    }
+
+    // Reset page to 1 when filters shrink total pages below currentPage
+    LaunchedEffect(filteredContent.size) {
+        if (homeUiState.currentPage > 1 && (homeUiState.currentPage - 1) * itemsPerPage >= filteredContent.size) {
+            homeUiState.currentPage = 1
+        }
+    }
+
+    // Scroll position on Page 2+ is preserved in homeUiState.listState when returning from Movie Details;
+    // scrolling to top only occurs when explicitly switching pages via Prev / Next / Go to Home buttons.
+
+    val coroutineScope = rememberCoroutineScope()
+
+    // Trending Collection matching web Home.tsx
+    val trendingCollection = remember(collections, allContent) {
+        val found = collections.find { c ->
+            (c.id == "71aWpZf98jb7zG6gtmgwG0" ||
+             c.id == "7R6Mc6ofAVfe5XSK3PMR" ||
+             c.id == "trending" ||
+             c.title.equals("trending", ignoreCase = true) ||
+             c.title.equals("trending now", ignoreCase = true)) &&
+             c.contentIds.size >= 2
+        }
+        if (found != null) return@remember found.copy(description = "")
+
+        val topIds = allContent.take(20).map { it.id }
+        if (topIds.size >= 2) {
+            CollectionItem(
+                id = "scroll_trending",
+                title = "Trending Now",
+                description = "",
+                contentIds = topIds,
+                order = 9999
+            )
+        } else null
+    }
+
+    // Newly Added Collection matching web Home.tsx
+    val newlyAddedCollection = remember(collections, allContent) {
+        val found = collections.find { c ->
+            (c.id == "99gpp9l0t5nhv" ||
+             c.id == "aWpZf98jb7zG6gtmgwG0" ||
+             c.id == "newly_added" ||
+             c.title.equals("newly added", ignoreCase = true)) &&
+             c.contentIds.size >= 2
+        }
+        if (found != null) return@remember found.copy(description = "")
+
+        val latestSorted = allContent.sortedByDescending { it.order }
+            .take(20)
+            .map { it.id }
+        if (latestSorted.size >= 2) {
+            CollectionItem(
+                id = "scroll_newly_added",
+                title = "Newly Added",
+                description = "",
+                contentIds = latestSorted,
+                order = 9998
+            )
+        } else null
+    }
+
+    // Curated Collections (excludes trending & newly added system collections)
+    val otherCollections = remember(collections) {
+        collections.filter { c ->
+            c.id != "71aWpZf98jb7zG6gtmgwG0" &&
+            c.id != "7R6Mc6ofAVfe5XSK3PMR" &&
+            c.id != "99gpp9l0t5nhv" &&
+            c.id != "aWpZf98jb7zG6gtmgwG0" &&
+            c.id != "trending" &&
+            c.id != "newly_added" &&
+            c.id != "scroll_trending" &&
+            c.id != "scroll_newly_added" &&
+            !c.title.equals("trending", ignoreCase = true) &&
+            !c.title.equals("trending now", ignoreCase = true) &&
+            !c.title.equals("newly added", ignoreCase = true) &&
+            c.contentIds.isNotEmpty()
+        }.sortedBy { it.order }
+    }
+
+    // Handle deep-link or notification requests targeting Home views & collections
+    LaunchedEffect(
+        homeUiState.pendingHomeView,
+        homeUiState.pendingCollectionId,
+        trendingCollection,
+        newlyAddedCollection,
+        collections
+    ) {
+        val reqView = homeUiState.pendingHomeView
+        val reqColId = homeUiState.pendingCollectionId
+
+        when {
+            reqView == "trending" && trendingCollection != null -> {
+                homeUiState.isCollectionsGridModalOpen = false
+                homeUiState.activeModalCollection = trendingCollection
+                homeUiState.collectionModalGridState.scrollToItem(0)
+                homeUiState.pendingHomeView = null
+            }
+            reqView == "newly_added" && newlyAddedCollection != null -> {
+                homeUiState.isCollectionsGridModalOpen = false
+                homeUiState.activeModalCollection = newlyAddedCollection
+                homeUiState.collectionModalGridState.scrollToItem(0)
+                homeUiState.pendingHomeView = null
+            }
+            reqView == "all_collections" -> {
+                homeUiState.activeModalCollection = null
+                homeUiState.isCollectionsGridModalOpen = true
+                homeUiState.pendingHomeView = null
+            }
+            reqView == "coming_soon" -> {
+                homeUiState.clearAll()
+                homeUiState.activeModalCollection = null
+                homeUiState.isCollectionsGridModalOpen = false
+                homeUiState.isComingSoonVisible = true
+                homeUiState.pendingHomeView = null
+                homeUiState.listState.animateScrollToItem(4)
+            }
+            !reqColId.isNullOrBlank() -> {
+                val cleanColId = reqColId.trim()
+                val matched = when {
+                    cleanColId.equals("tr", ignoreCase = true) ||
+                    cleanColId.equals("trending", ignoreCase = true) ||
+                    cleanColId.equals("scroll_trending", ignoreCase = true) ||
+                    cleanColId == trendingCollection?.id -> trendingCollection
+
+                    cleanColId.equals("na", ignoreCase = true) ||
+                    cleanColId.equals("newly_added", ignoreCase = true) ||
+                    cleanColId.equals("newly-added", ignoreCase = true) ||
+                    cleanColId.equals("scroll_newly_added", ignoreCase = true) ||
+                    cleanColId == newlyAddedCollection?.id -> newlyAddedCollection
+
+                    else -> collections.firstOrNull {
+                        it.id.equals(cleanColId, ignoreCase = true) ||
+                        it.title.equals(cleanColId, ignoreCase = true) ||
+                        it.title.replace(" ", "-").equals(cleanColId, ignoreCase = true)
+                    }
+                }
+                if (matched != null) {
+                    homeUiState.isCollectionsGridModalOpen = false
+                    homeUiState.activeModalCollection = matched
+                    homeUiState.collectionModalGridState.scrollToItem(0)
+                    homeUiState.pendingCollectionId = null
+                }
+            }
+        }
+    }
+
+    // Matching Collections for current search
+    val matchingCollections = remember(search, otherCollections, trendingCollection, newlyAddedCollection) {
+        if (search.isBlank()) emptyList()
+        else {
+            val q = search.trim().lowercase()
+            val list = mutableListOf<CollectionItem>()
+            if ("trending".contains(q) || "trending now".contains(q)) {
+                trendingCollection?.let { list.add(it) }
+            }
+            if ("newly added".contains(q) || "new".contains(q) || "recent".contains(q)) {
+                newlyAddedCollection?.let { list.add(it) }
+            }
+            otherCollections.filterTo(list) {
+                it.title.lowercase().contains(q) || it.description.lowercase().contains(q)
+            }
+            list.distinctBy { it.id }
+        }
+    }
+
+    // Trending Now items with assigned/accessible-first prioritization
+    val trendingItems = remember(trendingCollection, contentMap, userProfile) {
+        val raw = trendingCollection?.contentIds?.mapNotNull { contentMap[it] } ?: emptyList()
+        RoleUtils.sortAccessibleFirst(raw, userProfile)
+    }
+
+    // Newly Added items with assigned/accessible-first prioritization
+    val newlyAddedItems = remember(newlyAddedCollection, contentMap, userProfile) {
+        val raw = newlyAddedCollection?.contentIds?.mapNotNull { contentMap[it] } ?: emptyList()
+        RoleUtils.sortAccessibleFirst(raw, userProfile)
+    }
+
+    // Paginated sublist
+    val totalPages = maxOf(1, (filteredContent.size + itemsPerPage - 1) / itemsPerPage)
+    val paginatedItems = remember(filteredContent, currentPage) {
+        val start = (currentPage - 1) * itemsPerPage
+        filteredContent.drop(start).take(itemsPerPage)
+    }
+
+    val gridRows = remember(paginatedItems) {
+        paginatedItems.chunked(2)
+    }
+
+    val rowKeyToIndex = remember(gridRows) {
+        HashMap<String, Int>(gridRows.size).apply {
+            gridRows.forEachIndexed { idx, row ->
+                put("grid_row_${row.joinToString("_") { it.id }}", idx)
+            }
+        }
+    }
+
+    // Pre-warm horizontal carousel lead posters so scrolling onto carousels never flickers
+    LaunchedEffect(recentlyViewedItems, trendingItems, newlyAddedItems, otherCollections, contentMap) {
+        val loader = context.imageLoader
+        val appCtx = context.applicationContext
+        recentlyViewedItems.take(4).forEach { item ->
+            if (item.posterUrl.isNotBlank()) {
+                loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = true))
+            }
+        }
+        trendingItems.take(4).forEach { item ->
+            if (item.posterUrl.isNotBlank()) {
+                loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = false))
+            }
+        }
+        newlyAddedItems.take(4).forEach { item ->
+            if (item.posterUrl.isNotBlank()) {
+                loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = false))
+            }
+        }
+        otherCollections.take(4).forEach { col ->
+            val url = col.contentIds.firstNotNullOfOrNull { contentMap[it]?.posterUrl?.takeIf { p -> p.isNotBlank() } }
+            if (!url.isNullOrBlank()) {
+                loader.enqueue(buildPosterImageRequest(appCtx, url, isSmall = false))
+            }
+        }
+    }
+
+    // Lookahead poster prefetching ahead of visible grid rows during fast vertical scrolling
+    LaunchedEffect(homeUiState.listState, gridRows, rowKeyToIndex) {
+        if (gridRows.isEmpty()) return@LaunchedEffect
+        val loader = context.imageLoader
+        val appCtx = context.applicationContext
+        val prefetchedUrls = HashSet<String>(32)
+
+        // Warm first 3 rows immediately
+        for (idx in 0 until minOf(3, gridRows.size)) {
+            gridRows[idx].forEach { item ->
+                val url = item.posterUrl.trim()
+                if (url.isNotEmpty() && prefetchedUrls.add(url)) {
+                    loader.enqueue(buildPosterImageRequest(appCtx, url, isSmall = false))
+                }
+            }
+        }
+
+        snapshotFlow {
+            val visible = homeUiState.listState.layoutInfo.visibleItemsInfo
+            var maxRow = -1
+            for (i in visible.indices) {
+                val key = visible[i].key as? String ?: continue
+                val rowIdx = rowKeyToIndex[key]
+                if (rowIdx != null && rowIdx > maxRow) {
+                    maxRow = rowIdx
+                }
+            }
+            maxRow
+        }
+            .distinctUntilChanged()
+            .collect { lastVisibleRow ->
+                if (lastVisibleRow >= 0) {
+                    val startIdx = (lastVisibleRow + 1).coerceAtMost(gridRows.lastIndex)
+                    val endIdx = (lastVisibleRow + 6).coerceAtMost(gridRows.lastIndex)
+                    for (idx in startIdx..endIdx) {
+                        gridRows[idx].forEach { item ->
+                            val url = item.posterUrl.trim()
+                            if (url.isNotEmpty() && prefetchedUrls.add(url)) {
+                                loader.enqueue(buildPosterImageRequest(appCtx, url, isSmall = false))
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Continuous Scrolling Marquee Announcement Banner (fixed at top, decoupled from scroll view)
+        if (scrollingText.isNotBlank()) {
+            ScrollingBanner(
+                text = scrollingText
+            )
+        }
+
+        LazyColumn(
+            state = homeUiState.listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // User Welcome Banner (with role color, status, expiry & refresh data button)
+            item(key = "home_welcome_banner", contentType = "welcome_banner") {
+                UserWelcomeBanner(
+                    userProfile = userProfile,
+                    onRefresh = onRefresh,
+                    isRefreshing = isRefreshing,
+                    isProfileSyncing = isProfileSyncing
+                )
+            }
+
+            // 4. Pending / Expired Account Alerts (delayed so freshly signed-in users never see transient status flashes)
+            if (showAccountStatusAlert && !isProfileSyncing && userProfile != null && !userProfile.isGuest) {
+            if (userProfile.status == "pending") {
+                item(key = "home_pending_alert", contentType = "alert") {
+                    Surface(
+                        color = Color(0xFFD97706).copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFD97706).copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Account Pending Approval", fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24), fontSize = 13.5.sp)
+                                Text("Your subscription request is being reviewed by the team. Access will unlock shortly.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                            }
+                        }
+                    }
+                }
+            } else if (userProfile.status == "expired") {
+                item(key = "home_expired_alert", contentType = "alert") {
+                    Surface(
+                        color = Color(0xFFDC2626).copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDC2626).copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Subscription Expired", fontWeight = FontWeight.Bold, color = Color(0xFFF87171), fontSize = 13.5.sp)
+                                Text("Your plan has ended. Renew your plan to continue high-speed streaming.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                            }
+                            Button(
+                                onClick = onNavigateToMembership,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("Renew", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Category Chips (All Catalog, Movies, Series, Filters)
+        item(key = "home_category_chips", contentType = "chips") {
+            HomeCategoryChips(
+                selectedType = selectedType,
+                hasActiveFilters = hasActiveFilters,
+                showCatalogFilters = homeUiState.showCatalogFilters,
+                onSelectCategory = { type ->
+                    homeUiState.selectedType = type
+                    homeUiState.currentPage = 1
+                },
+                onToggleFilters = { homeUiState.showCatalogFilters = !homeUiState.showCatalogFilters },
+                onClearFilters = { clearAllFilters() }
+            )
+        }
+
+        // 6. Home Filters Bar (Always visible if search or active filters, or toggled)
+        item(key = "home_filters_bar", contentType = "filters") {
+            AnimatedVisibility(
+                visible = homeUiState.showCatalogFilters || hasActiveFilters,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                HomeFilters(
+                    search = search,
+                    onSearchChange = {
+                        homeUiState.search = it
+                        homeUiState.currentPage = 1
+                    },
+                    sort = sort,
+                    onSortChange = {
+                        homeUiState.sort = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedType = selectedType,
+                    onTypeChange = {
+                        homeUiState.selectedType = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedGenre = selectedGenre,
+                    onGenreChange = {
+                        homeUiState.selectedGenre = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedLanguage = selectedLanguage,
+                    onLanguageChange = {
+                        homeUiState.selectedLanguage = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedQuality = selectedQuality,
+                    onQualityChange = {
+                        homeUiState.selectedQuality = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedYear = selectedYear,
+                    onYearChange = {
+                        homeUiState.selectedYear = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedOttPlatform = selectedOttPlatform,
+                    onOttPlatformChange = {
+                        homeUiState.selectedOttPlatform = it
+                        homeUiState.currentPage = 1
+                    },
+                    selectedResolution = selectedResolution,
+                    onResolutionChange = {
+                        homeUiState.selectedResolution = it
+                        homeUiState.currentPage = 1
+                    },
+                    genres = genres,
+                    languages = languages,
+                    qualities = qualities,
+                    uniqueYears = uniqueYears,
+                    hasActiveFilters = hasActiveFilters,
+                    onClearFilters = { clearAllFilters() }
+                )
+            }
+        }
+
+        // 7. Search Matching Collection Banner
+        if (matchingCollections.isNotEmpty()) {
+            item(key = "home_matching_collections", contentType = "matching_collections") {
+                matchingCollections.forEach { matchCol ->
+                    Surface(
+                        color = Color(0xFF9333EA).copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF9333EA).copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp)
+                            .clickable {
+                                if (homeUiState.activeModalCollection?.id != matchCol.id) {
+                                    coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+                                }
+                                homeUiState.activeModalCollection = matchCol
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color(0xFFC084FC), modifier = Modifier.size(20.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Matching Collection: ${matchCol.title}", fontWeight = FontWeight.Bold, color = Color(0xFFE9D5FF), fontSize = 12.5.sp)
+                                Text("Tap to explore collection.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            }
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color(0xFFC084FC), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Editorial Content Sections (Only shown on Page 1 when not actively filtering)
+        if (!hasActiveFilters && currentPage == 1) {
+            // A. Recently Viewed
+            item(key = "home_recently_viewed", contentType = "editorial_row") {
+                RecentlyViewedSection(
+                    recentlyViewed = recentlyViewedItems,
+                    isVisible = homeUiState.isRecentlyViewedVisible,
+                    onToggleVisibility = { homeUiState.isRecentlyViewedVisible = !homeUiState.isRecentlyViewedVisible },
+                    onContentClick = handleContentOpen,
+                    favorites = favorites,
+                    watchLater = watchLater,
+                    watched = watchedList,
+                    onToggleFavorite = onToggleFavorite,
+                    onToggleWatchLater = onToggleWatchLater,
+                    userProfile = userProfile,
+                    listState = homeUiState.recentlyViewedListState,
+                    watchedSet = watchedSet,
+                    lastOpenedContentId = homeUiState.lastOpenedContentId
+                )
+            }
+
+            // B. Trending Now Row
+            if (trendingCollection != null && trendingItems.isNotEmpty()) {
+                item(key = "home_trending_row", contentType = "editorial_row") {
+                    CollectionRow(
+                        title = trendingCollection.title,
+                        description = null,
+                        icon = Icons.Default.TrendingUp,
+                        iconTint = Color(0xFFEC4899),
+                        iconBackground = Color(0xFFEC4899).copy(alpha = 0.15f),
+                        items = trendingItems,
+                        isVisible = homeUiState.isTrendingVisible,
+                        onToggleVisibility = { homeUiState.isTrendingVisible = !homeUiState.isTrendingVisible },
+                        onContentClick = handleContentOpen,
+                        favorites = favorites,
+                        watchLater = watchLater,
+                        watched = watchedList,
+                        onToggleFavorite = onToggleFavorite,
+                        onToggleWatchLater = onToggleWatchLater,
+                        userProfile = userProfile,
+                        scrollKey = "scroll_trending",
+                        listState = homeUiState.trendingListState,
+                        watchedSet = watchedSet,
+                        lastOpenedContentId = homeUiState.lastOpenedContentId,
+                        onViewAllClick = {
+                            if (homeUiState.activeModalCollection?.id != trendingCollection.id) {
+                                coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+                            }
+                            homeUiState.activeModalCollection = trendingCollection
+                        }
+                    )
+                }
+            }
+
+            // C. Newly Added Row
+            if (newlyAddedCollection != null && newlyAddedItems.isNotEmpty()) {
+                item(key = "home_newly_added_row", contentType = "editorial_row") {
+                    CollectionRow(
+                        title = newlyAddedCollection.title,
+                        description = null,
+                        icon = Icons.Default.ElectricBolt,
+                        iconTint = Color(0xFF06B6D4),
+                        iconBackground = Color(0xFF06B6D4).copy(alpha = 0.15f),
+                        items = newlyAddedItems,
+                        isVisible = homeUiState.isNewlyAddedVisible,
+                        onToggleVisibility = { homeUiState.isNewlyAddedVisible = !homeUiState.isNewlyAddedVisible },
+                        onContentClick = handleContentOpen,
+                        favorites = favorites,
+                        watchLater = watchLater,
+                        watched = watchedList,
+                        onToggleFavorite = onToggleFavorite,
+                        onToggleWatchLater = onToggleWatchLater,
+                        userProfile = userProfile,
+                        scrollKey = "scroll_newly_added",
+                        listState = homeUiState.newlyAddedListState,
+                        watchedSet = watchedSet,
+                        lastOpenedContentId = homeUiState.lastOpenedContentId,
+                        onViewAllClick = {
+                            if (homeUiState.activeModalCollection?.id != newlyAddedCollection.id) {
+                                coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+                            }
+                            homeUiState.activeModalCollection = newlyAddedCollection
+                        }
+                    )
+                }
+            }
+
+            // D. Curated Collections Overview (only displayed when custom collections exist)
+            if (otherCollections.isNotEmpty()) {
+                item(key = "home_curated_collections", contentType = "curated_row") {
+                    CuratedCollectionsOverview(
+                        collections = otherCollections,
+                        contentMap = contentMap,
+                        isVisible = homeUiState.isCuratedVisible,
+                        onToggleVisibility = { homeUiState.isCuratedVisible = !homeUiState.isCuratedVisible },
+                        onSelectCollection = { col ->
+                            if (homeUiState.activeModalCollection?.id != col.id) {
+                                coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+                            }
+                            homeUiState.activeModalCollection = col
+                        },
+                        onViewAll = { homeUiState.isCollectionsGridModalOpen = true },
+                        listState = homeUiState.curatedListState
+                    )
+                }
+            }
+
+            // E. Coming Soon Section
+            item(key = "home_coming_soon", contentType = "coming_soon_row") {
+                ComingSoonSection(
+                    allContent = allContent,
+                    isVisible = homeUiState.isComingSoonVisible,
+                    onToggleVisibility = { homeUiState.isComingSoonVisible = !homeUiState.isComingSoonVisible },
+                    onContentClick = handleContentOpen,
+                    listState = homeUiState.comingSoonListState
+                )
+            }
+        }
+
+        // 9. Main Catalog Grid Header (with Go to Home button on Page 2+)
+        item(key = "home_catalog_grid_header", contentType = "grid_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            hasActiveFilters -> "Search & Filter Results"
+                            currentPage > 1 -> "All Movies & Series • Page $currentPage"
+                            else -> "All Movies & Series"
+                        },
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (currentPage > 1) {
+                        Button(
+                            onClick = {
+                                clearAllFilters()
+                                homeUiState.currentPage = 1
+                                coroutineScope.launch {
+                                    homeUiState.listState.animateScrollToItem(0)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Emerald500,
+                                contentColor = Color.Black
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ChevronLeft,
+                                contentDescription = "Go to Home",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Go to Home",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    if (hasActiveFilters) {
+                        TextButton(onClick = { clearAllFilters() }) {
+                            Text("Reset Filters", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 10. Catalog Grid Items
+        if (paginatedItems.isEmpty()) {
+            item(key = "home_empty_grid", contentType = "empty_state") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("No titles found", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Try adjusting your search query or removing filters.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center)
+                        Button(
+                            onClick = { clearAllFilters() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black)
+                        ) {
+                            Text("Clear All Filters")
+                        }
+                    }
+                }
+            }
+        } else {
+            items(
+                items = gridRows,
+                key = { row -> "grid_row_${row.joinToString("_") { it.id }}" },
+                contentType = { "catalog_grid_row" }
+            ) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    row.forEach { item ->
+                        key(item.id) {
+                            val onItemClick = remember(item.id, handleContentOpen) { { handleContentOpen(item.id) } }
+                            val onItemFav = remember(item.id, onToggleFavorite) { { onToggleFavorite(item.id) } }
+                            val onItemWatchLater = remember(item.id, onToggleWatchLater) { { onToggleWatchLater(item.id) } }
+                            Box(modifier = Modifier.weight(1f)) {
+                                ContentCard(
+                                    content = item,
+                                    onClick = onItemClick,
+                                    fillWidth = true,
+                                    userProfile = userProfile,
+                                    selectedYear = selectedYear.takeIf { it.isNotBlank() },
+                                    isFavorite = favorites.contains(item.id),
+                                    isWatchLater = watchLater.contains(item.id),
+                                    isWatched = watchedSet.contains(item.id),
+                                    isRecentlyOpened = homeUiState.lastOpenedContentId == item.id,
+                                    onToggleFavorite = onItemFav,
+                                    onToggleWatchLater = onItemWatchLater
+                                )
+                            }
+                        }
+                    }
+                    if (row.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // 11. Pagination Controls
+        if (totalPages > 1) {
+            item(key = "home_pagination_controls", contentType = "pagination") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Previous Button
+                    OutlinedButton(
+                        onClick = {
+                            if (homeUiState.currentPage > 1) {
+                                homeUiState.currentPage -= 1
+                                if (homeUiState.currentPage > 1) {
+                                    onClearBackStack()
+                                }
+                                coroutineScope.launch {
+                                    homeUiState.listState.animateScrollToItem(0)
+                                }
+                            }
+                        },
+                        enabled = currentPage > 1,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Prev", fontSize = 12.sp)
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Text(
+                        text = "Page $currentPage / $totalPages",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    // Next Button
+                    Button(
+                        onClick = {
+                            if (homeUiState.currentPage < totalPages) {
+                                homeUiState.currentPage += 1
+                                onClearBackStack()
+                                coroutineScope.launch {
+                                    homeUiState.listState.animateScrollToItem(0)
+                                }
+                            }
+                        },
+                        enabled = currentPage < totalPages,
+                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Next", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Default.ChevronRight, contentDescription = "Next", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        // 12. Unified Support, WhatsApp Channels, Reviews & Version Footer (matching web Home.tsx)
+        item(key = "home_support_footer", contentType = "footer") {
+            val avgRating = remember(reviews) {
+                if (reviews.isNotEmpty()) {
+                    String.format(java.util.Locale.US, "%.1f", reviews.map { it.rating }.average())
+                } else {
+                    "4.9"
+                }
+            }
+            val reviewCount = if (reviews.isNotEmpty()) reviews.size else 24
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1. Need help or want to renew membership + WhatsApp direct link
+                Text(
+                    text = "Need help or want to renew membership?",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "WhatsApp: +923416286423",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Emerald500,
+                    modifier = Modifier.clickable {
+                        val userDetails = if (userProfile != null && !userProfile.isGuest) {
+                            "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
+                        } else ""
+                        val msg = Uri.encode("Hi, I need help with MovizNow.$userDetails")
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")))
+                        } catch (_: Exception) {}
+                    }
+                )
+
+                // 2. Join our WhatsApp Channel button + For Updates / For Clips pills
+                Surface(
+                    color = Color(0xFF25D366),
+                    shape = RoundedCornerShape(50),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.clickable {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")))
+                        } catch (_: Exception) {}
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Message,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Join our WhatsApp Channel",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = Emerald500.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
+                        modifier = Modifier.clickable {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")))
+                            } catch (_: Exception) {}
+                        }
+                    ) {
+                        Text(
+                            text = "For Updates",
+                            color = Emerald500,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    Surface(
+                        color = Color(0xFFA855F7).copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA855F7).copy(alpha = 0.35f)),
+                        modifier = Modifier.clickable {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")))
+                            } catch (_: Exception) {}
+                        }
+                    ) {
+                        Text(
+                            text = "For Clips",
+                            color = Color(0xFFA855F7),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // 3. Reviews Summary Block (Clickable -> Reviews Screen)
+                Column(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onNavigateToReviews() }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = avgRating,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            repeat(5) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFACC15),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Based on $reviewCount reviews",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // 4. Legal & Info Links Row: About • Contact • Terms of Service • Privacy Policy (single line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        "About" to "about",
+                        "Contact" to "contact",
+                        "Terms of Service" to "terms",
+                        "Privacy Policy" to "privacy"
+                    ).forEachIndexed { idx, (label, route) ->
+                        if (idx > 0) {
+                            Text(
+                                text = "•",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.clickable { onNavigate(route) }
+                        )
+                    }
+                }
+
+                // 5. Version Pill Button + Last Updated Timestamp (on next line below version)
+                Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.clickable { homeUiState.isVersionModalOpen = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = "Version Info",
+                                tint = Emerald500,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "v${com.moviznow.app.BuildConfig.VERSION_NAME}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    if (lastExportedAtPkt.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Emerald500)
+                                )
+                                Text(
+                                    text = "Updated: $lastExportedAtPkt",
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+    // Modal Overlays (kept mounted so opening and closing spring animations play smoothly)
+    CollectionModal(
+        collection = homeUiState.activeModalCollection,
+        onClose = { homeUiState.activeModalCollection = null },
+        contentMap = contentMap,
+        onContentClick = handleContentOpen,
+        favorites = favorites,
+        watchLater = watchLater,
+        watched = watchedList,
+        onToggleFavorite = onToggleFavorite,
+        onToggleWatchLater = onToggleWatchLater,
+        userProfile = userProfile,
+        gridState = homeUiState.collectionModalGridState,
+        watchedSet = watchedSet,
+        lastOpenedContentId = homeUiState.lastOpenedContentId
+    )
+
+    CollectionsGridModal(
+        isOpen = homeUiState.isCollectionsGridModalOpen,
+        onClose = { homeUiState.isCollectionsGridModalOpen = false },
+        collections = otherCollections,
+        contentMap = contentMap,
+        onSelectCollection = { col ->
+            if (homeUiState.activeModalCollection?.id != col.id) {
+                coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+            }
+            homeUiState.activeModalCollection = col
+        }
+    )
+
+    VersionInfoModal(
+        isOpen = homeUiState.isVersionModalOpen,
+        onClose = { homeUiState.isVersionModalOpen = false }
+    )
+}

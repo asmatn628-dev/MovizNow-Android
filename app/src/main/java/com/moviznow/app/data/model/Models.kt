@@ -1,0 +1,359 @@
+package com.moviznow.app.data.model
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+@Immutable
+@Serializable
+data class ContentItem(
+    val id: String,
+    val chunkId: String = "",
+    val type: String = if (chunkId.startsWith("series")) "series" else "movie",
+    val title: String = "",
+    val secondTitle: String = "",
+    val description: String = "",
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val trailerUrl: String = "",
+    val sampleUrl: String = "",
+    val trailers: List<TrailerItem> = emptyList(),
+    val year: Int = 0,
+    val runtime: String = "",
+    val releaseDate: String = "",
+    val country: String = "",
+    val rating: String = "",
+    val imdbUrl: String = "",
+    val imdbId: String = "",
+    val quality: String = "",
+    val qualityColor: String = "",
+    val ottPlatform: String = "",
+    val status: String = "published",
+    val isUpcoming: Boolean = false,
+    val subtitles: Boolean = false,
+    val genres: List<String> = emptyList(),
+    val languages: List<String> = emptyList(),
+    val cast: List<String> = emptyList(),
+    val movieLinks: List<StreamLink> = emptyList(),
+    val seasons: List<SeasonItem> = emptyList(),
+    val order: Long = 0L,
+    val isFree: Boolean = false
+)
+
+@Immutable
+@Serializable
+data class StreamLink(
+    val id: String = "",
+    val name: String = "",
+    val url: String = "",
+    val size: String = "",
+    val unit: String = "MB",
+    val isSample: Boolean = false
+)
+
+@Immutable
+@Serializable
+data class SeasonItem(
+    val seasonNumber: Int,
+    val title: String = "Season $seasonNumber",
+    val year: Int? = null,
+    val trailerUrl: String = "",
+    val episodes: List<EpisodeItem> = emptyList(),
+    val id: String = "s_$seasonNumber",
+    val isUpcoming: Boolean = false,
+    val seasonZipLinks: List<StreamLink> = emptyList(),
+    val seasonMkvLinks: List<StreamLink> = emptyList()
+)
+
+@Immutable
+@Serializable
+data class EpisodeItem(
+    val episodeNumber: Int,
+    val title: String = "Episode $episodeNumber",
+    val description: String = "",
+    val duration: String = "",
+    val airDate: String = "",
+    val isUpcoming: Boolean = false,
+    val links: List<StreamLink> = emptyList(),
+    val id: String = "ep_$episodeNumber"
+)
+
+@Immutable
+@Serializable
+data class TrailerItem(
+    val id: String = "",
+    val url: String = "",
+    val title: String = "",
+    val seasonNumber: Int? = null
+)
+
+@Immutable
+@Serializable
+data class GenreItem(
+    val id: String,
+    val name: String,
+    val order: Int = 0
+)
+
+@Immutable
+@Serializable
+data class LanguageItem(
+    val id: String,
+    val name: String,
+    val order: Int = 0
+)
+
+@Immutable
+@Serializable
+data class QualityItem(
+    val id: String,
+    val name: String,
+    val order: Int = 0,
+    val color: String = "#10b981"
+)
+
+@Immutable
+@Serializable
+data class CollectionItem(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    val contentIds: List<String> = emptyList(),
+    val order: Int = 0
+)
+
+@Immutable
+@Serializable
+data class ReviewItem(
+    val id: String = "",
+    val userId: String = "",
+    val userName: String = "Anonymous",
+    val userEmail: String = "",
+    val rating: Int = 5,
+    val comment: String = "",
+    val date: String = "",
+    val city: String? = null
+) {
+    val text: String get() = comment
+}
+
+@Immutable
+data class UserProfile(
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val role: String = "user", // "user", "basic", "vip", "owner", "admin"
+    val status: String = "active", // "active", "pending", "expired", "suspended"
+    val expiryDate: String? = null,
+    val assignedContent: List<String> = emptyList(),
+    val favorites: List<String> = emptyList(),
+    val watchLater: List<String> = emptyList(),
+    val watched: List<String> = emptyList(),
+    val upcomingSubscriptions: List<String> = emptyList(),
+    val trialActivated: Boolean = false,
+    val phone: String = "",
+    val city: String = "",
+    val hasPassword: Boolean = false,
+    val requirePasswordReset: Boolean = false,
+    val isGoogleUser: Boolean = false,
+    val provider: String = "",
+    val notification: String = "yes",
+    val isFcmDisabled: Boolean = false,
+    val fcmToken: String? = null,
+    val lastNotificationCheck: String? = null,
+    val notificationPreferences: Map<String, Any>? = null,
+    val movieRequests: List<MovieRequestRecord> = emptyList(),
+    val reported_links: List<ReportedLinkRecord> = emptyList(),
+    val orders: List<OrderRecord> = emptyList(),
+    val conshare: Boolean = false,
+    val android: Boolean = true
+) {
+    val isGuest: Boolean
+        get() = com.moviznow.app.util.RoleUtils.isGuestUser(this)
+
+    val effectiveStatus: String
+        get() = com.moviznow.app.util.RoleUtils.getEffectiveStatus(this)
+
+    val isExpired: Boolean
+        get() = com.moviznow.app.util.RoleUtils.isUserExpired(expiryDate, role)
+
+    val isVip: Boolean
+        get() = (role == "vip" || role == "owner" || role == "admin") && effectiveStatus == "active"
+
+    val isSubscribed: Boolean
+        get() = (role == "vip" || role == "basic" || role == "owner" || role == "admin") && effectiveStatus == "active"
+}
+
+@Serializable
+data class MovieRequestRecord(
+    val id: String = "",
+    val title: String = "",
+    val type: String = "movie", // "movie" or "series"
+    val year: String? = null,
+    val status: String = "pending", // "pending", "added", "rejected"
+    val createdAt: String = "",
+    val contentId: String? = null
+)
+
+@Serializable
+data class ReportedLinkRecord(
+    val contentTitle: String = "",
+    val linkName: String? = null,
+    val linkUrl: String? = null,
+    val status: String = "pending"
+)
+
+@Serializable
+data class OrderRecord(
+    val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val userRole: String = "user",
+    val phone: String = "",
+    val type: String = "membership", // "membership" or "content"
+    val planRole: String = "vip",
+    val amount: Int = 0,
+    val months: Int = 1,
+    val planName: String = "",
+    val status: String = "pending", // "pending", "approved", "declined", "cancelled"
+    val trxId: String = "",
+    val accountTitle: String = "",
+    val accountNumberLast4: String = "",
+    val paymentDateTime: String = "",
+    val paymentScreenshotUrl: String? = null,
+    val senderBank: String = "",
+    val paymentMethodId: String? = null,
+    val paymentMethodName: String = "",
+    val items: List<OrderItemRecord> = emptyList(),
+    val createdAt: String = ""
+)
+
+@Serializable
+data class OrderItemRecord(
+    val contentId: String = "",
+    val title: String = "",
+    val type: String = "movie", // "movie" or "season"
+    val seasonNumber: Int? = null,
+    val seasonId: String? = null,
+    val price: Int = 50
+)
+
+data class MembershipPlan(
+    val id: String,
+    val name: String,
+    val badge: String,
+    val durationDays: Int,
+    val pricePkr: Int,
+    val role: String,
+    val features: List<String>,
+    val isPopular: Boolean = false
+)
+
+data class ExtractionResult(
+    val originalUrl: String,
+    val directUrl: String? = null,
+    val candidates: List<CandidateLink> = emptyList(),
+    val title: String = "",
+    val size: String = "",
+    val isSuccess: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class CandidateLink(
+    val text: String,
+    val url: String
+)
+
+@Immutable
+data class PlayerQualityOption(
+    val id: String,
+    val label: String,
+    val qualityName: String,
+    val sizeText: String = "",
+    val rawUrl: String,
+    val resolvedUrl: String? = null,
+    val candidates: List<CandidateLink> = emptyList()
+)
+
+@Immutable
+data class InAppPlaybackSession(
+    val contentKey: String,
+    val content: ContentItem? = null,
+    val seasonNumber: Int? = null,
+    val episode: EpisodeItem? = null,
+    val title: String,
+    val streamUrl: String,
+    val selectedLinkId: String = "",
+    val selectedQualityLabel: String = "",
+    val qualityOptions: List<PlayerQualityOption> = emptyList(),
+    val candidates: List<CandidateLink> = emptyList(),
+    val accessibleSeasonNumbers: Set<Int>? = null
+)
+
+
+@Serializable
+data class AppUpdateInfo(
+    val latestVersionCode: Int,
+    val latestVersionName: String,
+    val minSupportedVersionCode: Int = 1,
+    val releaseNotes: String = "",
+    val apkUrl: String = "",
+    val catalogUrl: String = "",
+    val catalogUpdatedAt: String = "",
+    val productionBuildDateTime: String = "",
+    val mandatory: Boolean = false
+) {
+    val isUpdateAvailable: Boolean
+        get() = latestVersionCode > com.moviznow.app.BuildConfig.VERSION_CODE
+}
+
+data class CatalogSyncResult(
+    val isSuccess: Boolean,
+    val itemCount: Int = 0,
+    val message: String = "",
+    val isUpToDate: Boolean = false,
+    val exportedAt: String = "",
+    val exportedAtPkt: String = ""
+)
+
+@Serializable
+data class ContentVersionInfo(
+    val exportedAt: String = "",
+    val exportedAtPkt: String = "",
+    val version: String = "",
+    val catalogVersion: String = "",
+    val collectionsVersion: String = "",
+    val reviewsVersion: String = "",
+    val catalogUrl: String = "",
+    val collectionsUrl: String = "",
+    val reviewsUrl: String = ""
+)
+
+
+data class WhitelistedPhoneRecord(
+    val isWhitelisted: Boolean = false,
+    val standardizedPhone: String = "",
+    val uid: String? = null,
+    val authEmail: String? = null,
+    val phoneUser: UserProfile? = null
+)
+
+@Serializable
+data class InAppNotification(
+    val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val type: String = "movie", // "movie", "series", "general", "membership"
+    val contentId: String? = null,
+    val posterUrl: String? = null,
+    val buttonUrl: String? = null,
+    val buttonLabel: String? = null,
+    val targetAudience: String? = null,
+    val targetUserId: String? = null,
+    val targetUserIds: List<String> = emptyList(),
+    val createdAt: String = ""
+)
+
+

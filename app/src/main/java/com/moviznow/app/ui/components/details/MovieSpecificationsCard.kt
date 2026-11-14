@@ -1,0 +1,787 @@
+package com.moviznow.app.ui.components.details
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocalMovies
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.util.ContentFormatters
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MovieSpecificationsCard(
+    content: ContentItem,
+    imdbRating: String = content.rating,
+    fetchingImdb: Boolean = false,
+    isEnriching: Boolean = false,
+    canTranslate: Boolean = true,
+    onFilterClick: ((filterType: String, value: String) -> Unit)? = null,
+    onUpgradeForTranslate: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var isExpandedSynopsis by remember(content.id) { mutableStateOf(false) }
+    var translationMode by remember(content.id) { mutableStateOf("original") } // "original", "urdu", "roman"
+    var translatedSynopsis by remember(content.id) { mutableStateOf<String?>(null) }
+    var isTranslating by remember(content.id) { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    val formattedRuntime = remember(content.runtime) {
+        ContentFormatters.formatRuntime(content.runtime)
+    }
+
+    val formattedReleaseDate = remember(content.releaseDate) {
+        ContentFormatters.formatReleaseDate(content.releaseDate)
+    }
+
+    val countries = remember(content.country) {
+        content.country.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    val isSeries = content.type.equals("series", ignoreCase = true)
+
+    val cardBorderBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF06B6D4).copy(alpha = 0.45f),
+                Color(0xFF8B5CF6).copy(alpha = 0.35f),
+                Color(0xFFEC4899).copy(alpha = 0.45f)
+            )
+        )
+    }
+
+    val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+    val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(surfaceColor)
+            .border(1.dp, cardBorderBrush, RoundedCornerShape(22.dp))
+            .padding(18.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 1. Header Row: MOVIE/SERIES SPECIFICATIONS + Title (Year) & IMDb Rating Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Movie,
+                            contentDescription = null,
+                            tint = Color(0xFF10B981),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isSeries) "SERIES SPECIFICATIONS" else "MOVIE SPECIFICATIONS",
+                            color = Color(0xFF10B981),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp
+                        )
+                        if (isEnriching || fetchingImdb) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            CircularProgressIndicator(
+                                color = Color(0xFF10B981),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = buildString {
+                            append(content.title)
+                            if (content.year > 0) append(" (${content.year})")
+                        },
+                        color = onSurfaceColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        lineHeight = 21.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // IMDb Rating Badge on top-right
+                if (imdbRating.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFEAB308).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFFEAB308).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "IMDb",
+                                color = Color(0xFFD97706),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = imdbRating,
+                                color = onSurfaceColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 2. Top 3-Column Grid: Release Date, Runtime (for movies), Single Country
+            val showRelease = formattedReleaseDate.isNotBlank()
+            val showRuntime = !isSeries && formattedRuntime.isNotBlank()
+            val showSingleCountry = countries.size == 1
+
+            if (showRelease || showRuntime || showSingleCountry) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showRelease) {
+                        SpecGridBox(
+                            icon = Icons.Default.CalendarToday,
+                            label = "Release Date",
+                            value = formattedReleaseDate,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (showRuntime) {
+                        SpecGridBox(
+                            icon = Icons.Default.Schedule,
+                            label = "Runtime",
+                            value = formattedRuntime,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (showSingleCountry) {
+                        SpecGridBox(
+                            icon = Icons.Default.Public,
+                            label = "Country",
+                            value = countries.first(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // 3. Key-Value Rows matching web MovieDetails.tsx lines 3905-4020
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Multi-country row
+                if (countries.size > 1) {
+                    SpecRowContainer(
+                        icon = Icons.Default.Public,
+                        label = "Country"
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            countries.forEach { c ->
+                                SpecChip(text = c)
+                            }
+                        }
+                    }
+                }
+
+                // OTT Platform row
+                if (content.ottPlatform.isNotBlank()) {
+                    SpecRowContainer(
+                        icon = Icons.Default.Tv,
+                        label = "OTT"
+                    ) {
+                        OttBadge(
+                            platform = content.ottPlatform,
+                            isSmall = false,
+                            showName = true,
+                            showIcon = false
+                        )
+                    }
+                }
+
+                // Quality row (clickable to filter Home by quality, using exact quality color & capsule bubble)
+                if (content.quality.isNotBlank()) {
+                    val (qBgColor, qTextColor) = remember(content.quality, content.qualityColor) {
+                        com.moviznow.app.ui.components.getQualityPillColors(content.quality, content.qualityColor)
+                    }
+                    val pillShape = RoundedCornerShape(50)
+                    SpecRowContainer(
+                        icon = Icons.Default.HighQuality,
+                        label = "Quality"
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .clip(pillShape)
+                                .background(qBgColor, pillShape)
+                                .border(0.5.dp, qTextColor.copy(alpha = 0.25f), pillShape)
+                                .then(
+                                    if (onFilterClick != null) {
+                                        Modifier.clickable { onFilterClick.invoke("quality", content.quality) }
+                                    } else Modifier
+                                )
+                                .padding(horizontal = 10.dp, vertical = 3.5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = content.quality.trim(),
+                                color = qTextColor,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                style = androidx.compose.ui.text.TextStyle(
+                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Genre row (clickable to filter Home by genre)
+                if (content.genres.isNotEmpty()) {
+                    SpecRowContainer(
+                        icon = Icons.Default.LocalMovies,
+                        label = "Genre"
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            content.genres.forEach { genre ->
+                                SpecChip(
+                                    text = genre,
+                                    isInteractive = onFilterClick != null,
+                                    onClick = { onFilterClick?.invoke("genre", genre) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Language & Subtitles row (clickable to filter Home by language)
+                if (content.languages.isNotEmpty() || content.subtitles) {
+                    SpecRowContainer(
+                        icon = Icons.Default.Language,
+                        label = "Language"
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            content.languages.forEach { lang ->
+                                SpecChip(
+                                    text = lang,
+                                    isInteractive = onFilterClick != null,
+                                    onClick = { onFilterClick?.invoke("language", lang) }
+                                )
+                            }
+                            if (content.subtitles) {
+                                val pillShape = RoundedCornerShape(50)
+                                Box(
+                                    modifier = Modifier
+                                        .wrapContentSize()
+                                        .clip(pillShape)
+                                        .background(Color(0xFF10B981).copy(alpha = 0.14f), pillShape)
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), pillShape)
+                                        .padding(horizontal = 9.dp, vertical = 3.5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        modifier = Modifier.wrapContentSize(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ClosedCaption,
+                                            contentDescription = "Subtitles",
+                                            tint = Color(0xFF10B981),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Subtitle: Yes",
+                                            color = Color(0xFF10B981),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            style = androidx.compose.ui.text.TextStyle(
+                                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Cast Section
+            if (content.cast.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = onSurfaceVariantColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "CAST",
+                        color = onSurfaceVariantColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val pillShape = RoundedCornerShape(50)
+                    content.cast.forEach { actor ->
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .clip(pillShape)
+                                .background(surfaceVariantColor, pillShape)
+                                .border(1.dp, outlineColor.copy(alpha = 0.3f), pillShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = actor.trim(),
+                                color = onSurfaceColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                style = androidx.compose.ui.text.TextStyle(
+                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Synopsis Section
+            if (content.description.isNotBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SYNOPSIS",
+                        color = onSurfaceVariantColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+
+                    if (canTranslate) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (translationMode != "original") {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(surfaceVariantColor)
+                                        .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            translationMode = "original"
+                                            translatedSynopsis = null
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Original",
+                                        color = onSurfaceColor,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            if (!isTranslating) {
+                                                translationMode = "urdu"
+                                                isTranslating = true
+                                                coroutineScope.launch {
+                                                    val res = com.moviznow.app.data.service.TranslationService
+                                                        .getInstance(context)
+                                                        .translateText(content.description, "Urdu")
+                                                    translatedSynopsis = res
+                                                    isTranslating = false
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Color(0xFF10B981),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "اردو",
+                                            color = Color(0xFF10B981),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            if (!isTranslating) {
+                                                translationMode = "roman"
+                                                isTranslating = true
+                                                coroutineScope.launch {
+                                                    val res = com.moviznow.app.data.service.TranslationService
+                                                        .getInstance(context)
+                                                        .translateText(content.description, "Roman Urdu")
+                                                    translatedSynopsis = res
+                                                    isTranslating = false
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Color(0xFF10B981),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Roman Urdu",
+                                            color = Color(0xFF10B981),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (onUpgradeForTranslate != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                                .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                .clickable { onUpgradeForTranslate() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD97706),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Buy VIP to Translate",
+                                    color = Color(0xFFD97706),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (isTranslating) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color(0xFF10B981),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (translationMode == "urdu") "اردو میں ترجمہ ہو رہا ہے..." else "Translating to Roman Urdu...",
+                            color = Color(0xFF10B981),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                val displayedSynopsis = remember(content.description, translationMode, translatedSynopsis) {
+                    if (translationMode != "original" && !translatedSynopsis.isNullOrBlank()) {
+                        translatedSynopsis!!
+                    } else {
+                        content.description
+                    }
+                }
+
+                Text(
+                    text = "\"$displayedSynopsis\"",
+                    color = onSurfaceColor.copy(alpha = 0.9f),
+                    fontSize = 13.5.sp,
+                    fontStyle = FontStyle.Italic,
+                    lineHeight = 20.sp,
+                    maxLines = if (isExpandedSynopsis) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (displayedSynopsis.length > 180) {
+                    Text(
+                        text = if (isExpandedSynopsis) "Show Less" else "Read More",
+                        color = Color(0xFF10B981),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { isExpandedSynopsis = !isExpandedSynopsis }
+                            .padding(top = 6.dp, bottom = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecGridBox(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(surfaceVariantColor.copy(alpha = 0.7f))
+            .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .padding(10.dp)
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = onSurfaceVariantColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = label.uppercase(),
+                    color = onSurfaceVariantColor,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = value,
+                color = onSurfaceColor,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpecRowContainer(
+    icon: ImageVector,
+    label: String,
+    content: @Composable () -> Unit
+) {
+    val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = outlineColor.copy(alpha = 0.18f))
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.width(96.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = onSurfaceVariantColor,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label.uppercase(),
+                    color = onSurfaceVariantColor,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp
+                )
+            }
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecChip(
+    text: String,
+    isInteractive: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+    val pillShape = RoundedCornerShape(50)
+
+    Box(
+        modifier = Modifier
+            .wrapContentSize()
+            .clip(pillShape)
+            .background(surfaceVariantColor, pillShape)
+            .border(
+                1.dp,
+                if (isInteractive) Color(0xFF10B981).copy(alpha = 0.4f)
+                else outlineColor.copy(alpha = 0.3f),
+                pillShape
+            )
+            .then(
+                if (isInteractive && onClick != null) {
+                    Modifier.clickable { onClick() }
+                } else Modifier
+            )
+            .padding(horizontal = 10.dp, vertical = 3.5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text.trim(),
+            color = onSurfaceColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            style = androidx.compose.ui.text.TextStyle(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+            )
+        )
+    }
+}

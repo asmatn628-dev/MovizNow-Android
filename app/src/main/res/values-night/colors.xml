@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher Icon Dark Theme: White M, Black background -->
+    <color name="ic_launcher_bg">#09090B</color>
+    <color name="ic_launcher_m_color">#FFFFFF</color>
+</resources>

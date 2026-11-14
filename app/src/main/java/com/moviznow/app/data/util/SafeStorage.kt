@@ -1,0 +1,740 @@
+package com.moviznow.app.data.util
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.moviznow.app.data.model.InAppNotification
+import com.moviznow.app.data.model.MovieRequestRecord
+import com.moviznow.app.data.model.OrderItemRecord
+import com.moviznow.app.data.model.OrderRecord
+import com.moviznow.app.data.model.ReportedLinkRecord
+import com.moviznow.app.data.model.UserProfile
+import org.json.JSONArray
+import org.json.JSONObject
+
+class SafeStorage private constructor(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences("moviznow_safe_storage", Context.MODE_PRIVATE)
+
+    companion object {
+        @Volatile
+        private var INSTANCE: SafeStorage? = null
+
+        fun getInstance(context: Context): SafeStorage {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: SafeStorage(context).also { INSTANCE = it }
+            }
+        }
+    }
+
+    fun getItem(key: String): String? {
+        return prefs.getString(key, null)
+    }
+
+    fun setItem(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+    }
+
+    fun removeItem(key: String) {
+        prefs.edit().remove(key).apply()
+    }
+
+    fun clear() {
+        prefs.edit().clear().apply()
+    }
+
+    // ==========================================
+    // USER PROFILE CACHE
+    // ==========================================
+
+    fun getCachedProfile(): UserProfile? {
+        val str = getItem("profile_cache") ?: return null
+        return try {
+            val json = JSONObject(str)
+            userProfileFromJson(json)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setCachedProfile(profile: UserProfile) {
+        try {
+            val json = userProfileToJson(profile)
+            setItem("profile_cache", json.toString())
+            setItem("profile_cache_timestamp", System.currentTimeMillis().toString())
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun clearCachedProfile() {
+        removeItem("profile_cache")
+        removeItem("profile_cache_timestamp")
+    }
+
+    fun getUserProfileVersion(uid: String): String {
+        return getItem("profile_version_$uid") ?: "0"
+    }
+
+    fun setUserProfileVersion(uid: String, version: String) {
+        setItem("profile_version_$uid", version)
+    }
+
+    // ==========================================
+    // NOTIFICATIONS CACHE
+    // ==========================================
+
+    fun getCachedNotifications(): List<InAppNotification>? {
+        val str = getItem("cached_notifications_data") ?: return null
+        return try {
+            val arr = JSONArray(str)
+            val list = mutableListOf<InAppNotification>()
+            for (i in 0 until arr.length()) {
+                list.add(inAppNotificationFromJson(arr.getJSONObject(i)))
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setCachedNotifications(list: List<InAppNotification>) {
+        try {
+            val arr = JSONArray()
+            for (n in list) {
+                arr.put(inAppNotificationToJson(n))
+            }
+            setItem("cached_notifications_data", arr.toString())
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun getCachedNotificationsVersion(): String {
+        return getItem("cached_notifications_version") ?: "0"
+    }
+
+    fun setCachedNotificationsVersion(v: String) {
+        setItem("cached_notifications_version", v)
+    }
+
+    // ==========================================
+    // SETTINGS VERSION CACHE
+    // ==========================================
+
+    fun getCachedSettingsVersion(): String {
+        return getItem("cached_settings_version") ?: "0"
+    }
+
+    fun setCachedSettingsVersion(v: String) {
+        setItem("cached_settings_version", v)
+    }
+
+    // ==========================================
+    // PENDING QUEUE HELPERS (OFFLINE SYNC)
+    // ==========================================
+
+    fun setNeedsUserSync(needsSync: Boolean) {
+        prefs.edit().putBoolean("needs_user_sync", needsSync).apply()
+    }
+
+    fun needsUserSync(): Boolean {
+        return prefs.getBoolean("needs_user_sync", false) || hasAnyPendingQueues()
+    }
+
+    fun hasAnyPendingQueues(): Boolean {
+        return getItem("pending_favorites_array") != null ||
+                getItem("pending_watch_later_array") != null ||
+                getItem("pending_watched_marks") != null ||
+                getItem("pending_orders_array") != null ||
+                getItem("pending_reviews_array") != null ||
+                getItem("pending_reported_links") != null ||
+                getItem("pending_movie_requests") != null ||
+                getItem("pending_user_updates") != null
+    }
+
+    // FAVORITES
+    fun getPendingFavorites(): List<String>? {
+        val str = getItem("pending_favorites_array") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<String>()
+            for (i in 0 until jsonArray.length()) {
+                list.add(jsonArray.getString(i))
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingFavorites(list: List<String>) {
+        val jsonArray = JSONArray(list)
+        setItem("pending_favorites_array", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingFavorites() {
+        removeItem("pending_favorites_array")
+    }
+
+    // WATCH LATER
+    fun getPendingWatchLater(): List<String>? {
+        val str = getItem("pending_watch_later_array") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<String>()
+            for (i in 0 until jsonArray.length()) {
+                list.add(jsonArray.getString(i))
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingWatchLater(list: List<String>) {
+        val jsonArray = JSONArray(list)
+        setItem("pending_watch_later_array", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingWatchLater() {
+        removeItem("pending_watch_later_array")
+    }
+
+    // WATCHED MARKS
+    fun getPendingWatched(): List<String>? {
+        val str = getItem("pending_watched_marks") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<String>()
+            for (i in 0 until jsonArray.length()) {
+                list.add(jsonArray.getString(i))
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingWatched(list: List<String>) {
+        val jsonArray = JSONArray(list)
+        setItem("pending_watched_marks", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingWatched() {
+        removeItem("pending_watched_marks")
+    }
+
+    // ORDERS
+    fun getPendingOrders(): List<Map<String, Any>>? {
+        val str = getItem("pending_orders_array") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<Map<String, Any>>()
+            for (i in 0 until jsonArray.length()) {
+                val obj = jsonArray.getJSONObject(i)
+                val map = mutableMapOf<String, Any>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = obj.get(k)
+                }
+                list.add(map)
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingOrders(orders: List<Map<String, Any>>) {
+        val jsonArray = JSONArray()
+        for (o in orders) {
+            jsonArray.put(JSONObject(o))
+        }
+        setItem("pending_orders_array", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingOrders() {
+        removeItem("pending_orders_array")
+    }
+
+    // REVIEWS
+    fun getPendingReviews(): List<Map<String, Any>>? {
+        val str = getItem("pending_reviews_array") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<Map<String, Any>>()
+            for (i in 0 until jsonArray.length()) {
+                val obj = jsonArray.getJSONObject(i)
+                val map = mutableMapOf<String, Any>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = obj.get(k)
+                }
+                list.add(map)
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingReviews(reviews: List<Map<String, Any>>) {
+        val jsonArray = JSONArray()
+        for (r in reviews) {
+            jsonArray.put(JSONObject(r))
+        }
+        setItem("pending_reviews_array", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingReviews() {
+        removeItem("pending_reviews_array")
+    }
+
+    // REPORTED LINKS
+    fun getPendingReportedLinks(): List<ReportedLinkRecord>? {
+        val str = getItem("pending_reported_links") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<ReportedLinkRecord>()
+            for (i in 0 until jsonArray.length()) {
+                val obj = jsonArray.getJSONObject(i)
+                list.add(
+                    ReportedLinkRecord(
+                        contentTitle = obj.optString("contentTitle"),
+                        linkName = obj.optString("linkName"),
+                        linkUrl = obj.optString("linkUrl"),
+                        status = obj.optString("status", "pending")
+                    )
+                )
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingReportedLinks(reports: List<ReportedLinkRecord>) {
+        val jsonArray = JSONArray()
+        for (r in reports) {
+            val obj = JSONObject()
+            obj.put("contentTitle", r.contentTitle)
+            obj.put("linkName", r.linkName)
+            obj.put("linkUrl", r.linkUrl)
+            obj.put("status", r.status)
+            jsonArray.put(obj)
+        }
+        setItem("pending_reported_links", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingReportedLinks() {
+        removeItem("pending_reported_links")
+    }
+
+    // MOVIE REQUESTS
+    fun getPendingMovieRequests(): List<MovieRequestRecord>? {
+        val str = getItem("pending_movie_requests") ?: return null
+        return try {
+            val jsonArray = JSONArray(str)
+            val list = mutableListOf<MovieRequestRecord>()
+            for (i in 0 until jsonArray.length()) {
+                val obj = jsonArray.getJSONObject(i)
+                list.add(
+                    MovieRequestRecord(
+                        id = obj.optString("id"),
+                        title = obj.optString("title"),
+                        year = obj.optString("year"),
+                        type = obj.optString("type", "movie"),
+                        status = obj.optString("status", "pending")
+                    )
+                )
+            }
+            list
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingMovieRequests(requests: List<MovieRequestRecord>) {
+        val jsonArray = JSONArray()
+        for (req in requests) {
+            val obj = JSONObject()
+            obj.put("id", req.id)
+            obj.put("title", req.title)
+            obj.put("year", req.year ?: "")
+            obj.put("type", req.type)
+            obj.put("status", req.status)
+            jsonArray.put(obj)
+        }
+        setItem("pending_movie_requests", jsonArray.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingMovieRequests() {
+        removeItem("pending_movie_requests")
+    }
+
+    // USER UPDATES MAP
+    fun getPendingUserUpdates(uid: String): Map<String, Any>? {
+        val str = getItem("pending_user_updates") ?: return null
+        return try {
+            val rootObj = JSONObject(str)
+            if (!rootObj.has(uid)) return null
+            val userObj = rootObj.getJSONObject(uid)
+            val map = mutableMapOf<String, Any>()
+            val keys = userObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = userObj.get(k)
+            }
+            map
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun setPendingUserUpdate(uid: String, fields: Map<String, Any>) {
+        val str = getItem("pending_user_updates") ?: "{}"
+        val rootObj = try { JSONObject(str) } catch (_: Exception) { JSONObject() }
+        val existingUserObj = if (rootObj.has(uid)) rootObj.getJSONObject(uid) else JSONObject()
+        for ((k, v) in fields) {
+            existingUserObj.put(k, v)
+        }
+        rootObj.put(uid, existingUserObj)
+        setItem("pending_user_updates", rootObj.toString())
+        setNeedsUserSync(true)
+    }
+
+    fun clearPendingUserUpdates(uid: String) {
+        val str = getItem("pending_user_updates") ?: return
+        try {
+            val rootObj = JSONObject(str)
+            rootObj.remove(uid)
+            if (rootObj.length() == 0) {
+                removeItem("pending_user_updates")
+            } else {
+                setItem("pending_user_updates", rootObj.toString())
+            }
+        } catch (e: Exception) {
+            removeItem("pending_user_updates")
+        }
+    }
+
+    fun clearAllPendingQueues() {
+        removeItem("needs_user_sync")
+        removeItem("pending_favorites_array")
+        removeItem("pending_watch_later_array")
+        removeItem("pending_watched_marks")
+        removeItem("pending_orders_array")
+        removeItem("pending_reviews_array")
+        removeItem("pending_reported_links")
+        removeItem("pending_movie_requests")
+        removeItem("pending_user_updates")
+    }
+
+    // ==========================================
+    // JSON SERIALIZATION HELPERS
+    // ==========================================
+
+    fun userProfileToJson(p: UserProfile): JSONObject {
+        val json = JSONObject()
+        json.put("uid", p.uid)
+        json.put("email", p.email)
+        json.put("displayName", p.displayName)
+        json.put("photoUrl", p.photoUrl)
+        json.put("role", p.role)
+        json.put("status", p.status)
+        if (p.expiryDate != null) json.put("expiryDate", p.expiryDate)
+        json.put("phone", p.phone)
+        json.put("city", p.city)
+        json.put("hasPassword", p.hasPassword)
+        json.put("requirePasswordReset", p.requirePasswordReset)
+        json.put("isGoogleUser", p.isGoogleUser)
+        json.put("provider", p.provider)
+        json.put("notification", p.notification)
+        json.put("isFcmDisabled", p.isFcmDisabled)
+        if (p.fcmToken != null) json.put("fcmToken", p.fcmToken)
+        if (p.lastNotificationCheck != null) json.put("lastNotificationCheck", p.lastNotificationCheck)
+        json.put("trialActivated", p.trialActivated)
+        json.put("conshare", p.conshare)
+        json.put("android", p.android)
+
+        // String lists
+        val favArr = JSONArray(); p.favorites.forEach { favArr.put(it) }; json.put("favorites", favArr)
+        val wlArr = JSONArray(); p.watchLater.forEach { wlArr.put(it) }; json.put("watchLater", wlArr)
+        val wArr = JSONArray(); p.watched.forEach { wArr.put(it) }; json.put("watched", wArr)
+        val acArr = JSONArray(); p.assignedContent.forEach { acArr.put(it) }; json.put("assignedContent", acArr)
+        val usArr = JSONArray(); p.upcomingSubscriptions.forEach { usArr.put(it) }; json.put("upcomingSubscriptions", usArr)
+
+        // Notification preferences
+        if (p.notificationPreferences != null) {
+            json.put("notificationPreferences", JSONObject(p.notificationPreferences))
+        }
+
+        // Movie Requests
+        val mrArr = JSONArray()
+        p.movieRequests.forEach { mr ->
+            val o = JSONObject()
+            o.put("id", mr.id)
+            o.put("title", mr.title)
+            o.put("type", mr.type)
+            if (mr.year != null) o.put("year", mr.year)
+            o.put("status", mr.status)
+            o.put("createdAt", mr.createdAt)
+            if (mr.contentId != null) o.put("contentId", mr.contentId)
+            mrArr.put(o)
+        }
+        json.put("movieRequests", mrArr)
+
+        // Reported Links
+        val rlArr = JSONArray()
+        p.reported_links.forEach { rl ->
+            val o = JSONObject()
+            o.put("contentTitle", rl.contentTitle)
+            if (rl.linkName != null) o.put("linkName", rl.linkName)
+            if (rl.linkUrl != null) o.put("linkUrl", rl.linkUrl)
+            o.put("status", rl.status)
+            rlArr.put(o)
+        }
+        json.put("reported_links", rlArr)
+
+        // Orders
+        val oArr = JSONArray()
+        p.orders.forEach { ord ->
+            val o = JSONObject()
+            o.put("id", ord.id)
+            o.put("userId", ord.userId)
+            o.put("userName", ord.userName)
+            o.put("userEmail", ord.userEmail)
+            o.put("userRole", ord.userRole)
+            o.put("phone", ord.phone)
+            o.put("type", ord.type)
+            o.put("planRole", ord.planRole)
+            o.put("amount", ord.amount)
+            o.put("months", ord.months)
+            o.put("planName", ord.planName)
+            o.put("status", ord.status)
+            o.put("trxId", ord.trxId)
+            o.put("accountTitle", ord.accountTitle)
+            o.put("accountNumberLast4", ord.accountNumberLast4)
+            o.put("paymentDateTime", ord.paymentDateTime)
+            if (ord.paymentScreenshotUrl != null) o.put("paymentScreenshotUrl", ord.paymentScreenshotUrl)
+            o.put("senderBank", ord.senderBank)
+            if (ord.paymentMethodId != null) o.put("paymentMethodId", ord.paymentMethodId)
+            o.put("paymentMethodName", ord.paymentMethodName)
+            o.put("createdAt", ord.createdAt)
+
+            val itmArr = JSONArray()
+            ord.items.forEach { itm ->
+                val io = JSONObject()
+                io.put("contentId", itm.contentId)
+                io.put("title", itm.title)
+                io.put("type", itm.type)
+                if (itm.seasonNumber != null) io.put("seasonNumber", itm.seasonNumber)
+                if (itm.seasonId != null) io.put("seasonId", itm.seasonId)
+                io.put("price", itm.price)
+                itmArr.put(io)
+            }
+            o.put("items", itmArr)
+            oArr.put(o)
+        }
+        json.put("orders", oArr)
+
+        return json
+    }
+
+    fun userProfileFromJson(obj: JSONObject): UserProfile {
+        fun optStringList(key: String): List<String> {
+            val arr = obj.optJSONArray(key) ?: return emptyList()
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "")
+                if (s.isNotEmpty()) list.add(s)
+            }
+            return list
+        }
+
+        val notifPrefsMap = mutableMapOf<String, Any>()
+        val npObj = obj.optJSONObject("notificationPreferences")
+        if (npObj != null) {
+            val keys = npObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                notifPrefsMap[k] = npObj.get(k)
+            }
+        }
+
+        val mrList = mutableListOf<MovieRequestRecord>()
+        val mrArr = obj.optJSONArray("movieRequests")
+        if (mrArr != null) {
+            for (i in 0 until mrArr.length()) {
+                val o = mrArr.getJSONObject(i)
+                mrList.add(
+                    MovieRequestRecord(
+                        id = o.optString("id", ""),
+                        title = o.optString("title", ""),
+                        type = o.optString("type", "movie"),
+                        year = if (o.has("year") && !o.isNull("year")) o.optString("year") else null,
+                        status = o.optString("status", "pending"),
+                        createdAt = o.optString("createdAt", ""),
+                        contentId = if (o.has("contentId") && !o.isNull("contentId")) o.optString("contentId") else null
+                    )
+                )
+            }
+        }
+
+        val rlList = mutableListOf<ReportedLinkRecord>()
+        val rlArr = obj.optJSONArray("reported_links")
+        if (rlArr != null) {
+            for (i in 0 until rlArr.length()) {
+                val o = rlArr.getJSONObject(i)
+                rlList.add(
+                    ReportedLinkRecord(
+                        contentTitle = o.optString("contentTitle", ""),
+                        linkName = if (o.has("linkName") && !o.isNull("linkName")) o.optString("linkName") else null,
+                        linkUrl = if (o.has("linkUrl") && !o.isNull("linkUrl")) o.optString("linkUrl") else null,
+                        status = o.optString("status", "pending")
+                    )
+                )
+            }
+        }
+
+        val ordList = mutableListOf<OrderRecord>()
+        val ordArr = obj.optJSONArray("orders")
+        if (ordArr != null) {
+            for (i in 0 until ordArr.length()) {
+                val o = ordArr.getJSONObject(i)
+                val itmList = mutableListOf<OrderItemRecord>()
+                val itmArr = o.optJSONArray("items")
+                if (itmArr != null) {
+                    for (j in 0 until itmArr.length()) {
+                        val io = itmArr.getJSONObject(j)
+                        itmList.add(
+                            OrderItemRecord(
+                                contentId = io.optString("contentId", ""),
+                                title = io.optString("title", ""),
+                                type = io.optString("type", "movie"),
+                                seasonNumber = if (io.has("seasonNumber") && !io.isNull("seasonNumber")) io.optInt("seasonNumber") else null,
+                                seasonId = if (io.has("seasonId") && !io.isNull("seasonId")) io.optString("seasonId") else null,
+                                price = io.optInt("price", 50)
+                            )
+                        )
+                    }
+                }
+
+                ordList.add(
+                    OrderRecord(
+                        id = o.optString("id", ""),
+                        userId = o.optString("userId", ""),
+                        userName = o.optString("userName", ""),
+                        userEmail = o.optString("userEmail", ""),
+                        userRole = o.optString("userRole", "user"),
+                        phone = o.optString("phone", ""),
+                        type = o.optString("type", "membership"),
+                        planRole = o.optString("planRole", "vip"),
+                        amount = o.optInt("amount", 0),
+                        months = o.optInt("months", 1),
+                        planName = o.optString("planName", ""),
+                        status = o.optString("status", "pending"),
+                        trxId = o.optString("trxId", ""),
+                        accountTitle = o.optString("accountTitle", ""),
+                        accountNumberLast4 = o.optString("accountNumberLast4", ""),
+                        paymentDateTime = o.optString("paymentDateTime", ""),
+                        paymentScreenshotUrl = if (o.has("paymentScreenshotUrl") && !o.isNull("paymentScreenshotUrl")) o.optString("paymentScreenshotUrl") else null,
+                        senderBank = o.optString("senderBank", ""),
+                        paymentMethodId = if (o.has("paymentMethodId") && !o.isNull("paymentMethodId")) o.optString("paymentMethodId") else null,
+                        paymentMethodName = o.optString("paymentMethodName", ""),
+                        items = itmList,
+                        createdAt = o.optString("createdAt", "")
+                    )
+                )
+            }
+        }
+
+        return UserProfile(
+            uid = obj.optString("uid", ""),
+            email = obj.optString("email", ""),
+            displayName = obj.optString("displayName", ""),
+            photoUrl = obj.optString("photoUrl", obj.optString("photoURL", "")),
+            role = obj.optString("role", "user"),
+            status = obj.optString("status", "active"),
+            expiryDate = if (obj.has("expiryDate") && !obj.isNull("expiryDate")) obj.optString("expiryDate") else null,
+            assignedContent = optStringList("assignedContent"),
+            favorites = optStringList("favorites"),
+            watchLater = optStringList("watchLater"),
+            watched = optStringList("watched"),
+            upcomingSubscriptions = optStringList("upcomingSubscriptions"),
+            trialActivated = obj.optBoolean("trialActivated", false),
+            phone = obj.optString("phone", ""),
+            city = obj.optString("city", ""),
+            hasPassword = obj.optBoolean("hasPassword", false),
+            requirePasswordReset = obj.optBoolean("requirePasswordReset", false),
+            isGoogleUser = obj.optBoolean("isGoogleUser", false),
+            provider = obj.optString("provider", ""),
+            notification = obj.optString("notification", "yes"),
+            isFcmDisabled = obj.optBoolean("isFcmDisabled", false),
+            fcmToken = if (obj.has("fcmToken") && !obj.isNull("fcmToken")) obj.optString("fcmToken") else null,
+            lastNotificationCheck = if (obj.has("lastNotificationCheck") && !obj.isNull("lastNotificationCheck")) obj.optString("lastNotificationCheck") else null,
+            notificationPreferences = if (notifPrefsMap.isNotEmpty()) notifPrefsMap else null,
+            movieRequests = mrList,
+            reported_links = rlList,
+            orders = ordList,
+            conshare = obj.optBoolean("conshare", false),
+            android = obj.optBoolean("android", true)
+        )
+    }
+
+    fun inAppNotificationToJson(n: InAppNotification): JSONObject {
+        val o = JSONObject()
+        o.put("id", n.id)
+        o.put("title", n.title)
+        o.put("body", n.body)
+        o.put("type", n.type)
+        if (n.contentId != null) o.put("contentId", n.contentId)
+        if (n.posterUrl != null) o.put("posterUrl", n.posterUrl)
+        if (n.buttonUrl != null) o.put("buttonUrl", n.buttonUrl)
+        if (n.buttonLabel != null) o.put("buttonLabel", n.buttonLabel)
+        if (n.targetAudience != null) o.put("targetAudience", n.targetAudience)
+        if (n.targetUserId != null) o.put("targetUserId", n.targetUserId)
+        if (n.targetUserIds.isNotEmpty()) {
+            val arr = JSONArray()
+            n.targetUserIds.forEach { arr.put(it) }
+            o.put("targetUserIds", arr)
+        }
+        o.put("createdAt", n.createdAt)
+        return o
+    }
+
+    fun inAppNotificationFromJson(o: JSONObject): InAppNotification {
+        val targetIds = mutableListOf<String>()
+        val idsArr = o.optJSONArray("targetUserIds")
+        if (idsArr != null) {
+            for (i in 0 until idsArr.length()) {
+                val idStr = idsArr.optString(i, "")
+                if (idStr.isNotBlank()) targetIds.add(idStr)
+            }
+        }
+        return InAppNotification(
+            id = o.optString("id", ""),
+            title = o.optString("title", ""),
+            body = o.optString("body", ""),
+            type = o.optString("type", "movie"),
+            contentId = if (o.has("contentId") && !o.isNull("contentId")) o.optString("contentId") else null,
+            posterUrl = if (o.has("posterUrl") && !o.isNull("posterUrl")) o.optString("posterUrl") else null,
+            buttonUrl = if (o.has("buttonUrl") && !o.isNull("buttonUrl")) o.optString("buttonUrl") else null,
+            buttonLabel = if (o.has("buttonLabel") && !o.isNull("buttonLabel")) o.optString("buttonLabel") else null,
+            targetAudience = if (o.has("targetAudience") && !o.isNull("targetAudience")) o.optString("targetAudience") else null,
+            targetUserId = if (o.has("targetUserId") && !o.isNull("targetUserId")) o.optString("targetUserId") else null,
+            targetUserIds = targetIds,
+            createdAt = o.optString("createdAt", "")
+        )
+    }
+}

@@ -1,0 +1,134 @@
+package com.moviznow.app.data.updater
+
+import android.content.Context
+import com.google.firebase.FirebaseApp
+import com.google.firebase.firestore.FirebaseFirestore
+import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.SafeStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+object SyncUserDataManager {
+
+    suspend fun executeSyncUserData(
+        context: Context,
+        currentUserUid: String,
+        currentProfile: UserProfile?,
+        reason: String = "manual"
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (currentUserUid.isBlank()) return@withContext false
+
+        val safeStorage = SafeStorage.getInstance(context)
+        val firestore = try {
+            FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "moviznow-app")
+        } catch (e: Exception) {
+            FirebaseFirestore.getInstance()
+        }
+
+        val nowUtc = ChunkMetaUtils.getUtcVersion()
+        val userRef = firestore.collection("users").document(currentUserUid)
+
+        val pendingFavs = safeStorage.getPendingFavorites()
+        val pendingWatchLater = safeStorage.getPendingWatchLater()
+        val pendingWatched = safeStorage.getPendingWatched()
+        val pendingOrders = safeStorage.getPendingOrders()
+        val pendingReviews = safeStorage.getPendingReviews()
+        val pendingReported = safeStorage.getPendingReportedLinks()
+        val pendingRequests = safeStorage.getPendingMovieRequests()
+        val pendingUserUpdates = safeStorage.getPendingUserUpdates(currentUserUid)
+
+        val shouldSyncToServer = safeStorage.needsUserSync() || reason == "manual" || reason == "10_hour_sync" || reason == "auto_10h"
+
+        if (shouldSyncToServer) {
+            val updatesToPush = mutableMapOf<String, Any>()
+
+            if (pendingFavs != null) updatesToPush["favorites"] = pendingFavs
+            if (pendingWatchLater != null) updatesToPush["watchLater"] = pendingWatchLater
+            if (pendingWatched != null) updatesToPush["watched"] = pendingWatched.take(50)
+            if (pendingOrders != null && pendingOrders.isNotEmpty()) {
+                val existingOrders = currentProfile?.orders ?: emptyList()
+                val orderMap = mutableMapOf<String, Any>()
+                existingOrders.forEach { o -> if (o.id.isNotBlank()) orderMap[o.id] = o }
+                pendingOrders.forEach { o ->
+                    val id = o["id"] as? String
+                    if (!id.isNullOrBlank()) orderMap[id] = o
+                }
+                updatesToPush["orders"] = orderMap.values.toList()
+            }
+            if (pendingReviews != null && pendingReviews.isNotEmpty()) {
+                updatesToPush["pendingReviews"] = pendingReviews
+            }
+            if (pendingReported != null && pendingReported.isNotEmpty()) {
+                updatesToPush["reported_links"] = pendingReported.map { r ->
+                    mapOf(
+                        "contentTitle" to r.contentTitle,
+                        "linkName" to (r.linkName ?: ""),
+                        "linkUrl" to (r.linkUrl ?: ""),
+                        "status" to r.status
+                    )
+                }
+            }
+            if (pendingRequests != null && pendingRequests.isNotEmpty()) {
+                updatesToPush["movieRequests"] = pendingRequests.map { req ->
+                    mapOf(
+                        "id" to req.id,
+                        "title" to req.title,
+                        "year" to (req.year ?: ""),
+                        "type" to req.type,
+                        "status" to req.status
+                    )
+                }
+            }
+            if (pendingUserUpdates != null) {
+                updatesToPush.putAll(pendingUserUpdates)
+            }
+
+            updatesToPush["android"] = true
+            updatesToPush["lastActive"] = nowUtc
+            updatesToPush["lastSyncTime"] = nowUtc
+            updatesToPush["uid"] = currentUserUid
+
+            try {
+                val batch = firestore.batch()
+                batch.set(userRef, updatesToPush, com.google.firebase.firestore.SetOptions.merge())
+                batch.set(
+                    firestore.collection("chunk_meta").document("versions"),
+                    mapOf(
+                        "users" to mapOf(currentUserUid to nowUtc),
+                        "updatedAt" to nowUtc
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+
+                batch.commit().await()
+
+                // Clean up local pending queues ONLY after confirmed write success
+                safeStorage.clearAllPendingQueues()
+                safeStorage.setNeedsUserSync(false)
+                safeStorage.setItem("profile_version_$currentUserUid", nowUtc)
+                safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
+
+                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(currentUserUid to nowUtc)))
+
+            } catch (syncErr: Exception) {
+                syncErr.printStackTrace()
+                safeStorage.setNeedsUserSync(true)
+                return@withContext false
+            }
+        }
+
+        // Save 10-hour refresh & sync timestamp upon successful sync
+        val nowMs = System.currentTimeMillis().toString()
+        val prefs = context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("last_user_refresh_and_sync_time_$currentUserUid", nowMs)
+            .putString("last_unified_10h_refresh_sync_time_v2_$currentUserUid", nowMs)
+            .putString("last_sync_or_refresh_time", nowMs)
+            .apply()
+        safeStorage.setItem("last_sync_or_refresh_time", nowMs)
+
+        true
+    }
+}

@@ -1,0 +1,291 @@
+package com.moviznow.app.ui.components
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.moviznow.app.R
+import com.moviznow.app.data.context.LanguageManager
+import com.moviznow.app.data.model.InAppNotification
+import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.theme.Emerald500
+
+@Composable
+fun AppHeader(
+    userProfile: UserProfile?,
+    notifications: List<InAppNotification>,
+    onMarkNotificationsRead: () -> Unit,
+    onNotificationClick: (InAppNotification) -> Unit,
+    onSearchClick: () -> Unit,
+    isSearchActive: Boolean = false,
+    hasActiveFilter: Boolean = false,
+    onClearFilters: (() -> Unit)? = null,
+    onProfileClick: () -> Unit,
+    onNavigate: (String) -> Unit,
+    onLoginClick: () -> Unit,
+    cartItemCount: Int = 0,
+    onCartClick: () -> Unit,
+    showBackButton: Boolean = false,
+    onBackClick: () -> Unit = {},
+    isDarkTheme: Boolean = true,
+    onToggleTheme: (() -> Unit)? = null,
+    languageManager: LanguageManager,
+    headerText: String = "MovizNow",
+    modifier: Modifier = Modifier
+) {
+    val currentLang by languageManager.currentLanguage.collectAsState()
+    fun t(key: String): String = languageManager.getString(key)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        tonalElevation = 6.dp,
+        shadowElevation = 4.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left: Back Button & Branding Logo
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                if (showBackButton) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .padding(end = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = t("Back"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onNavigate("home") }
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDarkTheme) Color(0xFF09090B) else Color.White,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_moviznow_logo),
+                                contentDescription = "MovizNow Logo",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = headerText,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Emerald500,
+                        letterSpacing = (-0.5).sp,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Right: Action Buttons Row
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Search Toggle Button
+                Surface(
+                    shape = CircleShape,
+                    color = if (hasActiveFilter || isSearchActive) Emerald500.copy(alpha = 0.15f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                    border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onSearchClick) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = t("Search and Filters"),
+                            tint = if (hasActiveFilter || isSearchActive) Emerald500 else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Clear Filters Button (shown when filter is active)
+                if (hasActiveFilter && onClearFilters != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFEF4444).copy(alpha = 0.15f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        IconButton(onClick = onClearFilters) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = t("Clear Filters"),
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Admin Buttons (Role-based shortcuts)
+                AdminButtons(
+                    userProfile = userProfile,
+                    onNavigate = onNavigate
+                )
+
+                // Notification Bell Menu
+                NotificationMenu(
+                    userProfile = userProfile,
+                    notifications = notifications,
+                    onMarkRead = onMarkNotificationsRead,
+                    onNotificationClick = onNotificationClick,
+                    languageManager = languageManager
+                )
+
+                // Cart Button
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onCartClick) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.ShoppingBag,
+                                contentDescription = t("Cart"),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (cartItemCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 5.dp, y = (-5).dp)
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Emerald500),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = cartItemCount.toString(),
+                                        color = Color.Black,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Login Button for Guests / Unauthenticated
+                val isGuest = userProfile == null || userProfile.isGuest
+                if (isGuest) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Emerald500,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onLoginClick() }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Login,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = t("Login"),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.Black
+                            )
+                        }
+                    }
+                }
+
+                // User Profile Avatar Menu
+                Surface(
+                    shape = CircleShape,
+                    color = if (!isGuest) Emerald500.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                    border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500) else null,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onProfileClick) {
+                        if (userProfile != null && userProfile.photoUrl.isNotEmpty()) {
+                            AsyncImage(
+                                model = userProfile.photoUrl,
+                                contentDescription = "User Avatar",
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else if (!isGuest) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp,
+                                    color = Emerald500
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = "Account",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

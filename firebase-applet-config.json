@@ -1,0 +1,12 @@
+{
+  "projectId": "app-moviznow",
+  "firestoreDatabaseId": "moviznow-app",
+  "appId": "1:460140141169:web:c906282a0ae274657799d0",
+  "apiKey": "AIzaSyBogF7pfzJOkkIKu0190KurpQKIgDJ0CAg",
+  "authDomain": "auth.moviznow.com",
+  "storageBucket": "app-moviznow.firebasestorage.app",
+  "messagingSenderId": "460140141169",
+  "measurementId": "G-JFWSRZ18PK",
+  "oAuthClientId": "460140141169-nlm0no0uhcaaaot9037sp4g31r36i808.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

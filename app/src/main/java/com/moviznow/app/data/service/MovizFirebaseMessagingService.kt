@@ -1,0 +1,605 @@
+package com.moviznow.app.data.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.RingtoneManager
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import com.moviznow.app.MainActivity
+import com.moviznow.app.R
+import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.SafeStorage
+import com.moviznow.app.util.DeepLinkDestination
+import com.moviznow.app.util.DeepLinkManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Handles incoming Firebase Cloud Messaging notifications (content releases, collections,
+ * trending/newly added alerts, membership plan promos, and MovizNow.com links) and syncs
+ * FCM tokens with Firebase Messaging topics, Firestore `fcm_tokens/registry`, and the MovizNow backend.
+ */
+class MovizFirebaseMessagingService : FirebaseMessagingService() {
+
+    companion object {
+        private const val TAG = "MovizFCMService"
+        const val CHANNEL_ID = "moviznow_notifications_channel"
+        private const val CHANNEL_NAME = "MovizNow Updates"
+        private const val SUBSCRIBE_API_URL = "https://moviznow.com/api/notifications/subscribe"
+        private const val COLLECTION_FCM_TOKENS = "fcm_tokens"
+        private const val DOCUMENT_REGISTRY = "registry"
+        private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v2"
+        private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v2"
+        private const val RECENT_SYNC_DEDUP_MS = 5_000L
+        private const val CACHE_SYNC_TTL_MS = 6L * 60L * 60L * 1000L
+
+        private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val firestoreSyncMutex = Mutex()
+
+        @Volatile
+        private var lastSyncedSignature: String? = null
+
+        @Volatile
+        private var lastSyncedAtMs: Long = 0L
+
+        private val notificationIdSeq = AtomicInteger((System.currentTimeMillis() and 0xFFFF).toInt())
+
+        private val imageClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+        }
+
+        private fun getFirestore(context: Context): FirebaseFirestore {
+            val appCtx = context.applicationContext
+            val databaseId = appCtx.getString(R.string.firestore_database_id)
+            return FirebaseFirestore.getInstance(FirebaseApp.getInstance(), databaseId)
+        }
+
+        private fun getTodayPktDate(): String {
+            return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("GMT+05:00")
+            }.format(java.util.Date())
+        }
+
+        private fun resolveRegistryEmail(rawEmail: String?, isGuest: Boolean): String {
+            if (isGuest) return "n"
+            val clean = rawEmail?.trim()?.lowercase().orEmpty()
+            if (clean.isBlank() || !clean.contains("@") || clean.endsWith("@moviznow.com")) {
+                return "n"
+            }
+            return clean
+        }
+
+        fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val notificationManager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Movie & series releases, collections, trending alerts, and plan updates"
+                    enableVibration(true)
+                }
+                notificationManager.createNotificationChannel(channel)
+            }
+        }
+
+        /**
+         * Explicitly synchronizes FCM registration token, subscribes to topics,
+         * and registers the token in Firestore `fcm_tokens/registry` using the unified schema:
+         * `{ count: <int64>, tokens: { <token>: { d: "yyyy-MM-dd", e: "<email or n>", u: "<uid or guest>" } } }`.
+         */
+        fun syncFcmTokenWithBackend(
+            context: Context,
+            explicitUserId: String? = null,
+            explicitUserEmail: String? = null,
+            forceFirestoreSync: Boolean = false
+        ) {
+            val appContext = context.applicationContext
+            serviceScope.launch {
+                val token = fetchFcmTokenWithRetry()
+                if (token.isNullOrBlank()) {
+                    Log.w(TAG, "Unable to obtain FCM token after retries; skipping registry write")
+                    return@launch
+                }
+                Log.d(TAG, "FCM Token acquired: $token")
+
+                val safeStorage = SafeStorage.getInstance(appContext)
+                val cachedProfile = safeStorage.getCachedProfile()
+                val currentUser = try {
+                    FirebaseAuth.getInstance().currentUser
+                } catch (_: Exception) {
+                    null
+                }
+
+                val userId = explicitUserId?.takeIf { it.isNotBlank() }
+                    ?: cachedProfile?.uid?.takeIf { it.isNotBlank() }
+                    ?: currentUser?.uid?.takeIf { it.isNotBlank() }
+
+                val userEmail = explicitUserEmail?.takeIf { it.isNotBlank() }
+                    ?: cachedProfile?.email?.takeIf { it.isNotBlank() }
+                    ?: currentUser?.email?.takeIf { it.isNotBlank() }
+
+                val isGuest = userId.isNullOrBlank()
+
+                try {
+                    val messaging = FirebaseMessaging.getInstance()
+                    messaging.subscribeToTopic("all_users")
+                    if (!isGuest && userId != null) {
+                        messaging.unsubscribeFromTopic("guest_users")
+                        messaging.subscribeToTopic("registered_users")
+                        messaging.subscribeToTopic("user_$userId")
+                    } else {
+                        messaging.subscribeToTopic("guest_users")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Topic subscription warning: ${e.message}")
+                }
+
+                registerTokenInFirestore(
+                    context = appContext,
+                    token = token,
+                    userId = userId,
+                    userEmail = userEmail,
+                    isGuest = isGuest,
+                    force = forceFirestoreSync
+                )
+
+                dispatchTokenToBackend(
+                    token = token,
+                    userId = userId,
+                    email = userEmail,
+                    isGuest = isGuest
+                )
+            }
+        }
+
+        private suspend fun fetchFcmTokenWithRetry(maxAttempts: Int = 3): String? {
+            var lastError: Exception? = null
+            for (attempt in 1..maxAttempts) {
+                try {
+                    val token = FirebaseMessaging.getInstance().token.await()?.trim()
+                    if (!token.isNullOrBlank()) {
+                        return token
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Fetching FCM registration token failed (attempt $attempt/$maxAttempts): ${e.message}")
+                }
+                if (attempt < maxAttempts) {
+                    kotlinx.coroutines.delay(attempt * 1500L)
+                }
+            }
+            if (lastError != null) {
+                Log.e(TAG, "FCM token retrieval exhausted retries", lastError)
+            }
+            return null
+        }
+
+        /**
+         * Clears cached registration state and unsubscribes user-specific FCM topics on sign-out.
+         */
+        fun onUserSignedOut(context: Context, previousUserId: String?) {
+            val appContext = context.applicationContext
+            lastSyncedSignature = null
+            lastSyncedAtMs = 0L
+            val safeStorage = SafeStorage.getInstance(appContext)
+            safeStorage.removeItem(KEY_SYNCED_SIG)
+            safeStorage.removeItem(KEY_SYNCED_AT)
+            safeStorage.removeItem("fcm_last_synced_signature")
+            safeStorage.removeItem("fcm_last_synced_at")
+
+            try {
+                val messaging = FirebaseMessaging.getInstance()
+                messaging.unsubscribeFromTopic("registered_users")
+                if (!previousUserId.isNullOrBlank()) {
+                    messaging.unsubscribeFromTopic("user_$previousUserId")
+                }
+                messaging.subscribeToTopic("guest_users")
+            } catch (e: Exception) {
+                Log.w(TAG, "Topic cleanup on sign-out failed: ${e.message}")
+            }
+        }
+
+        /**
+         * Registers or updates the device FCM token in Firestore `fcm_tokens/registry`:
+         * `{ count: <int64>, tokens: { "<token>": { "d": "yyyy-MM-dd", "e": "<email or n>", "u": "<uid or guest>" } } }`.
+         */
+        private suspend fun registerTokenInFirestore(
+            context: Context,
+            token: String,
+            userId: String?,
+            userEmail: String?,
+            isGuest: Boolean,
+            force: Boolean
+        ) {
+            firestoreSyncMutex.withLock {
+                val safeStorage = SafeStorage.getInstance(context)
+                val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
+                val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
+                val todayDate = getTodayPktDate()
+                val signature = "$token|$resolvedUid|$resolvedEmail|$todayDate"
+                val nowMs = System.currentTimeMillis()
+
+                // Prevent rapid duplicate writes for the exact same token/user/email/date within 5s
+                if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
+                    return
+                }
+
+                // Skip redundant startup sync only if already written to fcm_tokens/registry within TTL and not forced
+                if (!force) {
+                    val persistedSig = safeStorage.getItem(KEY_SYNCED_SIG)
+                    val persistedAt = safeStorage.getItem(KEY_SYNCED_AT)?.toLongOrNull() ?: 0L
+                    if (persistedSig == signature && (nowMs - persistedAt) < CACHE_SYNC_TTL_MS) {
+                        lastSyncedSignature = signature
+                        lastSyncedAtMs = persistedAt
+                        return
+                    }
+                }
+
+                val firestore = try {
+                    getFirestore(context)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to initialize Firestore instance: ${e.message}")
+                    return
+                }
+
+                val registryRef = firestore.collection(COLLECTION_FCM_TOKENS).document(DOCUMENT_REGISTRY)
+                val registryPath = "$COLLECTION_FCM_TOKENS/$DOCUMENT_REGISTRY"
+                val tokenEntry = mapOf(
+                    "d" to todayDate,
+                    "e" to resolvedEmail,
+                    "u" to resolvedUid
+                )
+
+                var registryWriteSucceeded = false
+                try {
+                    firestore.runTransaction { transaction ->
+                        val snapshot = transaction.get(registryRef)
+                        val existingTokens = (snapshot.get("tokens") as? Map<*, *>) ?: emptyMap<Any, Any>()
+                        val alreadyHasToken = existingTokens.containsKey(token)
+                        val existingCount = (snapshot.get("count") as? Number)?.toLong()
+                            ?: existingTokens.size.toLong()
+                        val newCount = if (alreadyHasToken) {
+                            maxOf(existingCount, existingTokens.size.toLong())
+                        } else {
+                            maxOf(existingCount + 1L, existingTokens.size.toLong() + 1L)
+                        }
+
+                        val payload = mapOf(
+                            "count" to newCount,
+                            "tokens" to mapOf(token to tokenEntry)
+                        )
+                        transaction.set(registryRef, payload, SetOptions.merge())
+                        null
+                    }.await()
+                    registryWriteSucceeded = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (txError: Exception) {
+                    logFirestoreError(txError, "transaction", registryPath)
+                    // Fallback to merge write (queues offline & avoids transaction contention)
+                    try {
+                        val cachedSnap = try {
+                            registryRef.get(com.google.firebase.firestore.Source.CACHE).await()
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val cachedTokens = cachedSnap?.get("tokens") as? Map<*, *>
+                        val alreadyCached = cachedTokens?.containsKey(token) == true
+                        val fallbackPayload = mutableMapOf<String, Any>(
+                            "tokens" to mapOf(token to tokenEntry)
+                        )
+                        if (!alreadyCached) {
+                            fallbackPayload["count"] = com.google.firebase.firestore.FieldValue.increment(1L)
+                        }
+                        registryRef.set(fallbackPayload, SetOptions.merge()).await()
+                        registryWriteSucceeded = true
+                    } catch (fallbackError: CancellationException) {
+                        throw fallbackError
+                    } catch (fallbackError: Exception) {
+                        logFirestoreError(fallbackError, "write", registryPath)
+                    }
+                }
+
+                // Keep users/{uid}.fcmToken unified when FirebaseAuth UID matches profile UID
+                val authUser = try {
+                    FirebaseAuth.getInstance().currentUser
+                } catch (_: Exception) {
+                    null
+                }
+                if (!isGuest && authUser != null && authUser.uid == resolvedUid) {
+                    val userPath = "users/${authUser.uid}"
+                    try {
+                        firestore.collection("users")
+                            .document(authUser.uid)
+                            .set(
+                                mapOf(
+                                    "fcmToken" to token,
+                                    "android" to true,
+                                    "updatedAt" to ChunkMetaUtils.getUtcVersion()
+                                ),
+                                SetOptions.merge()
+                            )
+                            .await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logFirestoreError(e, "update", userPath)
+                    }
+                }
+
+                if (registryWriteSucceeded) {
+                    lastSyncedSignature = signature
+                    lastSyncedAtMs = nowMs
+                    safeStorage.setItem(KEY_SYNCED_SIG, signature)
+                    safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
+                    Log.d(
+                        TAG,
+                        "Saved FCM token in Firestore $registryPath (u=$resolvedUid, e=$resolvedEmail, d=$todayDate)"
+                    )
+                }
+            }
+        }
+
+        private fun logFirestoreError(exception: Throwable, operationType: String, path: String) {
+            val causes = generateSequence(exception) { it.cause }
+            val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
+                ?: causes.firstOrNull { it !is CancellationException }
+                ?: exception
+
+            val currentUser = try {
+                FirebaseAuth.getInstance().currentUser
+            } catch (_: Exception) {
+                null
+            }
+            val providerInfoList = currentUser?.providerData?.map { provider ->
+                JSONObject().apply {
+                    put("providerId", provider.providerId)
+                    put("email", provider.email)
+                }
+            } ?: emptyList()
+
+            val authInfoJson = JSONObject().apply {
+                put("userId", currentUser?.uid)
+                put("email", currentUser?.email)
+                put("emailVerified", currentUser?.isEmailVerified)
+                put("tenantId", currentUser?.tenantId)
+                put("providerInfo", JSONArray(providerInfoList))
+            }
+
+            val errorInfoJson = JSONObject().apply {
+                put("error", rootError.message ?: rootError.toString())
+                put("operationType", operationType)
+                put("path", path)
+                put("authInfo", authInfoJson)
+            }
+            Log.e("FirestoreError", "Firestore Error: $errorInfoJson")
+        }
+
+        private fun dispatchTokenToBackend(
+            token: String,
+            userId: String?,
+            email: String?,
+            isGuest: Boolean
+        ) {
+            try {
+                val payload = JSONObject().apply {
+                    put("token", token)
+                    put("userId", userId ?: "guest")
+                    put("email", email ?: "")
+                    put("isGuest", isGuest)
+                    put("platform", "android")
+                }
+
+                val httpClient = OkHttpClient.Builder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .build()
+
+                val requestBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                val request = Request.Builder()
+                    .url(SUBSCRIBE_API_URL)
+                    .post(requestBody)
+                    .addHeader("Accept", "application/json")
+                    .addHeader("User-Agent", "MovizNow-Android/1.0")
+                    .build()
+
+                val response = httpClient.newCall(request).execute()
+                Log.d(TAG, "Backend token sync HTTP ${response.code}: ${response.body?.string()}")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error syncing FCM token with backend: ${e.message}")
+            }
+        }
+    }
+
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        Log.d(TAG, "FCM Token refreshed: $token")
+        syncFcmTokenWithBackend(applicationContext, forceFirestoreSync = true)
+    }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        super.onMessageReceived(remoteMessage)
+        Log.d(TAG, "FCM message received from: ${remoteMessage.from}, dataKeys=${remoteMessage.data.keys}")
+
+        val dataMap = remoteMessage.data.toMutableMap()
+
+        // Merge fcmOptions/notification link or clickAction when data doesn't explicitly supply one
+        remoteMessage.notification?.link?.toString()?.takeIf { it.isNotBlank() }?.let { linkStr ->
+            dataMap.putIfAbsent("link", linkStr)
+        }
+        remoteMessage.notification?.clickAction?.takeIf { it.isNotBlank() }?.let { actionStr ->
+            dataMap.putIfAbsent("click_action", actionStr)
+        }
+
+        val title = remoteMessage.notification?.title?.takeIf { it.isNotBlank() }
+            ?: dataMap["title"]?.takeIf { it.isNotBlank() }
+            ?: "MovizNow"
+
+        val body = remoteMessage.notification?.body?.takeIf { it.isNotBlank() }
+            ?: dataMap["body"]?.takeIf { it.isNotBlank() }
+            ?: dataMap["message"]?.takeIf { it.isNotBlank() }
+            ?: "Tap to open on MovizNow!"
+
+        val posterUrl = listOf(
+            dataMap["posterUrl"],
+            dataMap["imageUrl"],
+            dataMap["image"],
+            dataMap["poster"],
+            remoteMessage.notification?.imageUrl?.toString()
+        ).firstOrNull { !it.isNullOrBlank() }?.trim()
+
+        val destination = DeepLinkManager.resolveDestinationFromDataMap(dataMap)
+        val canonicalUri = DeepLinkManager.toCanonicalUri(destination)
+
+        val posterBitmap = if (!posterUrl.isNullOrBlank()) {
+            fetchPosterBitmapSafely(posterUrl)
+        } else {
+            null
+        }
+
+        showNotification(
+            title = title,
+            messageBody = body,
+            dataMap = dataMap,
+            destination = destination,
+            canonicalUri = canonicalUri,
+            posterBitmap = posterBitmap
+        )
+    }
+
+    private fun showNotification(
+        title: String,
+        messageBody: String,
+        dataMap: Map<String, String>,
+        destination: DeepLinkDestination,
+        canonicalUri: android.net.Uri?,
+        posterBitmap: Bitmap?
+    ) {
+        ensureNotificationChannel(this)
+
+        val notificationId = notificationIdSeq.incrementAndGet() and 0x7FFFFFFF
+
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (canonicalUri != null) {
+                data = canonicalUri
+            }
+            // Copy all FCM data keys so MainActivity can inspect extras directly as a backup
+            dataMap.forEach { (key, value) ->
+                if (value.isNotBlank()) {
+                    putExtra(key, value)
+                }
+            }
+            if (destination is DeepLinkDestination.Content) {
+                putExtra("content_id", destination.id)
+            }
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_logo)
+            .setColor(ContextCompat.getColor(this, R.color.brand_emerald))
+            .setContentTitle(title)
+            .setContentText(messageBody)
+            .setAutoCancel(true)
+            .setSound(defaultSoundUri)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pendingIntent)
+
+        if (posterBitmap != null) {
+            builder.setLargeIcon(posterBitmap)
+                .setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(posterBitmap)
+                        .bigLargeIcon(null as Bitmap?)
+                        .setBigContentTitle(title)
+                        .setSummaryText(messageBody)
+                )
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(messageBody))
+        }
+
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.notify(notificationId, builder.build())
+    }
+
+    private fun fetchPosterBitmapSafely(url: String): Bitmap? {
+        return try {
+            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                return null
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "MovizNow-Android/1.0")
+                .build()
+
+            imageClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val bytes = response.body?.bytes() ?: return null
+                if (bytes.isEmpty()) return null
+
+                // Measure bounds first to downsample oversized posters under Notification binder limits
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
+                var sampleSize = 1
+                val maxDim = 900
+                while ((bounds.outWidth / sampleSize) > maxDim || (bounds.outHeight / sampleSize) > maxDim) {
+                    sampleSize *= 2
+                }
+
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load notification poster image: ${e.message}")
+            null
+        }
+    }
+}

@@ -1,0 +1,1615 @@
+package com.moviznow.app
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.moviznow.app.data.extractor.HubcloudExtractor
+import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.RoleUtils
+import com.moviznow.app.ui.components.*
+import com.moviznow.app.ui.screens.*
+import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.MovizNowTheme
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+data class PendingDeepLinkEvent(
+    val destination: com.moviznow.app.util.DeepLinkDestination,
+    val seq: Long = System.nanoTime()
+)
+
+class MainActivity : AppCompatActivity() {
+
+    private val pendingDeepLinkFlow = kotlinx.coroutines.flow.MutableStateFlow<PendingDeepLinkEvent?>(null)
+
+    private fun dispatchIntentDeepLink(intent: android.content.Intent?) {
+        val destination = com.moviznow.app.util.DeepLinkManager.resolveDestinationFromIntent(intent)
+        if (destination != com.moviznow.app.util.DeepLinkDestination.None) {
+            pendingDeepLinkFlow.value = PendingDeepLinkEvent(destination)
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIntentDeepLink(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001 &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            val app = application as? MovizNowApp
+            val profile = app?.firestoreRepository?.currentUserProfile?.value
+            val uid = profile?.uid ?: FirebaseAuth.getInstance().currentUser?.uid
+            if (!uid.isNullOrBlank()) {
+                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                    context = this,
+                    explicitUserId = uid,
+                    explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
+                    forceFirestoreSync = true
+                )
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        // Ensure high-priority FCM notification channel exists immediately on app start
+        com.moviznow.app.data.service.MovizFirebaseMessagingService.ensureNotificationChannel(this)
+
+        // Extract deep link from App Link URI or FCM notification Intent extras
+        dispatchIntentDeepLink(intent)
+
+        // Initialize FCM token registration and topic subscription
+        com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(this)
+
+        // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                androidx.core.app.ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    1001
+                )
+            }
+        }
+
+        val app = application as MovizNowApp
+        val catalogRepo = app.catalogRepository
+        val firestoreRepo = app.firestoreRepository
+        val themeManager = app.themeManager
+        val settingsManager = app.settingsManager
+        val languageManager = app.languageManager
+
+        setContent {
+            val themeMode by themeManager.themeMode.collectAsState()
+            val currentLanguage by languageManager.currentLanguage.collectAsState()
+            val appSettings by settingsManager.settings.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDark = remember(themeMode, systemDark) {
+                themeManager.isDark(systemDark)
+            }
+
+            MovizNowTheme(darkTheme = effectiveDark) {
+                val coroutineScope = rememberCoroutineScope()
+                val credentialManager = remember { CredentialManager.create(this@MainActivity) }
+
+                // State from repositories
+                val allContent by catalogRepo.contentItems.collectAsState()
+                val reviews by catalogRepo.reviews.collectAsState()
+                val isCatalogLoaded by catalogRepo.isLoaded.collectAsState()
+                val isCatalogSyncing by catalogRepo.isSyncing.collectAsState()
+                val lastCatalogSyncTime by catalogRepo.lastSyncTime.collectAsState()
+                val userProfile by firestoreRepo.currentUserProfile.collectAsState()
+                val isProfileSyncing by firestoreRepo.isProfileSyncing.collectAsState()
+                val favoritesSet by firestoreRepo.localFavorites.collectAsState()
+                val watchLaterSet by firestoreRepo.localWatchLater.collectAsState()
+                val watchedSet by firestoreRepo.localWatched.collectAsState()
+                val recentlyViewedIds by firestoreRepo.recentlyViewed.collectAsState()
+                val genres by catalogRepo.genres.collectAsState()
+                val languages by catalogRepo.languages.collectAsState()
+                val qualities by catalogRepo.qualities.collectAsState()
+                val collections by catalogRepo.collections.collectAsState()
+
+                // Update Manager State
+                val updateManager = remember { com.moviznow.app.data.updater.UpdateManager(this@MainActivity) }
+                var pendingUpdateInfo by remember { mutableStateOf<com.moviznow.app.data.model.AppUpdateInfo?>(null) }
+                var isCheckingUpdate by remember { mutableStateOf(false) }
+
+                // Persistent Screen Scroll & UI States (survives navigating to Details and back)
+                val homeUiState = remember { HomeUiState() }
+                val favoritesGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                val watchLaterGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                val freeMoviesListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val moreListState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+                // Navigation Stack State
+                var currentRoute by remember { mutableStateOf("home") }
+                val navigationBackStack = remember { mutableStateListOf("home") }
+                var selectedContentId by remember { mutableStateOf<String?>(null) }
+                val detailsContentStack = remember { mutableStateListOf<String>() }
+                var isNavigatingBack by remember { mutableStateOf(false) }
+                val tabOrder = remember {
+                    mapOf("home" to 0, "favorites" to 1, "watch_later" to 2, "more" to 3, "profile" to 3)
+                }
+
+                fun navigateTo(route: String) {
+                    if (route == "home") {
+                        isNavigatingBack = currentRoute != "home"
+                        detailsContentStack.clear()
+                        navigationBackStack.clear()
+                        navigationBackStack.add("home")
+                        currentRoute = "home"
+                    } else if (currentRoute != route) {
+                        isNavigatingBack = false
+                        navigationBackStack.add(route)
+                        currentRoute = route
+                    }
+                }
+
+                val detailsListStates = remember { mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
+
+                fun openContentDetails(contentId: String) {
+                    isNavigatingBack = false
+                    firestoreRepo.recordRecentlyViewed(contentId)
+                    homeUiState.lastOpenedContentId = contentId
+                    detailsListStates[contentId] = androidx.compose.foundation.lazy.LazyListState(0, 0)
+                    selectedContentId = contentId
+                    if (currentRoute == "details") {
+                        if (detailsContentStack.lastOrNull() != contentId) {
+                            detailsContentStack.add(contentId)
+                        }
+                    } else {
+                        detailsContentStack.clear()
+                        detailsContentStack.add(contentId)
+                        navigateTo("details")
+                    }
+                }
+
+                fun navigateBack() {
+                    isNavigatingBack = true
+                    if (currentRoute == "details" && detailsContentStack.size > 1) {
+                        detailsContentStack.removeAt(detailsContentStack.lastIndex)
+                        val prevId = detailsContentStack.last()
+                        selectedContentId = prevId
+                        homeUiState.lastOpenedContentId = prevId
+                        return
+                    }
+                    if (navigationBackStack.size > 1) {
+                        navigationBackStack.removeAt(navigationBackStack.lastIndex)
+                        currentRoute = navigationBackStack.last()
+                    }
+                }
+
+                // Persistent Global Search Popup State (used when searching from non-Home screens)
+                val globalSearchUiState = remember { HomeUiState() }
+                var lastBackPressTime by remember { mutableLongStateOf(0L) }
+
+                // Search state
+                var isSearchActive by remember { mutableStateOf(false) }
+                var searchQuery by remember { mutableStateOf("") }
+                var showUserProfileMenu by remember { mutableStateOf(false) }
+
+                // Unified Back Handler with Double-Press Back to Exit on root screen
+                BackHandler(enabled = true) {
+                    when {
+                        isSearchActive -> {
+                            isSearchActive = false
+                        }
+                        showUserProfileMenu -> {
+                            showUserProfileMenu = false
+                        }
+                        currentRoute == "details" && detailsContentStack.size > 1 -> {
+                            navigateBack()
+                        }
+                        navigationBackStack.size > 1 -> {
+                            navigateBack()
+                        }
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBackPressTime < 2000L) {
+                                finish()
+                            } else {
+                                lastBackPressTime = now
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Press back again to exit",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
+
+                var selectedTopUpPlanId by remember { mutableStateOf("1m") }
+
+                // Active Streaming & Modal state
+                var isExtracting by remember { mutableStateOf(false) }
+                var activeStreamUrl by remember { mutableStateOf<String?>(null) }
+                var activeStreamTitle by remember { mutableStateOf<String?>(null) }
+                var activeStreamCandidates by remember { mutableStateOf<List<com.moviznow.app.data.model.CandidateLink>>(emptyList()) }
+                var activePlaybackSession by remember { mutableStateOf<com.moviznow.app.data.model.InAppPlaybackSession?>(null) }
+                var showPlaybackOptions by remember { mutableStateOf(false) }
+                var showInAppPlayer by remember { mutableStateOf(false) }
+                var playerFuUrl by remember { mutableStateOf<String?>(null) }
+                var playerFuTitle by remember { mutableStateOf("") }
+                var showPlayerFu by remember { mutableStateOf(false) }
+
+                val activeAuthUid = userProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                val isUserLoggedIn = !activeAuthUid.isNullOrBlank()
+
+                fun findMatchedContent(rawId: String): ContentItem? {
+                    val direct = catalogRepo.getContent(rawId)
+                    if (direct != null) return direct
+                    val currentList = catalogRepo.contentItems.value
+                    val cleanId = rawId.trim().lowercase()
+                    val slugClean = cleanId.replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                    return currentList.firstOrNull { it.id.equals(cleanId, ignoreCase = true) }
+                        ?: currentList.firstOrNull { it.imdbId.equals(cleanId, ignoreCase = true) }
+                        ?: currentList.firstOrNull { it.title.equals(cleanId, ignoreCase = true) }
+                        ?: currentList.firstOrNull { it.title.replace(" ", "-").equals(cleanId, ignoreCase = true) }
+                        ?: currentList.firstOrNull {
+                            it.title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-') == slugClean
+                        }
+                }
+
+                suspend fun executeDeepLink(destination: com.moviznow.app.util.DeepLinkDestination) {
+                    isSearchActive = false
+                    showUserProfileMenu = false
+
+                    when (destination) {
+                        is com.moviznow.app.util.DeepLinkDestination.Content -> {
+                            homeUiState.activeModalCollection = null
+                            homeUiState.isCollectionsGridModalOpen = false
+                            var matched = findMatchedContent(destination.id)
+                            if (matched == null && isUserLoggedIn) {
+                                try {
+                                    catalogRepo.checkAndSyncCatalog(force = true)
+                                } catch (_: Exception) {}
+                                matched = findMatchedContent(destination.id)
+                            }
+                            if (matched != null) {
+                                openContentDetails(matched.id)
+                            } else {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Title not found in catalog yet.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                        is com.moviznow.app.util.DeepLinkDestination.Collection -> {
+                            val colId = destination.collectionId.trim()
+                            fun resolveCollection() = catalogRepo.collections.value.firstOrNull {
+                                it.id.equals(colId, ignoreCase = true) ||
+                                    it.title.equals(colId, ignoreCase = true) ||
+                                    it.title.replace(" ", "-").equals(colId, ignoreCase = true)
+                            }
+
+                            var matchedCol = resolveCollection()
+                            if (matchedCol == null && isUserLoggedIn) {
+                                try {
+                                    catalogRepo.checkAndSyncCatalog(force = true)
+                                } catch (_: Exception) {}
+                                matchedCol = resolveCollection()
+                            }
+
+                            when {
+                                colId == "71aWpZf98jb7zG6gtmgwG0" ||
+                                colId == "7R6Mc6ofAVfe5XSK3PMR" ||
+                                colId.equals("trending", ignoreCase = true) ||
+                                colId.equals("tr", ignoreCase = true) ||
+                                matchedCol?.title.equals("trending", ignoreCase = true) ||
+                                matchedCol?.title.equals("trending now", ignoreCase = true) -> {
+                                    homeUiState.pendingHomeView = "trending"
+                                    navigateTo("home")
+                                }
+                                colId == "99gpp9l0t5nhv" ||
+                                colId == "aWpZf98jb7zG6gtmgwG0" ||
+                                colId.equals("newly_added", ignoreCase = true) ||
+                                colId.equals("na", ignoreCase = true) ||
+                                matchedCol?.title.equals("newly added", ignoreCase = true) -> {
+                                    homeUiState.pendingHomeView = "newly_added"
+                                    navigateTo("home")
+                                }
+                                matchedCol != null -> {
+                                    homeUiState.pendingCollectionId = matchedCol.id
+                                    navigateTo("home")
+                                }
+                                else -> {
+                                    homeUiState.pendingHomeView = "all_collections"
+                                    navigateTo("home")
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Collection not found. Showing all collections.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                        is com.moviznow.app.util.DeepLinkDestination.HomeView -> {
+                            when (destination.view) {
+                                "trending" -> {
+                                    homeUiState.pendingHomeView = "trending"
+                                    navigateTo("home")
+                                }
+                                "newly_added" -> {
+                                    homeUiState.pendingHomeView = "newly_added"
+                                    navigateTo("home")
+                                }
+                                "all_collections" -> {
+                                    homeUiState.pendingHomeView = "all_collections"
+                                    navigateTo("home")
+                                }
+                                "coming_soon" -> {
+                                    homeUiState.pendingHomeView = "coming_soon"
+                                    navigateTo("home")
+                                }
+                                "movies" -> {
+                                    homeUiState.activeModalCollection = null
+                                    homeUiState.isCollectionsGridModalOpen = false
+                                    homeUiState.clearAll()
+                                    homeUiState.selectedType = "movie"
+                                    navigateTo("home")
+                                }
+                                "series" -> {
+                                    homeUiState.activeModalCollection = null
+                                    homeUiState.isCollectionsGridModalOpen = false
+                                    homeUiState.clearAll()
+                                    homeUiState.selectedType = "series"
+                                    navigateTo("home")
+                                }
+                                "search" -> {
+                                    homeUiState.activeModalCollection = null
+                                    homeUiState.isCollectionsGridModalOpen = false
+                                    homeUiState.clearAll()
+                                    val q = destination.query.orEmpty()
+                                    homeUiState.search = q
+                                    searchQuery = q
+                                    navigateTo("home")
+                                }
+                                else -> {
+                                    homeUiState.activeModalCollection = null
+                                    homeUiState.isCollectionsGridModalOpen = false
+                                    navigateTo("home")
+                                }
+                            }
+                        }
+                        is com.moviznow.app.util.DeepLinkDestination.Screen -> {
+                            homeUiState.activeModalCollection = null
+                            homeUiState.isCollectionsGridModalOpen = false
+                            if (destination.route == "top_up" && !destination.planId.isNullOrBlank()) {
+                                selectedTopUpPlanId = destination.planId
+                            }
+                            val resolvedRoute = when (destination.route) {
+                                "trial", "vip-trial" -> "membership"
+                                "requests", "request" -> "contact"
+                                else -> destination.route
+                            }
+                            navigateTo(resolvedRoute)
+                        }
+                        is com.moviznow.app.util.DeepLinkDestination.ExternalUrl -> {
+                            try {
+                                startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(destination.url)
+                                    )
+                                )
+                            } catch (_: Exception) {}
+                        }
+                        is com.moviznow.app.util.DeepLinkDestination.None -> Unit
+                    }
+                }
+
+                val pendingDeepLink by pendingDeepLinkFlow.collectAsState()
+
+                // Universal Link, FCM Notification & Deep Link Dispatcher
+                LaunchedEffect(pendingDeepLink, isUserLoggedIn, isCatalogLoaded) {
+                    val event = pendingDeepLink ?: return@LaunchedEffect
+                    if (!isUserLoggedIn || !isCatalogLoaded) return@LaunchedEffect
+                    pendingDeepLinkFlow.value = null
+                    executeDeepLink(event.destination)
+                }
+
+                // Check for app APK updates on launch
+                LaunchedEffect(Unit) {
+                    try {
+                        val updateResult = updateManager.checkForAppUpdate()
+                        updateResult.onSuccess { info ->
+                            if (info != null && info.isUpdateAvailable) {
+                                pendingUpdateInfo = info
+                            }
+                        }
+                    } catch (e: Exception) {
+                        // Silent catch on background check
+                    }
+                }
+
+                // Immediately load and sync catalog, collections, and reviews from GitHub ONLY after user is logged in or signed up
+                LaunchedEffect(activeAuthUid) {
+                    val uid = activeAuthUid
+                    if (uid.isNullOrBlank()) return@LaunchedEffect
+
+                    catalogRepo.loadCatalog()
+
+                    // Immediately check & get latest catalog, collections, and reviews from GitHub
+                    launch {
+                        try {
+                            val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                            if (syncResult.isSuccess && !syncResult.isUpToDate) {
+                                val msg = "Catalog updated!" +
+                                        if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            // Non-blocking background sync
+                        }
+                    }
+
+                    // Refresh Firestore settings, notifications, and user profile
+                    launch {
+                        try {
+                            settingsManager.refreshSettings(force = false)
+                            com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                                context = this@MainActivity,
+                                currentUserUid = uid,
+                                currentProfile = userProfile,
+                                reason = "app_open"
+                            )
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.moviznow.app.data.util.AutoMetadataEnricher.runPeriodicCacheCleanup(this@MainActivity)
+                            }
+                        } catch (e: Exception) {
+                            // Non-blocking
+                        }
+                    }
+                }
+
+                // Check content_version.json on foreground resume ONLY when logged in
+                DisposableEffect(isUserLoggedIn, isCatalogLoaded) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn && isCatalogLoaded) {
+                            coroutineScope.launch {
+                                try {
+                                    val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                                    if (syncResult.isSuccess && !syncResult.isUpToDate) {
+                                        val msg = "Catalog updated!" +
+                                                if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
+                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                } catch (e: Exception) {
+                                    // Non-blocking foreground version check
+                                }
+                            }
+                        }
+                    }
+                    this@MainActivity.lifecycle.addObserver(observer)
+                    onDispose {
+                        this@MainActivity.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                fun launchGoogleSignIn() {
+                    coroutineScope.launch {
+                        try {
+                            val googleIdOption = GetSignInWithGoogleOption.Builder(
+                                serverClientId = "460140141169-nlm0no0uhcaaaot9037sp4g31r36i808.apps.googleusercontent.com"
+                            ).build()
+
+                            val request = GetCredentialRequest.Builder()
+                                .addCredentialOption(googleIdOption)
+                                .build()
+
+                            val result = credentialManager.getCredential(
+                                request = request,
+                                context = this@MainActivity
+                            )
+
+                            val credential = result.credential
+                            if (credential is androidx.credentials.CustomCredential &&
+                                credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                            ) {
+                                val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                                val authCredential = GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
+                                val authResult = FirebaseAuth.getInstance().signInWithCredential(authCredential).await()
+                                val signedInUser = authResult.user
+                                if (signedInUser != null) {
+                                    com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                                        context = this@MainActivity,
+                                        explicitUserId = signedInUser.uid,
+                                        explicitUserEmail = signedInUser.email,
+                                        forceFirestoreSync = true
+                                    )
+                                }
+                                Toast.makeText(this@MainActivity, "Signed in successfully!", Toast.LENGTH_SHORT).show()
+                                if (currentRoute == "login") navigateBack()
+                            }
+                        } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
+                            Toast.makeText(this@MainActivity, "Sign-in was cancelled.", Toast.LENGTH_SHORT).show()
+                        } catch (e: androidx.credentials.exceptions.NoCredentialException) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "No Google account found on device. You can sign in directly with your Email below.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } catch (e: GetCredentialException) {
+                            val msg = e.localizedMessage ?: "Unknown error"
+                            if (msg.contains("16") || msg.contains("cancel", ignoreCase = true)) {
+                                Toast.makeText(this@MainActivity, "Sign-in cancelled or no account selected.", Toast.LENGTH_SHORT).show()
+                            } else if (msg.contains("10") || msg.contains("DEVELOPER_ERROR")) {
+                                Toast.makeText(this@MainActivity, "Google Play Services not configured for this package. Use Email Sign-In below.", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(this@MainActivity, "Sign-in: $msg. Try Email Sign-In below.", Toast.LENGTH_LONG).show()
+                            }
+                        } catch (e: Exception) {
+                            Toast.makeText(this@MainActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+
+                fun handleEmailSignIn(email: String) {
+                    firestoreRepo.signInWithEmail(email) { success, error ->
+                        if (success) {
+                            Toast.makeText(this@MainActivity, "Connected as $email", Toast.LENGTH_SHORT).show()
+                            if (currentRoute == "login") navigateBack()
+                        } else {
+                            Toast.makeText(this@MainActivity, error ?: "Failed to sign in", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+
+                fun handleStreamLinkClick(content: ContentItem, link: StreamLink) {
+                    val formattedTitle = ContentFormatters.formatPlaybackTitle(content = content, link = link)
+                    val resolvedQuality = ContentFormatters.resolvePlaybackQuality(link.name, content.quality)
+                    val qualityOptions = content.movieLinks
+                        .filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                        .map { lk ->
+                            val qn = ContentFormatters.resolvePlaybackQuality(lk.name, content.quality)
+                                .ifBlank { lk.name.ifBlank { "Standard" } }
+                            val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
+                            com.moviznow.app.data.model.PlayerQualityOption(
+                                id = lk.id,
+                                label = lk.name.ifBlank { qn },
+                                qualityName = qn,
+                                sizeText = sz,
+                                rawUrl = lk.url.trim()
+                            )
+                        }
+                    val contentKey = com.moviznow.app.data.util.PlaybackProgressStore.movieKey(content.id)
+                    if (link.id == "selected") {
+                        activeStreamTitle = formattedTitle
+                        activeStreamUrl = link.url
+                        activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
+                            contentKey = contentKey,
+                            content = content,
+                            title = formattedTitle,
+                            streamUrl = link.url,
+                            selectedLinkId = link.id,
+                            selectedQualityLabel = resolvedQuality,
+                            qualityOptions = qualityOptions
+                        )
+                        showPlaybackOptions = false
+                        showInAppPlayer = true
+                        return
+                    }
+                    coroutineScope.launch {
+                        isExtracting = true
+                        activeStreamTitle = formattedTitle
+                        try {
+                            val result = HubcloudExtractor.extract(link.url)
+                            val finalUrl = result.directUrl ?: link.url
+                            activeStreamUrl = finalUrl
+                            activeStreamCandidates = result.candidates
+                            activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
+                                contentKey = contentKey,
+                                content = content,
+                                title = formattedTitle,
+                                streamUrl = finalUrl,
+                                selectedLinkId = link.id,
+                                selectedQualityLabel = resolvedQuality,
+                                qualityOptions = qualityOptions.map {
+                                    if (it.id == link.id) it.copy(resolvedUrl = finalUrl, candidates = result.candidates) else it
+                                },
+                                candidates = result.candidates
+                            )
+                            showPlaybackOptions = true
+                        } catch (e: Exception) {
+                            activeStreamUrl = link.url
+                            val fallbackCandidates = listOf(com.moviznow.app.data.model.CandidateLink("Direct Stream", link.url))
+                            activeStreamCandidates = fallbackCandidates
+                            activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
+                                contentKey = contentKey,
+                                content = content,
+                                title = formattedTitle,
+                                streamUrl = link.url,
+                                selectedLinkId = link.id,
+                                selectedQualityLabel = resolvedQuality,
+                                qualityOptions = qualityOptions,
+                                candidates = fallbackCandidates
+                            )
+                            showPlaybackOptions = true
+                        } finally {
+                            isExtracting = false
+                        }
+                    }
+                }
+
+                val syncStatus by com.moviznow.app.data.updater.RefreshAppDataManager.syncStatus.collectAsState()
+                val isSyncing = syncStatus is com.moviznow.app.data.updater.SyncStatus.Syncing
+
+                val lastExportedAtPkt by catalogRepo.lastExportedAtPkt.collectAsState()
+                val lastExportedAt by catalogRepo.lastExportedAt.collectAsState()
+
+                val networkMonitor = remember { com.moviznow.app.data.util.NetworkMonitor.getInstance(this@MainActivity) }
+                val isOnline by networkMonitor.isOnline.collectAsState()
+                val notifications by firestoreRepo.notifications.collectAsState()
+
+                LaunchedEffect(userProfile?.uid) {
+                    userProfile?.uid?.let { uid ->
+                        com.moviznow.app.data.updater.RefreshAppDataManager.start10HourAutoTimer(
+                            context = this@MainActivity,
+                            scope = coroutineScope,
+                            currentUserUid = uid,
+                            currentProfile = userProfile
+                        )
+                    }
+                }
+
+                val activeSearchState = if (currentRoute == "home") homeUiState else globalSearchUiState
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                    topBar = {
+                        if (isUserLoggedIn && currentRoute != "login") {
+                            Column {
+                                AppHeader(
+                                    userProfile = userProfile,
+                                    notifications = notifications,
+                                    onMarkNotificationsRead = {
+                                        coroutineScope.launch { firestoreRepo.markNotificationsAsRead() }
+                                    },
+                                    onNotificationClick = { notif ->
+                                        coroutineScope.launch {
+                                            when {
+                                                !notif.contentId.isNullOrBlank() -> {
+                                                    executeDeepLink(
+                                                        com.moviznow.app.util.DeepLinkDestination.Content(
+                                                            id = notif.contentId,
+                                                            contentType = notif.type
+                                                        )
+                                                    )
+                                                }
+                                                !notif.buttonUrl.isNullOrBlank() -> {
+                                                    val parsed = com.moviznow.app.util.DeepLinkManager.parseLink(notif.buttonUrl)
+                                                    if (parsed != com.moviznow.app.util.DeepLinkDestination.None) {
+                                                        executeDeepLink(parsed)
+                                                    }
+                                                }
+                                                notif.type.equals("membership", ignoreCase = true) ||
+                                                notif.type.equals("plans", ignoreCase = true) ||
+                                                notif.type.equals("vip", ignoreCase = true) -> {
+                                                    executeDeepLink(com.moviznow.app.util.DeepLinkDestination.Screen("membership"))
+                                                }
+                                                notif.type.equals("trending", ignoreCase = true) ||
+                                                notif.type.equals("newly_added", ignoreCase = true) ||
+                                                notif.type.equals("collections", ignoreCase = true) -> {
+                                                    executeDeepLink(com.moviznow.app.util.DeepLinkManager.parseLink(notif.type))
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onSearchClick = { isSearchActive = !isSearchActive },
+                                    isSearchActive = isSearchActive,
+                                    hasActiveFilter = activeSearchState.hasActiveFilters,
+                                    onClearFilters = {
+                                        activeSearchState.clearAll()
+                                        searchQuery = ""
+                                    },
+                                    onProfileClick = { showUserProfileMenu = true },
+                                    onNavigate = { route ->
+                                        isSearchActive = false
+                                        navigateTo(route)
+                                    },
+                                    onLoginClick = {
+                                        isSearchActive = false
+                                        navigateTo("login")
+                                    },
+                                    cartItemCount = 0,
+                                    onCartClick = {
+                                        isSearchActive = false
+                                        navigateTo("cart")
+                                    },
+                                    showBackButton = navigationBackStack.size > 1 || (currentRoute == "details" && detailsContentStack.size > 1),
+                                    onBackClick = {
+                                        if (isSearchActive) {
+                                            isSearchActive = false
+                                        } else {
+                                            navigateBack()
+                                        }
+                                    },
+                                    isDarkTheme = effectiveDark,
+                                    onToggleTheme = {
+                                        val nextMode = if (effectiveDark) com.moviznow.app.data.context.AppThemeMode.LIGHT else com.moviznow.app.data.context.AppThemeMode.DARK
+                                        themeManager.setThemeMode(nextMode)
+                                    },
+                                    languageManager = languageManager,
+                                    headerText = appSettings.headerText.ifEmpty { "MovizNow" }
+                                )
+                            }
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.background
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = innerPadding.calculateTopPadding())
+                    ) {
+                        val isShowingDetails = isUserLoggedIn &&
+                            isCatalogLoaded &&
+                            currentRoute == "details" &&
+                            !selectedContentId.isNullOrBlank()
+
+                        val baseRoute = remember(currentRoute, navigationBackStack.size) {
+                            if (currentRoute == "details") {
+                                navigationBackStack.lastOrNull { it != "details" } ?: "home"
+                            } else {
+                                currentRoute
+                            }
+                        }
+
+                        val baseTransitionState = remember(isUserLoggedIn, isCatalogLoaded, baseRoute) {
+                            when {
+                                !isUserLoggedIn -> "auth_login"
+                                !isCatalogLoaded -> "catalog_loading"
+                                else -> baseRoute
+                            }
+                        }
+
+                        val smoothMotionEasing = remember { CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f) }
+                        val detailsParallaxProgress by animateFloatAsState(
+                            targetValue = if (isShowingDetails) 1f else 0f,
+                            animationSpec = tween(
+                                durationMillis = if (isShowingDetails) 320 else 280,
+                                easing = smoothMotionEasing
+                            ),
+                            label = "DetailsParallaxProgress"
+                        )
+
+                        // Layer 1: Base Screen + BottomNavBar (stays mounted underneath MovieDetailsScreen for 0-jank Back transition)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (detailsParallaxProgress > 0f) {
+                                        translationX = -size.width * 0.14f * detailsParallaxProgress
+                                    }
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                AnimatedContent(
+                                    targetState = baseTransitionState,
+                                    transitionSpec = {
+                                        val fromTab = tabOrder[initialState]
+                                        val toTab = tabOrder[targetState]
+
+                                        when {
+                                            initialState == "auth_login" || targetState == "auth_login" ||
+                                            initialState == "catalog_loading" || targetState == "catalog_loading" -> {
+                                                (fadeIn(animationSpec = tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240)))
+                                                    .togetherWith(fadeOut(animationSpec = tween(180)))
+                                            }
+                                            fromTab != null && toTab != null -> {
+                                                val dir = if (toTab >= fromTab) 1 else -1
+                                                (slideInHorizontally(animationSpec = tween(240, easing = smoothMotionEasing)) { fullWidth -> dir * (fullWidth / 7) } +
+                                                    fadeIn(animationSpec = tween(200)))
+                                                    .togetherWith(
+                                                        slideOutHorizontally(animationSpec = tween(210, easing = smoothMotionEasing)) { fullWidth -> -dir * (fullWidth / 9) } +
+                                                            fadeOut(animationSpec = tween(150))
+                                                    )
+                                            }
+                                            isNavigatingBack -> {
+                                                (slideInHorizontally(animationSpec = tween(280, easing = smoothMotionEasing)) { fullWidth -> -fullWidth / 4 } +
+                                                    fadeIn(animationSpec = tween(200)))
+                                                    .togetherWith(
+                                                        slideOutHorizontally(animationSpec = tween(260, easing = smoothMotionEasing)) { fullWidth -> fullWidth } +
+                                                            fadeOut(animationSpec = tween(180))
+                                                    ).apply { targetContentZIndex = -1f }
+                                            }
+                                            else -> {
+                                                (slideInHorizontally(animationSpec = tween(300, easing = smoothMotionEasing)) { fullWidth -> fullWidth } +
+                                                    fadeIn(animationSpec = tween(160)))
+                                                    .togetherWith(
+                                                        slideOutHorizontally(animationSpec = tween(280, easing = smoothMotionEasing)) { fullWidth -> -fullWidth / 4 } +
+                                                            fadeOut(animationSpec = tween(180))
+                                                    ).apply { targetContentZIndex = 1f }
+                                            }
+                                        }.using(SizeTransform(clip = false))
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = "ScreenTransition"
+                                ) { targetRoute ->
+                                    when (targetRoute) {
+                                "auth_login" -> {
+                                    LoginScreen(
+                                        firestoreRepo = firestoreRepo,
+                                        userProfile = null,
+                                        appSettings = appSettings,
+                                        onGoogleSignInClick = { launchGoogleSignIn() },
+                                        onLoginSuccess = {
+                                            navigateTo("home")
+                                        }
+                                    )
+                                }
+                                "catalog_loading" -> {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                        CircularProgressIndicator(color = Emerald500)
+                                    }
+                                }
+                                "home" -> {
+                                    val onHomeContentClick = remember { { id: String -> openContentDetails(id) } }
+                                    val onHomeToggleFav = remember { { id: String -> firestoreRepo.toggleFavorite(id) } }
+                                    val onHomeToggleWatchLater = remember { { id: String -> firestoreRepo.toggleWatchLater(id) } }
+                                    HomeScreen(
+                                        allContent = allContent,
+                                        userProfile = userProfile,
+                                        isProfileSyncing = isProfileSyncing,
+                                        scrollingText = appSettings.scrollingText,
+                                        isRefreshing = isSyncing || isCatalogSyncing,
+                                        searchQuery = searchQuery,
+                                        genres = genres,
+                                        languages = languages,
+                                        qualities = qualities,
+                                        collections = collections,
+                                        favorites = favoritesSet,
+                                        watchLater = watchLaterSet,
+                                        watched = watchedSet,
+                                        recentlyViewedIds = recentlyViewedIds,
+                                        onContentClick = onHomeContentClick,
+                                        onToggleFavorite = onHomeToggleFav,
+                                        onToggleWatchLater = onHomeToggleWatchLater,
+                                        onRefresh = {
+                                            coroutineScope.launch {
+                                                com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                                                    context = this@MainActivity,
+                                                    currentUserUid = userProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid,
+                                                    currentProfile = userProfile,
+                                                    reason = "manual"
+                                                )
+                                            }
+                                        },
+                                        onNavigateToMembership = { navigateTo("membership") },
+                                        onNavigateToReviews = { navigateTo("reviews") },
+                                        onNavigate = { route -> navigateTo(route) },
+                                        onClearBackStack = {
+                                            detailsContentStack.clear()
+                                            navigationBackStack.clear()
+                                            navigationBackStack.add("home")
+                                        },
+                                        reviews = reviews,
+                                        lastExportedAtPkt = lastExportedAtPkt,
+                                        homeUiState = homeUiState
+                                    )
+                                }
+                                "free" -> {
+                                    val freeMovies = remember(allContent) { catalogRepo.getFreeContent() }
+                                    FreeMoviesScreen(
+                                        freeMovies = freeMovies,
+                                        onContentClick = { id ->
+                                            openContentDetails(id)
+                                        },
+                                        onBackClick = { navigateBack() },
+                                        settings = appSettings,
+                                        userProfile = userProfile,
+                                        listState = freeMoviesListState
+                                    )
+                                }
+                                "favorites" -> {
+                                    val favs = remember(allContent, favoritesSet) {
+                                        allContent.filter { favoritesSet.contains(it.id) }
+                                    }
+                                    FavoritesScreen(
+                                        favoriteItems = favs,
+                                        onContentClick = { id ->
+                                            openContentDetails(id)
+                                        },
+                                        onExploreClick = { navigateTo("home") },
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        gridState = favoritesGridState,
+                                        lastOpenedContentId = homeUiState.lastOpenedContentId
+                                    )
+                                }
+                                "watch_later" -> {
+                                    val watchlist = remember(allContent, watchLaterSet) {
+                                        allContent.filter { watchLaterSet.contains(it.id) }
+                                    }
+                                    WatchLaterScreen(
+                                        watchLaterItems = watchlist,
+                                        onContentClick = { id ->
+                                            openContentDetails(id)
+                                        },
+                                        onExploreClick = { navigateTo("home") },
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        gridState = watchLaterGridState,
+                                        lastOpenedContentId = homeUiState.lastOpenedContentId
+                                    )
+                                }
+                                "more", "profile" -> {
+                                    MoreScreen(
+                                        userProfile = userProfile,
+                                        currentThemeMode = themeMode,
+                                        onChangeThemeMode = { mode -> themeManager.setThemeMode(mode) },
+                                        onOpenAccountSettings = { navigateTo("account_settings") },
+                                        onNavigate = { route -> navigateTo(route) },
+                                        onSignOut = { firestoreRepo.signOut() },
+                                        onLoginClick = { navigateTo("login") },
+                                        onCheckAppUpdate = {
+                                            coroutineScope.launch {
+                                                isCheckingUpdate = true
+                                                val res = updateManager.checkForAppUpdate()
+                                                isCheckingUpdate = false
+                                                res.onSuccess { info ->
+                                                    if (info != null && info.isUpdateAvailable) {
+                                                        pendingUpdateInfo = info
+                                                    } else {
+                                                        Toast.makeText(
+                                                            this@MainActivity,
+                                                            "MovizNow is up to date (v${com.moviznow.app.BuildConfig.VERSION_NAME})",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }.onFailure { err ->
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        com.moviznow.app.data.updater.UpdateManager.sanitizeErrorMessage(
+                                                            err,
+                                                            "Unable to reach update server. Please try again."
+                                                        ),
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        onSyncCatalog = {
+                                            coroutineScope.launch {
+                                                val syncRes = catalogRepo.syncCatalogFromRemote()
+                                                Toast.makeText(this@MainActivity, syncRes.message, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        isCheckingUpdate = isCheckingUpdate,
+                                        isSyncingCatalog = isCatalogSyncing,
+                                        catalogItemCount = allContent.size,
+                                        lastExportedAtPkt = lastExportedAtPkt,
+                                        lastExportedAt = lastExportedAt,
+                                        appSettings = appSettings,
+                                        listState = moreListState
+                                    )
+                                }
+                                "account_settings", "settings" -> {
+                                    SettingsScreen(
+                                        userProfile = userProfile,
+                                        listState = settingsListState,
+                                        isDarkTheme = effectiveDark,
+                                        onToggleTheme = {
+                                            val nextMode = if (effectiveDark) com.moviznow.app.data.context.AppThemeMode.LIGHT else com.moviznow.app.data.context.AppThemeMode.DARK
+                                            themeManager.setThemeMode(nextMode)
+                                        },
+                                        currentThemeMode = themeMode,
+                                        onChangeThemeMode = { mode -> themeManager.setThemeMode(mode) },
+                                        currentLanguage = currentLanguage,
+                                        onChangeLanguage = { lang -> languageManager.setLanguage(lang) },
+                                        appSettings = appSettings,
+                                        onNavigate = { route -> navigateTo(route) },
+                                        onSignOut = { firestoreRepo.signOut() },
+                                        onLoginClick = { navigateTo("login") },
+                                        onCheckAppUpdate = {
+                                            coroutineScope.launch {
+                                                isCheckingUpdate = true
+                                                val res = updateManager.checkForAppUpdate()
+                                                isCheckingUpdate = false
+                                                res.onSuccess { info ->
+                                                    if (info != null && info.isUpdateAvailable) {
+                                                        pendingUpdateInfo = info
+                                                    } else {
+                                                        Toast.makeText(
+                                                            this@MainActivity,
+                                                            "MovizNow is up to date (v${com.moviznow.app.BuildConfig.VERSION_NAME})",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }.onFailure { err ->
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        com.moviznow.app.data.updater.UpdateManager.sanitizeErrorMessage(
+                                                            err,
+                                                            "Unable to reach update server. Please try again."
+                                                        ),
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        onSyncCatalog = {
+                                            coroutineScope.launch {
+                                                val syncRes = catalogRepo.checkAndSyncCatalog(force = true)
+                                                Toast.makeText(this@MainActivity, syncRes.message, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        isCheckingUpdate = isCheckingUpdate,
+                                        isSyncingCatalog = isCatalogSyncing,
+                                        lastCatalogSyncTime = lastCatalogSyncTime,
+                                        lastExportedAtPkt = lastExportedAtPkt,
+                                        lastExportedAt = lastExportedAt,
+                                        catalogItemCount = allContent.size,
+                                        onUpdateProfile = { name, phone, city, notifs, newPass, cb ->
+                                            firestoreRepo.updateUserProfile(name, phone, city, notifs, newPass, cb)
+                                        },
+                                        onBackClick = { navigateBack() }
+                                    )
+                                }
+
+                                "membership" -> {
+                                    val trending = remember(allContent, userProfile) {
+                                        RoleUtils.sortAccessibleFirst(
+                                            allContent.filter { it.type == "movie" && it.posterUrl.isNotBlank() },
+                                            userProfile
+                                        ).take(10)
+                                    }
+                                    MembershipScreen(
+                                        userProfile = userProfile,
+                                        settings = appSettings,
+                                        trendingMovies = trending,
+                                        onSelectPlan = { planId ->
+                                            selectedTopUpPlanId = planId
+                                            navigateTo("top_up")
+                                        },
+                                        onContentClick = { id ->
+                                            selectedContentId = id
+                                            navigateTo("details")
+                                        }
+                                    )
+                                }
+                                "top_up" -> {
+                                    TopUpScreen(
+                                        userProfile = userProfile,
+                                        settings = appSettings,
+                                        initialPlanId = selectedTopUpPlanId,
+                                        onBackClick = { navigateBack() },
+                                        onNavigateHome = { navigateTo("home") },
+                                        onSubmitOrder = { order, callback ->
+                                            firestoreRepo.createOrder(order, callback)
+                                        },
+                                        onCancelOrder = { orderId ->
+                                            firestoreRepo.cancelOrder(orderId) { _, _ -> }
+                                        }
+                                    )
+                                }
+                                "reviews" -> {
+                                    ReviewsScreen(
+                                        reviews = reviews,
+                                        userProfile = userProfile,
+                                        onAddReview = { rev -> catalogRepo.addReview(rev) },
+                                        onBackClick = { navigateBack() }
+                                    )
+                                }
+                                "cart" -> {
+                                    CartScreen(
+                                        userProfile = userProfile,
+                                        settings = appSettings,
+                                        onBackClick = { navigateBack() },
+                                        onBrowseContent = { navigateTo("home") },
+                                        onSubmitOrder = { order, callback ->
+                                            firestoreRepo.createOrder(order, callback)
+                                        },
+                                        onCancelOrder = { orderId ->
+                                            firestoreRepo.cancelOrder(orderId) { _, _ -> }
+                                        }
+                                    )
+                                }
+                                "about" -> {
+                                    AboutScreen(
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        settings = appSettings
+                                    )
+                                }
+                                "contact" -> {
+                                    ContactScreen(
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        settings = appSettings
+                                    )
+                                }
+                                "terms" -> {
+                                    TermsScreen(
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        settings = appSettings
+                                    )
+                                }
+                                "privacy" -> {
+                                    PrivacyPolicyScreen(
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        settings = appSettings
+                                    )
+                                }
+                                "login" -> {
+                                    LoginScreen(
+                                        firestoreRepo = firestoreRepo,
+                                        userProfile = userProfile,
+                                        appSettings = appSettings,
+                                        onGoogleSignInClick = { launchGoogleSignIn() },
+                                        onLoginSuccess = {
+                                            if (currentRoute == "login") navigateBack()
+                                        }
+                                    )
+                                }
+                                "admin", "admin_content", "admin_users" -> {
+                                    AboutScreen(
+                                        onBackClick = { navigateBack() },
+                                        userProfile = userProfile,
+                                        settings = appSettings
+                                    )
+                                }
+                                    }
+                                }
+                            }
+
+                            val showBaseBottomBar = isUserLoggedIn && baseRoute in listOf("home", "favorites", "watch_later", "more", "profile")
+                            if (showBaseBottomBar) {
+                                BottomNavBar(
+                                    currentRoute = baseRoute,
+                                    onNavigate = { route ->
+                                        isSearchActive = false
+                                        navigateTo(route)
+                                    }
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                            }
+                        }
+
+                        // Soft dark scrim over Layer 1 during MovieDetailsScreen transition
+                        if (detailsParallaxProgress > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = detailsParallaxProgress * 0.42f }
+                                    .background(Color.Black)
+                            )
+                        }
+
+                        // Layer 2: MovieDetailsScreen Overlay (silky-smooth GPU slide over mounted HomeScreen)
+                        var renderedDetailsId by remember { mutableStateOf(selectedContentId) }
+                        LaunchedEffect(selectedContentId, isShowingDetails) {
+                            if (isShowingDetails && !selectedContentId.isNullOrBlank()) {
+                                renderedDetailsId = selectedContentId
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = isShowingDetails,
+                            enter = slideInHorizontally(
+                                animationSpec = tween(durationMillis = 320, easing = smoothMotionEasing),
+                                initialOffsetX = { fullWidth -> fullWidth }
+                            ) + fadeIn(
+                                animationSpec = tween(durationMillis = 150, easing = LinearOutSlowInEasing)
+                            ),
+                            exit = slideOutHorizontally(
+                                animationSpec = tween(durationMillis = 280, easing = smoothMotionEasing),
+                                targetOffsetX = { fullWidth -> fullWidth }
+                            ) + fadeOut(
+                                animationSpec = tween(durationMillis = 200, delayMillis = 80, easing = FastOutLinearInEasing)
+                            ),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .navigationBarsPadding()
+                            ) {
+                                AnimatedContent(
+                                    targetState = renderedDetailsId.orEmpty(),
+                                    transitionSpec = {
+                                        if (isNavigatingBack) {
+                                            (slideInHorizontally(tween(280, easing = smoothMotionEasing)) { -it / 4 } + fadeIn(tween(200)))
+                                                .togetherWith(slideOutHorizontally(tween(260, easing = smoothMotionEasing)) { it } + fadeOut(tween(180)))
+                                                .apply { targetContentZIndex = -1f }
+                                        } else {
+                                            (slideInHorizontally(tween(280, easing = smoothMotionEasing)) { it } + fadeIn(tween(150)))
+                                                .togetherWith(slideOutHorizontally(tween(260, easing = smoothMotionEasing)) { -it / 4 } + fadeOut(tween(180)))
+                                                .apply { targetContentZIndex = 1f }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = "DetailsContentSwitch"
+                                ) { targetDetailsId ->
+                                    val item = remember(targetDetailsId, allContent) {
+                                        targetDetailsId.takeIf { it.isNotBlank() }?.let { catalogRepo.getContent(it) }
+                                    }
+                                    if (item != null) {
+                                        val recs = remember(item.id, allContent.size, userProfile) {
+                                            RoleUtils.sortAccessibleFirst(catalogRepo.getRecommended(item, limit = 12), userProfile)
+                                        }
+                                        val detailsScrollState = remember(item.id) {
+                                            detailsListStates.getOrPut(item.id) { androidx.compose.foundation.lazy.LazyListState(0, 0) }
+                                        }
+                                        MovieDetailsScreen(
+                                            content = item,
+                                            recommended = recs,
+                                            userProfile = userProfile,
+                                            isFavorite = favoritesSet.contains(item.id),
+                                            isWatchLater = watchLaterSet.contains(item.id),
+                                            isWatched = watchedSet.contains(item.id),
+                                            watchedEpisodeIds = watchedSet,
+                                            favoritesSet = favoritesSet,
+                                            watchLaterSet = watchLaterSet,
+                                            listState = detailsScrollState,
+                                            onBackClick = { navigateBack() },
+                                            onHomeClick = { navigateTo("home") },
+                                            onToggleFavorite = { firestoreRepo.toggleFavorite(item.id) },
+                                            onToggleWatchLater = { firestoreRepo.toggleWatchLater(item.id) },
+                                            onToggleWatched = { firestoreRepo.toggleWatched(item.id) },
+                                            onToggleEpisodeWatched = { epId -> firestoreRepo.toggleWatched(epId) },
+                                            onToggleFavoriteItem = { id -> firestoreRepo.toggleFavorite(id) },
+                                            onToggleWatchLaterItem = { id -> firestoreRepo.toggleWatchLater(id) },
+                                            onFilterClick = { filterType, value ->
+                                                homeUiState.selectedGenre = "All"
+                                                homeUiState.selectedLanguage = "All"
+                                                homeUiState.selectedQuality = "All"
+                                                when (filterType) {
+                                                    "genre" -> homeUiState.selectedGenre = value
+                                                    "language" -> homeUiState.selectedLanguage = value
+                                                    "quality" -> homeUiState.selectedQuality = value
+                                                }
+                                                navigateTo("home")
+                                                coroutineScope.launch {
+                                                    homeUiState.listState.scrollToItem(0)
+                                                }
+                                            },
+                                            onPlayInAppDirectly = { chosenUrl, chosenTitle ->
+                                                activeStreamUrl = chosenUrl
+                                                activeStreamTitle = chosenTitle
+                                                showPlaybackOptions = false
+                                                showInAppPlayer = true
+                                            },
+                                            onPlaySessionInApp = { session ->
+                                                activePlaybackSession = session
+                                                activeStreamUrl = session.streamUrl
+                                                activeStreamTitle = session.title
+                                                showPlaybackOptions = false
+                                                showPlayerFu = false
+                                                showInAppPlayer = true
+                                            },
+                                            onPlayFuInApp = { fuUrl, fuTitle ->
+                                                playerFuUrl = fuUrl
+                                                playerFuTitle = fuTitle
+                                                showInAppPlayer = false
+                                                showPlayerFu = true
+                                            },
+                                            onStreamLinkClick = { lk -> handleStreamLinkClick(item, lk) },
+                                            onRecommendedClick = { recId ->
+                                                openContentDetails(recId)
+                                            },
+                                            onLoginPrompt = { navigateTo("login") },
+                                            onNavigateToMembership = { navigateTo("membership") },
+                                            onNavigateToCart = { navigateTo("cart") },
+                                            onNavigateToContact = { navigateTo("contact") },
+                                            onNavigateToReviews = { navigateTo("reviews") },
+                                            onNavigateToFavorites = { navigateTo("favorites") },
+                                            onNavigateToWatchLater = { navigateTo("watch_later") },
+                                            onToggleUpcomingSubscription = { id -> firestoreRepo.toggleUpcomingSubscription(id) },
+                                            onContentUpdated = { updated -> catalogRepo.updateContentItem(updated) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Extraction Progress Loader
+                        if (isExtracting) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.6f)),
+                                contentAlignment = androidx.compose.ui.Alignment.Center
+                            ) {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(24.dp),
+                                        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(color = Emerald500)
+                                        Text(text = "Extracting High-Speed Stream…", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Playback Options Bottom Sheet Modal
+                        if (showPlaybackOptions && activeStreamUrl != null) {
+                            PlaybackOptionsModal(
+                                title = activeStreamTitle.orEmpty(),
+                                streamUrl = activeStreamUrl!!,
+                                candidates = activeStreamCandidates,
+                                onDismiss = { showPlaybackOptions = false },
+                                onPlayInApp = { chosenUrl ->
+                                    activeStreamUrl = chosenUrl
+                                    activePlaybackSession = activePlaybackSession?.copy(streamUrl = chosenUrl)
+                                    showInAppPlayer = true
+                                }
+                            )
+                        }
+
+                        // App Update Modal Dialog (kept mounted via `visible` so closing animation plays smoothly)
+                        var cachedUpdateInfo by remember { mutableStateOf(pendingUpdateInfo) }
+                        if (pendingUpdateInfo != null) {
+                            cachedUpdateInfo = pendingUpdateInfo
+                        }
+                        val activeUpdateInfo = pendingUpdateInfo ?: cachedUpdateInfo
+                        if (activeUpdateInfo != null) {
+                            AppUpdateDialog(
+                                visible = pendingUpdateInfo != null,
+                                updateInfo = activeUpdateInfo,
+                                onDownloadClick = { apkUrl ->
+                                    updateManager.openDownloadPage(apkUrl)
+                                    if (!activeUpdateInfo.mandatory) {
+                                        pendingUpdateInfo = null
+                                    }
+                                },
+                                onDismiss = { pendingUpdateInfo = null }
+                            )
+                        }
+
+                        // User Profile Popup Menu (from Header Avatar Click)
+                        if (showUserProfileMenu) {
+                            UserProfileMenu(
+                                userProfile = userProfile,
+                                onDismiss = { showUserProfileMenu = false },
+                                onNavigate = { route ->
+                                    showUserProfileMenu = false
+                                    navigateTo(route)
+                                },
+                                currentThemeMode = themeMode,
+                                onChangeThemeMode = { mode -> themeManager.setThemeMode(mode) },
+                                currentLanguage = currentLanguage,
+                                onChangeLanguage = { lang -> languageManager.setLanguage(lang) },
+                                isRefreshingData = isSyncing || isCatalogSyncing || isCheckingUpdate,
+                                onRefreshAppData = {
+                                    coroutineScope.launch {
+                                        com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                                            context = this@MainActivity,
+                                            currentUserUid = userProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid,
+                                            currentProfile = userProfile,
+                                            reason = "manual"
+                                        )
+                                    }
+                                },
+                                onSubmitMovieRequest = { title, type, year, cb ->
+                                    firestoreRepo.submitMovieRequest(title, type, year, cb)
+                                },
+                                onSignOut = {
+                                    showUserProfileMenu = false
+                                    firestoreRepo.signOut()
+                                },
+                                onLoginClick = {
+                                    showUserProfileMenu = false
+                                    navigateTo("login")
+                                }
+                            )
+                        }
+
+                        // 30-Hour Offline Sync Warning Overlay
+                        val isOver30HoursOffline = remember(lastCatalogSyncTime) {
+                            lastCatalogSyncTime > 0 && (System.currentTimeMillis() - lastCatalogSyncTime > 30L * 3600L * 1000L)
+                        }
+                        var dismiss30hWarning by remember { mutableStateOf(false) }
+                        if (isOver30HoursOffline && !dismiss30hWarning) {
+                            val lastSyncDateStr = remember(lastCatalogSyncTime) {
+                                val sdf = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault())
+                                sdf.format(java.util.Date(lastCatalogSyncTime))
+                            }
+                            SyncErrorOverlay(
+                                lastSyncedDate = lastSyncDateStr,
+                                onRetry = {
+                                    coroutineScope.launch {
+                                        val res = catalogRepo.syncCatalogFromRemote()
+                                        if (res.isSuccess) {
+                                            dismiss30hWarning = true
+                                        }
+                                        Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        }
+
+                        // Full-screen System Maintenance Mode Overlay
+                        if (appSettings.isMaintenanceModeEnabled) {
+                            MaintenanceOverlay(
+                                message = appSettings.maintenanceMessage,
+                                estimatedEndTime = appSettings.maintenanceEndTime,
+                                onRefresh = {
+                                    settingsManager.refreshSettings(force = true)
+                                }
+                            )
+                        }
+
+                        // Global Search & Filters Popup (accessible from any screen via AppHeader Search button)
+                        GlobalSearchPopup(
+                            isOpen = isSearchActive,
+                            isHomeScreen = currentRoute == "home",
+                            allContent = allContent,
+                            genres = genres,
+                            languages = languages,
+                            qualities = qualities,
+                            userProfile = userProfile,
+                            favorites = favoritesSet,
+                            watchLater = watchLaterSet,
+                            watched = watchedSet,
+                            homeUiState = activeSearchState,
+                            onContentClick = { id ->
+                                isSearchActive = false
+                                openContentDetails(id)
+                            },
+                            onToggleFavorite = { id -> firestoreRepo.toggleFavorite(id) },
+                            onToggleWatchLater = { id -> firestoreRepo.toggleWatchLater(id) },
+                            onDismiss = { isSearchActive = false }
+                        )
+
+                        // Floating Sync Status Banner
+                        SyncBanner(
+                            syncStatus = syncStatus,
+                            languageManager = languageManager,
+                            onClearStatus = {
+                                com.moviznow.app.data.updater.RefreshAppDataManager.clearSyncStatus()
+                            },
+                            modifier = Modifier
+                                .align(androidx.compose.ui.Alignment.BottomCenter)
+                                .padding(bottom = 12.dp)
+                        )
+
+                        // Floating Push Notification Permission Prompt (7.5s delayed)
+                        if (isUserLoggedIn) {
+                            NotificationPermissionPrompt(
+                                userProfile = userProfile,
+                                onEnableNotifications = {
+                                    coroutineScope.launch {
+                                        firestoreRepo.updateUserProfileData(
+                                            mapOf("notification" to "yes", "isFcmDisabled" to false)
+                                        )
+                                        com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                                            context = this@MainActivity,
+                                            explicitUserId = activeAuthUid,
+                                            explicitUserEmail = userProfile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
+                                            forceFirestoreSync = true
+                                        )
+                                    }
+                                },
+                                languageManager = languageManager,
+                                modifier = Modifier
+                                    .align(androidx.compose.ui.Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp)
+                            )
+                        }
+
+                        // Offline Banner and Role-based Gate
+                        if (isUserLoggedIn) {
+                            OfflineBanner(
+                                isOnline = isOnline,
+                                userProfile = userProfile,
+                                hasCache = allContent.isNotEmpty(),
+                                onLoginClick = { navigateTo("login") },
+                                onBuyMembershipClick = { navigateTo("membership") },
+                                onRetryConnection = {
+                                    coroutineScope.launch {
+                                        catalogRepo.syncCatalogFromRemote()
+                                    }
+                                },
+                                languageManager = languageManager
+                            )
+
+                            // Delayed Membership Reminder Floating Pill & Modal (Non-Active Members)
+                            MembershipReminderBanner(
+                                userProfile = userProfile,
+                                isProfileSyncing = isProfileSyncing,
+                                currentRoute = currentRoute,
+                                onNavigateToTopUp = { planId ->
+                                    selectedTopUpPlanId = planId
+                                    navigateTo("top_up")
+                                },
+                                onNavigateToMembership = { navigateTo("membership") },
+                                languageManager = languageManager
+                            )
+                        }
+                    }
+                    }
+
+                    // Top-level Fullscreen & PiP In-App Player (rendered outside Scaffold so AppHeader & BottomNavBar never show in player or PiP)
+                    InAppPlayer(
+                        visible = showInAppPlayer && !activeStreamUrl.isNullOrBlank(),
+                        title = activeStreamTitle.orEmpty(),
+                        streamUrl = activeStreamUrl.orEmpty(),
+                        session = activePlaybackSession,
+                        onClose = { showInAppPlayer = false }
+                    )
+
+                    // Top-level Fullscreen PlayerFU (play4u.org IMDb stream embed)
+                    PlayerFU(
+                        visible = showPlayerFu && !playerFuUrl.isNullOrBlank(),
+                        url = playerFuUrl.orEmpty(),
+                        title = playerFuTitle,
+                        onClose = { showPlayerFu = false }
+                    )
+                }
+            }
+        }
+    }
+}

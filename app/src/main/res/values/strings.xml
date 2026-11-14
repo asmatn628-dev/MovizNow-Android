@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">MovizNow</string>
+    <string name="firestore_database_id" translatable="false">moviznow-app</string>
+    <string name="search_placeholder">Search movies, series, cast, genres…</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_free">Free</string>
+    <string name="tab_favorites">Favorites</string>
+    <string name="tab_watchlist">Watchlist</string>
+    <string name="tab_profile">Profile</string>
+    <string name="guest_banner_title">Browsing as Guest</string>
+    <string name="guest_banner_desc">Sign in or create a free account to unlock high-speed streaming links and save your watchlist.</string>
+    <string name="btn_login_register">Sign In / Register</string>
+    <string name="btn_view_plans">View Plans</string>
+    <string name="membership_title">MovizNow Membership</string>
+    <string name="playback_options_title">Playback Options</string>
+</resources>

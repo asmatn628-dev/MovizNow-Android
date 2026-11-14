@@ -1,0 +1,546 @@
+package com.moviznow.app.ui.components
+
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import com.moviznow.app.data.context.LanguageManager
+import com.moviznow.app.data.model.BASIC_PLANS
+import com.moviznow.app.data.model.UnifiedMembershipPlan
+import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.model.VIP_PLANS
+import com.moviznow.app.data.model.formatPkrPrice
+import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.data.util.RoleUtils
+import kotlinx.coroutines.delay
+
+@Composable
+fun MembershipReminderBanner(
+    userProfile: UserProfile?,
+    currentRoute: String,
+    isProfileSyncing: Boolean = false,
+    onNavigateToTopUp: (planId: String) -> Unit,
+    onNavigateToMembership: () -> Unit,
+    languageManager: LanguageManager,
+    modifier: Modifier = Modifier
+) {
+    if (userProfile == null || userProfile.isGuest || isProfileSyncing) return
+
+    val role = userProfile.role.lowercase()
+    val isStaff = RoleUtils.STAFF_ROLES.contains(role)
+    if (isStaff) return
+
+    val isRoleMember = role == "vip" || role == "basic" || role == "trial"
+    val isStatusActive = userProfile.status == "active"
+    val isExpiredByDate = userProfile.isExpired
+    val hasActiveMembership = isRoleMember && isStatusActive && !isExpiredByDate
+
+    if (hasActiveMembership) return
+
+    val isTrial = role == "trial" || userProfile.trialActivated
+    val isExpired = userProfile.status == "expired" || isExpiredByDate
+    val isTrialExpired = isTrial && isExpired
+    val isMembershipExpired = !isTrial && isExpired
+    val isPending = userProfile.status == "pending"
+
+    val currentLang by languageManager.currentLanguage.collectAsState()
+    fun t(key: String): String = languageManager.getString(key)
+
+    var selectedTier by remember { mutableStateOf("vip") } // "vip" or "basic"
+    var isPopupOpen by remember { mutableStateOf(false) }
+    var isPillReady by remember(userProfile.uid, isProfileSyncing) { mutableStateOf(false) }
+    var hasDismissedInSession by remember { mutableStateOf(false) }
+
+    val isExcludedRoute = currentRoute in listOf("membership", "top_up", "login", "admin", "admin_content", "admin_users")
+
+    // Delay showing the floating pill and modal popup until profile sync finishes + settle delay
+    LaunchedEffect(userProfile.uid, userProfile.role, userProfile.status, isProfileSyncing, isExcludedRoute, hasDismissedInSession) {
+        if (isProfileSyncing || isExcludedRoute) {
+            isPillReady = false
+            return@LaunchedEffect
+        }
+        delay(3500)
+        isPillReady = true
+        if (!hasDismissedInSession) {
+            delay(4500)
+            if (!hasDismissedInSession && !isProfileSyncing) {
+                isPopupOpen = true
+            }
+        }
+    }
+
+    val plansToShow = remember(selectedTier) {
+        if (selectedTier == "vip") VIP_PLANS.take(3) else BASIC_PLANS.take(3)
+    }
+
+    // Floating Pill Trigger (shows when modal is closed, positioned cleanly above BottomNavBar)
+    if (isPillReady && !isPopupOpen && !isExcludedRoute) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(bottom = 12.dp, end = 16.dp),
+            contentAlignment = Alignment.BottomEnd
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFFF59E0B),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { isPopupOpen = true }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WorkspacePremium,
+                        contentDescription = null,
+                        tint = Color(0xFF09090B),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            isTrialExpired -> t("Trial Expired - Renew")
+                            isMembershipExpired -> t("Membership Expired - Renew")
+                            isPending -> t("Activate Membership")
+                            else -> t("Buy Membership")
+                        },
+                        color = Color(0xFF09090B),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = Color(0xFF09090B),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Modal Dialog
+    AnimatedModalDialog(
+        visible = isPopupOpen,
+        onDismissRequest = {
+            isPopupOpen = false
+            hasDismissedInSession = true
+        },
+        style = ModalAnimationStyle.CONTAINER,
+        backdropColor = Color.Black.copy(alpha = 0.85f),
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color(0xFF09090B),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                shadowElevation = 24.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .clickable(enabled = false) {}
+            ) {
+                    Box {
+                        // Ambient Header Glow
+                        val glowGradient = when {
+                            isTrialExpired -> listOf(Color(0xFFD97706).copy(alpha = 0.4f), Color.Transparent)
+                            isMembershipExpired -> listOf(Color(0xFFE11D48).copy(alpha = 0.4f), Color.Transparent)
+                            else -> listOf(Color(0xFF059669).copy(alpha = 0.4f), Color.Transparent)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp)
+                                .background(Brush.verticalGradient(glowGradient))
+                        )
+
+                        // Close 'X' Button
+                        IconButton(
+                            onClick = {
+                                isPopupOpen = false
+                                hasDismissedInSession = true
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .size(32.dp)
+                                .background(Color(0xFF18181B).copy(alpha = 0.8f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = t("Close"),
+                                tint = Color(0xFFA1A1AA),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 20.dp)
+                        ) {
+                            // Icon
+                            val iconColor = when {
+                                isTrialExpired -> Color(0xFFFBBF24)
+                                isMembershipExpired -> Color(0xFFFB7185)
+                                else -> Emerald500
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = iconColor.copy(alpha = 0.15f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, iconColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.size(54.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = when {
+                                            isTrialExpired -> Icons.Default.Schedule
+                                            isMembershipExpired -> Icons.Default.Refresh
+                                            else -> Icons.Default.WorkspacePremium
+                                        },
+                                        contentDescription = null,
+                                        tint = iconColor,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Badge
+                            Surface(
+                                shape = CircleShape,
+                                color = iconColor.copy(alpha = 0.15f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, iconColor.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = when {
+                                        isTrialExpired -> t("Trial Expired")
+                                        isMembershipExpired -> t("Membership Expired")
+                                        isPending -> t("Pending Activation")
+                                        else -> t("Membership Reminder")
+                                    },
+                                    color = iconColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Text(
+                                text = when {
+                                    isTrialExpired || isMembershipExpired -> t("Renew now to continue watching")
+                                    isPending -> t("Activate your account with a VIP or Basic pass")
+                                    else -> t("Get a Membership Pass to unlock movies & series")
+                                },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 21.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = when {
+                                    isTrialExpired -> t("Your free trial has expired. Choose a pass below to continue watching.")
+                                    isMembershipExpired -> t("Your membership has expired. Choose a pass below to renew.")
+                                    else -> t("Choose a VIP or Basic plan below to unlock unlimited streaming, HD playback, and downloads.")
+                                },
+                                fontSize = 11.sp,
+                                color = Color(0xFFA1A1AA),
+                                textAlign = TextAlign.Center,
+                                lineHeight = 16.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Tier Switcher Tabs (VIP vs Basic)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF18181B),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                                modifier = Modifier.wrapContentSize()
+                            ) {
+                                Row(modifier = Modifier.padding(3.dp)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(11.dp),
+                                        color = if (selectedTier == "vip") Color(0xFFF59E0B) else Color.Transparent,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .clickable { selectedTier = "vip" }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WorkspacePremium,
+                                                contentDescription = null,
+                                                tint = if (selectedTier == "vip") Color(0xFF09090B) else Color(0xFFA1A1AA),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "VIP Plans",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selectedTier == "vip") Color(0xFF09090B) else Color(0xFFA1A1AA)
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(11.dp),
+                                        color = if (selectedTier == "basic") Emerald500 else Color.Transparent,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .clickable { selectedTier = "basic" }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Bolt,
+                                                contentDescription = null,
+                                                tint = if (selectedTier == "basic") Color.Black else Color(0xFFA1A1AA),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Basic Plans",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selectedTier == "basic") Color.Black else Color(0xFFA1A1AA)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // 3 Plans Grid
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                plansToShow.forEach { plan ->
+                                    PlanCardItem(
+                                        plan = plan,
+                                        isVip = selectedTier == "vip",
+                                        onSelect = {
+                                            isPopupOpen = false
+                                            onNavigateToTopUp(plan.id)
+                                        },
+                                        languageManager = languageManager,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(18.dp))
+
+                            // Footer Buttons
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            isPopupOpen = false
+                                            onNavigateToMembership()
+                                        }
+                                        .padding(vertical = 4.dp, horizontal = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFBBF24),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = t("View All Plans & Benefits"),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFBBF24)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFBBF24),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+
+                                Text(
+                                    text = t("Maybe Later"),
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF71717A),
+                                    modifier = Modifier
+                                        .clickable {
+                                            isPopupOpen = false
+                                            hasDismissedInSession = true
+                                        }
+                                        .padding(4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+@Composable
+private fun PlanCardItem(
+    plan: UnifiedMembershipPlan,
+    isVip: Boolean,
+    onSelect: () -> Unit,
+    languageManager: LanguageManager,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = if (plan.saveBadge.isNotEmpty() || plan.popular) {
+        if (isVip) Color(0xFFF59E0B).copy(alpha = 0.5f) else Emerald500.copy(alpha = 0.5f)
+    } else {
+        Color(0xFF27272A)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF18181B),
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onSelect() }
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isVip) Color(0xFFF59E0B).copy(alpha = 0.2f) else Emerald500.copy(alpha = 0.2f),
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = plan.icon,
+                            contentDescription = null,
+                            tint = if (isVip) Color(0xFFFBBF24) else Emerald500,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                if (plan.saveBadge.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = Emerald500.copy(alpha = 0.2f)
+                    ) {
+                        Text(
+                            text = plan.saveBadge,
+                            color = Emerald500,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = plan.durationLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1
+            )
+
+            Text(
+                text = formatPkrPrice(plan.price),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White
+            )
+
+            Text(
+                text = "Rs ${plan.perMonth}/mo",
+                fontSize = 9.sp,
+                color = Color(0xFFA1A1AA)
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF27272A),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                ) {
+                    Text(
+                        text = languageManager.getString("Select"),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.Default.ArrowForward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}

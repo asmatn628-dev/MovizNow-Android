@@ -1,0 +1,256 @@
+package com.moviznow.app.ui.components.details
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import com.moviznow.app.ui.components.AnimatedModalDialog
+import com.moviznow.app.ui.components.ModalAnimationStyle
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+@Composable
+fun PosterLightboxModal(
+    visible: Boolean = true,
+    images: List<String>,
+    initialIndex: Int = 0,
+    title: String,
+    onDismiss: () -> Unit
+) {
+    var cachedImages by remember { mutableStateOf(images) }
+    if (images.isNotEmpty()) {
+        cachedImages = images
+    }
+    val displayImages = cachedImages
+    if (displayImages.isEmpty()) return
+
+    val safeInitial = initialIndex.coerceIn(0, (displayImages.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(
+        initialPage = safeInitial,
+        pageCount = { displayImages.size }
+    )
+    val thumbListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(pagerState.currentPage) {
+        thumbListState.animateScrollToItem(pagerState.currentPage)
+    }
+
+    val navInsets = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val safeBottomPadding = if (navInsets > 24.dp) navInsets else 48.dp
+
+    AnimatedModalDialog(
+        visible = visible && images.isNotEmpty(),
+        onDismissRequest = onDismiss,
+        style = ModalAnimationStyle.FULLSCREEN,
+        backdropColor = Color(0xFF09090B),
+        dismissOnBackdropClick = false,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) { animateAndDismiss ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF09090B))
+                .statusBarsPadding(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top Header Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Image ${pagerState.currentPage + 1} of ${displayImages.size} • Swipe to browse",
+                        color = Color(0xFFA1A1AA),
+                        fontSize = 12.sp
+                    )
+                }
+
+                IconButton(
+                    onClick = animateAndDismiss,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Color(0xFF27272A), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Gallery",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            // Full-Screen Horizontal Pager for Images
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    pageSpacing = 12.dp
+                ) { page ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = displayImages[page],
+                            contentDescription = "$title gallery image ${page + 1}",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+
+                // Prev / Next Arrow Buttons
+                if (displayImages.size > 1) {
+                    if (pagerState.currentPage > 0) {
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 12.dp)
+                                .size(42.dp)
+                                .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Previous Image",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    if (pagerState.currentPage < displayImages.size - 1) {
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 12.dp)
+                                .size(42.dp)
+                                .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next Image",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom Thumbnail Filmstrip (fully visible above system navigation bar)
+            if (displayImages.size > 1) {
+                Surface(
+                    color = Color(0xFF0F0F14),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = safeBottomPadding)
+                    ) {
+                        LazyRow(
+                            state = thumbListState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            itemsIndexed(displayImages) { index, imgUrl ->
+                                val isSelected = index == pagerState.currentPage
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 54.dp, height = 76.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(
+                                            width = if (isSelected) 2.5.dp else 1.dp,
+                                            color = if (isSelected) Color(0xFF10B981) else Color(0xFF3F3F46),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(index)
+                                            }
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = imgUrl,
+                                        contentDescription = "Thumbnail ${index + 1}",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                        alpha = if (isSelected) 1f else 0.5f
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(safeBottomPadding + 16.dp))
+            }
+        }
+    }
+}
+

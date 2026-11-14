@@ -1,0 +1,312 @@
+package com.moviznow.app.ui.components.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.moviznow.app.BuildConfig
+import com.moviznow.app.data.updater.UpdateManager
+import com.moviznow.app.ui.components.AnimatedModalDialog
+import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.theme.Emerald400
+import com.moviznow.app.ui.theme.Emerald500
+
+@Composable
+fun VersionInfoModal(
+    isOpen: Boolean,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val updateManager = remember(context) { UpdateManager(context) }
+    var buildDateTime by remember {
+        mutableStateOf(updateManager.getCachedProductionBuildDateTime())
+    }
+
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            updateManager.fetchProductionBuildDateTime().onSuccess { fetched ->
+                if (fetched.isNotBlank()) {
+                    buildDateTime = fetched
+                }
+            }
+        }
+    }
+
+    val versionName = BuildConfig.VERSION_NAME.ifEmpty { "1.0.0" }
+    val parts = versionName.split(".")
+    val major = parts.getOrNull(0) ?: "1"
+    val minor = parts.getOrNull(1) ?: "0"
+    val patch = parts.getOrNull(2) ?: "0"
+
+    AnimatedModalDialog(
+        visible = isOpen,
+        onDismissRequest = onClose,
+        style = ModalAnimationStyle.CONTAINER,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        backdropColor = Color.Black.copy(alpha = 0.72f),
+        dismissOnBackdropClick = true
+    ) { animateAndDismiss ->
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .wrapContentHeight(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.background,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Emerald500.copy(alpha = 0.15f))
+                                .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = Emerald400,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Version Info",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    color = Emerald500.copy(alpha = 0.15f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = "v$versionName",
+                                        color = Emerald400,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Major.Minor.Patch",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = animateAndDismiss,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // PKT Production Build Date & Time Banner (from apk-version.json)
+                Surface(
+                    color = Emerald500.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = Emerald500,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Production Build:",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = buildDateTime.ifBlank { "Loading build date & time…" },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Emerald500
+                                )
+                            }
+                        }
+                        Surface(
+                            color = Emerald500.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = "PKT",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Emerald500,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Breakdown Numbers
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("MAJOR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF818CF8))
+                            Text(major, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = Color(0xFF6366F1))
+                        }
+                        Text(".", fontSize = 20.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.outline)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("MINOR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
+                            Text(minor, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = Color(0xFF0284C7))
+                        }
+                        Text(".", fontSize = 20.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.outline)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("PATCH", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFBBF24))
+                            Text(patch, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = Color(0xFFD97706))
+                        }
+                    }
+                }
+
+                // Explanations
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VersionTierCard(
+                        title = "Major ($major)",
+                        description = "Core application architecture, unified web layout integration, and major feature updates.",
+                        icon = Icons.Default.Layers,
+                        accent = Color(0xFF818CF8)
+                    )
+                    VersionTierCard(
+                        title = "Minor ($minor)",
+                        description = "Catalog sync improvements, enhanced streaming links, and newly added OTT categories.",
+                        icon = Icons.Default.Build,
+                        accent = Color(0xFF38BDF8)
+                    )
+                    VersionTierCard(
+                        title = "Patch ($patch)",
+                        description = "Bug fixes, memory optimizations, and fast offline asset caching.",
+                        icon = Icons.Default.Schedule,
+                        accent = Color(0xFFFBBF24)
+                    )
+                }
+
+                Button(
+                    onClick = animateAndDismiss,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Emerald500,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Got It", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionTierCard(
+    title: String,
+    description: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.3f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = accent)
+                Text(description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 15.sp)
+            }
+        }
+    }
+}

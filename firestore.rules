@@ -1,0 +1,142 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'asmatullah9327@gmail.com' ||
+        request.auth.token.email == 'asmatn628@gmail.com' ||
+        request.auth.token.email == 'kabirahmaddev@gmail.com' ||
+        request.auth.token.email == 'wamoviesstation@gmail.com' ||
+        (request.auth.token.phone_number != null && (
+          request.auth.token.phone_number == '+923009327327' ||
+          request.auth.token.phone_number == '+923006286280' ||
+          request.auth.token.phone_number == '+923416286423'
+        )) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'owner'])
+      );
+    }
+    
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Users Collection
+    match /users/{userId} {
+      allow get: if true;
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'owner'])
+      );
+      allow create: if isSignedIn() && (
+        isAdmin() ||
+        (isOwner(userId) && request.resource.data.uid == userId)
+      );
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        isOwner(userId)
+      );
+      allow delete: if isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'owner']
+      );
+    }
+
+    // Settings (Whitelisted Phones, App Settings)
+    match /settings/whitelisted_phones {
+      allow read: if true;
+      allow write: if isAdmin() || isSignedIn();
+    }
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Chunk metadata and version tracking
+    match /chunk_meta/{metaId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
+
+    // Content, Genres, Languages, Qualities, Collections, Chunks
+    match /content/{contentId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /content_chunks/{chunkId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /search_index_chunks/{chunkId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /collection_chunks/{chunkId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /review_chunks/{chunkId} {
+      allow read: if true;
+      allow write: if isSignedIn() || isAdmin();
+    }
+    match /genres/{genreId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /languages/{languageId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /qualities/{qualityId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /notification_chunks/{chunkId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /notification_templates/{templateId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /notifications/{notificationId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /fcm_tokens/{tokenId} {
+      allow read: if true;
+      allow write: if true;
+    }
+    match /referral/{docId} {
+      allow read: if true;
+      allow write: if isSignedIn() || isAdmin();
+    }
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && (request.resource.data.userId == request.auth.uid || isAdmin());
+      allow update, delete: if isAdmin();
+    }
+    match /movie_requests/{requestId} {
+      allow read: if true;
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+    match /analytics/{eventId} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Default fallback
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
