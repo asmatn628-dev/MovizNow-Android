@@ -28,12 +28,19 @@ data class TmdbUpcomingItem(
     val releaseDate: String,
     val ottReleaseDate: String = "",
     val hasOttDate: Boolean = false,
+    val ottPlatform: String? = null,
     val rating: Double,
     val voteCount: Int = 0,
     val overview: String,
     val genreIds: List<Int> = emptyList(),
     val genreNames: List<String> = emptyList(),
     val popularity: Double = 0.0
+)
+
+@Immutable
+data class TmdbUpcomingFetchResult(
+    val items: List<TmdbUpcomingItem>,
+    val error: String? = null
 )
 
 @Immutable
@@ -54,6 +61,11 @@ private data class CachedTmdbResponse(
     val timestamp: Long
 )
 
+private data class UpcomingQueryOutcome(
+    val items: List<TmdbUpcomingItem>,
+    val hadNetworkSuccess: Boolean
+)
+
 class TmdbRepository {
     companion object {
         // Primary TMDB API Key from tmdbClient.ts / tmdbRouter.ts with fallback key
@@ -68,11 +80,21 @@ class TmdbRepository {
         private const val CLIENT_CACHE_TTL_MS = 15 * 60 * 1000L
         private val tmdbClientCache = ConcurrentHashMap<String, CachedTmdbResponse>()
 
-        // 6-hour combined upcoming cache matching comingSoonService.ts
+        // 6-hour combined upcoming cache matching src/services/tmdb.ts (v3 invalidates old v1 poisoned caches)
         private const val PREFS_NAME = "moviz_upcoming_cache_prefs"
-        private const val CACHE_KEY_PREFIX = "moviz_upcoming_cache_v1"
+        private const val CACHE_KEY_PREFIX = "tmdb_upcoming_cache_v3"
         private const val CACHE_TTL_MS = 6 * 60 * 60 * 1000L
         private val memoryUpcomingCache = ConcurrentHashMap<String, Pair<Long, List<TmdbUpcomingItem>>>()
+
+        private val MAJOR_OTT_PRODUCTION_PLATFORMS = setOf(
+            "Netflix", "Amazon Prime", "Disney+", "Apple TV+", "HBO Max", "Hulu",
+            "Paramount+", "Peacock", "JioCinema", "Hotstar", "Zee5", "SonyLIV",
+            "Lionsgate Play", "Rakuten Viki", "Crunchyroll"
+        )
+
+        private val PRIORITY_PROVIDER_COUNTRIES = listOf(
+            "US", "IN", "PK", "GB", "CA", "AU", "DE", "FR", "BR", "JP", "KR", "ES", "IT"
+        )
 
         private val GENRE_MAP = mapOf(
             28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy",
@@ -93,6 +115,126 @@ class TmdbRepository {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             return sdf.format(Date())
+        }
+
+        fun normalizeOttPlatformName(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val str = raw.trim()
+            val lower = str.lowercase(Locale.US)
+            return when {
+                lower.contains("netflix") -> "Netflix"
+                lower.contains("amazon") || lower.contains("prime video") || lower.contains("prime") -> "Amazon Prime"
+                lower.contains("disney+") || lower.contains("disney plus") || lower.contains("disney") -> "Disney+"
+                lower.contains("apple tv") || lower.contains("apple") -> "Apple TV+"
+                lower.contains("hbo") || lower.contains("max") -> "HBO Max"
+                lower.contains("hulu") -> "Hulu"
+                lower.contains("paramount") -> "Paramount+"
+                lower.contains("peacock") -> "Peacock"
+                lower.contains("jiocinema") || lower.contains("jio cinema") || lower.contains("jio") -> "JioCinema"
+                lower.contains("hotstar") -> "Hotstar"
+                lower.contains("zee5") -> "Zee5"
+                lower.contains("sonyliv") || lower.contains("sony liv") -> "SonyLIV"
+                lower.contains("lionsgate") -> "Lionsgate Play"
+                lower.contains("viki") || lower.contains("rakuten") -> "Rakuten Viki"
+                lower.contains("crunchyroll") -> "Crunchyroll"
+                lower.contains("aha") -> "Aha"
+                lower.contains("hoichoi") -> "Hoichoi"
+                lower.contains("sun nxt") || lower.contains("sunnxt") -> "Sun NXT"
+                lower.contains("mx player") || lower.contains("mxplayer") -> "MX Player"
+                lower.contains("shemaroo") -> "ShemarooMe"
+                lower.contains("chaupal") -> "Chaupal"
+                str.length > 20 -> str.take(20)
+                else -> str
+            }
+        }
+
+        fun extractOttPlatformFromTMDBDetails(details: JSONObject?): String? {
+            if (details == null) return null
+
+            // 1. Networks array (especially for TV shows)
+            val networks = details.optJSONArray("networks")
+            if (networks != null) {
+                for (i in 0 until networks.length()) {
+                    val name = networks.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+                    val norm = normalizeOttPlatformName(name)
+                    if (norm != null) return norm
+                }
+            }
+
+            // 2. watch/providers or watch_providers or providers
+            val providersObj = details.optJSONObject("watch/providers")?.optJSONObject("results")
+                ?: details.optJSONObject("watch_providers")?.optJSONObject("results")
+                ?: details.optJSONObject("providers")?.optJSONObject("results")
+            if (providersObj != null) {
+                val allCountries = LinkedHashSet<String>(PRIORITY_PROVIDER_COUNTRIES)
+                val keys = providersObj.keys()
+                while (keys.hasNext()) {
+                    allCountries.add(keys.next())
+                }
+
+                for (countryCode in allCountries) {
+                    val cData = providersObj.optJSONObject(countryCode) ?: continue
+                    val tiers = listOf("flatrate", "free", "ads", "buy")
+                    for (tier in tiers) {
+                        val arr = cData.optJSONArray(tier) ?: continue
+                        for (i in 0 until arr.length()) {
+                            val pName = arr.optJSONObject(i)?.optString("provider_name")?.takeIf { it.isNotBlank() }
+                            val norm = normalizeOttPlatformName(pName)
+                            if (norm != null) return norm
+                        }
+                    }
+                }
+            }
+
+            // 3. Production Companies
+            val prodCompanies = details.optJSONArray("production_companies")
+            if (prodCompanies != null) {
+                for (i in 0 until prodCompanies.length()) {
+                    val pcName = prodCompanies.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+                    val norm = normalizeOttPlatformName(pcName)
+                    if (norm != null && MAJOR_OTT_PRODUCTION_PLATFORMS.contains(norm)) {
+                        return norm
+                    }
+                }
+            }
+
+            return null
+        }
+
+        fun getBestTrailerKeyFromVideos(videos: JSONArray?): String? {
+            if (videos == null || videos.length() == 0) return null
+            val youtubeVideos = mutableListOf<JSONObject>()
+            for (i in 0 until videos.length()) {
+                val v = videos.optJSONObject(i) ?: continue
+                val site = v.optString("site")
+                val key = v.optString("key")
+                if (site.equals("YouTube", ignoreCase = true) && key.isNotBlank()) {
+                    youtubeVideos.add(v)
+                }
+            }
+            if (youtubeVideos.isEmpty()) return null
+
+            val hindiVideos = youtubeVideos.filter { it.optString("iso_639_1").equals("hi", ignoreCase = true) }
+            val englishVideos = youtubeVideos.filter {
+                val iso = it.optString("iso_639_1")
+                iso.equals("en", ignoreCase = true) || iso.equals("en-US", ignoreCase = true)
+            }
+
+            fun searchInSet(set: List<JSONObject>): JSONObject? {
+                if (set.isEmpty()) return null
+                return set.firstOrNull { it.optString("type").equals("Trailer", true) && it.optBoolean("official", false) }
+                    ?: set.firstOrNull { it.optString("type").equals("Trailer", true) }
+                    ?: set.firstOrNull { it.optString("type").equals("Teaser", true) && it.optBoolean("official", false) }
+                    ?: set.firstOrNull { it.optString("type").equals("Teaser", true) }
+                    ?: set.firstOrNull {
+                        val t = it.optString("type")
+                        t.equals("Clip", true) || t.equals("Featurette", true)
+                    }
+                    ?: set.firstOrNull()
+            }
+
+            val best = searchInSet(hindiVideos) ?: searchInSet(englishVideos) ?: searchInSet(youtubeVideos)
+            return best?.optString("key")?.takeIf { it.isNotBlank() }
         }
 
         /**
@@ -154,6 +296,31 @@ class TmdbRepository {
             return null
         }
 
+        private fun fetchKinoCheckTrailerKey(tmdbId: Int, mediaType: String): String? {
+            val endpoint = if (mediaType == "tv") "shows" else "movies"
+            val languages = listOf("hi", "en", "")
+            for (lang in languages) {
+                try {
+                    val langParam = if (lang.isNotEmpty()) "&language=$lang" else ""
+                    val url = "https://api.kinocheck.de/$endpoint?tmdb_id=$tmdbId$langParam"
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                        requestMethod = "GET"
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    if (conn.responseCode == 200) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val json = JSONObject(body)
+                        val ytId = json.optJSONObject("trailer")?.optString("youtube_video_id").orEmpty()
+                        if (ytId.isNotBlank()) return ytId
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return null
+        }
+
         suspend fun fetchImages(
             title: String,
             year: Int = 0,
@@ -189,8 +356,14 @@ class TmdbRepository {
 
                 if (tmdbId == null) return@withContext TmdbImageResult()
 
-                val json = fetchTmdbRaw("$mediaType/$tmdbId/images", mapOf("include_image_language" to "en,null"))
-                    ?: return@withContext TmdbImageResult()
+                var json = fetchTmdbRaw("$mediaType/$tmdbId/images", mapOf("include_image_language" to "en,hi,null"))
+                val hasFilteredResults = (json?.optJSONArray("posters")?.length() ?: 0) > 0 ||
+                    (json?.optJSONArray("backdrops")?.length() ?: 0) > 0
+                if (!hasFilteredResults) {
+                    val unfiltered = fetchTmdbRaw("$mediaType/$tmdbId/images")
+                    if (unfiltered != null) json = unfiltered
+                }
+                if (json == null) return@withContext TmdbImageResult()
 
                 val posters = mutableListOf<String>()
                 val backdrops = mutableListOf<String>()
@@ -205,7 +378,7 @@ class TmdbRepository {
                 if (backdropsArr != null) {
                     for (i in 0 until minOf(backdropsArr.length(), 15)) {
                         val path = backdropsArr.optJSONObject(i)?.optString("file_path").orEmpty()
-                        if (path.isNotBlank()) backdrops.add("$BACKDROP_BASE_URL$path")
+                        if (path.isNotBlank()) backdrops.add("$ORIGINAL_IMAGE_BASE_URL$path")
                     }
                 }
                 TmdbImageResult(posters = posters, backdrops = backdrops)
@@ -215,10 +388,10 @@ class TmdbRepository {
         }
     }
 
-    /**
-     * 1. Fetch upcoming movies with Digital/OTT releases starting today onwards (matching comingSoonService.ts)
-     */
-    suspend fun fetchUpcomingMovies(page: Int = 1, forceRefresh: Boolean = false): List<TmdbUpcomingItem> = withContext(Dispatchers.IO) {
+    private suspend fun fetchUpcomingMoviesInternal(
+        page: Int = 1,
+        forceRefresh: Boolean = false
+    ): UpcomingQueryOutcome = withContext(Dispatchers.IO) {
         try {
             val today = getTodayString()
             val discoverJson = fetchTmdbRaw(
@@ -227,6 +400,7 @@ class TmdbRepository {
                     "language" to "en-US",
                     "sort_by" to "popularity.desc",
                     "include_adult" to "false",
+                    "include_video" to "false",
                     "page" to page.toString(),
                     "with_release_type" to "4", // Digital / OTT
                     "release_date.gte" to today
@@ -234,6 +408,7 @@ class TmdbRepository {
                 forceRefresh = forceRefresh
             )
 
+            var hadNetworkSuccess = discoverJson != null
             val rawMovies = mutableListOf<JSONObject>()
             val existingIds = HashSet<Int>()
 
@@ -257,30 +432,50 @@ class TmdbRepository {
                     ),
                     forceRefresh = forceRefresh
                 )
+                if (upJson != null) hadNetworkSuccess = true
                 val upResults = upJson?.optJSONArray("results")
                 if (upResults != null) {
                     for (i in 0 until upResults.length()) {
                         val obj = upResults.optJSONObject(i) ?: continue
                         val id = obj.optInt("id")
-                        if (id > 0 && existingIds.add(id)) {
+                        val rDate = obj.optString("release_date", "").takeIf { it != "null" }.orEmpty()
+                        if (id > 0 && rDate.isNotBlank() && rDate >= today && existingIds.add(id)) {
                             rawMovies.add(obj)
                         }
                     }
                 }
             }
 
-            rawMovies.take(20).mapNotNull { item ->
-                parseTmdbUpcomingObject(item, "movie")
-            }
-        } catch (e: Exception) {
-            emptyList()
+            val formattedMovies = rawMovies
+                .take(15)
+                .mapNotNull { item -> parseTmdbUpcomingObject(item, "movie") }
+                .sortedWith { a, b ->
+                    when {
+                        a.hasOttDate && b.hasOttDate && a.ottReleaseDate.isNotBlank() && b.ottReleaseDate.isNotBlank() ->
+                            a.ottReleaseDate.compareTo(b.ottReleaseDate)
+                        a.hasOttDate -> -1
+                        b.hasOttDate -> 1
+                        else -> b.popularity.compareTo(a.popularity)
+                    }
+                }
+
+            UpcomingQueryOutcome(items = formattedMovies, hadNetworkSuccess = hadNetworkSuccess)
+        } catch (_: Exception) {
+            UpcomingQueryOutcome(items = emptyList(), hadNetworkSuccess = false)
         }
     }
 
     /**
-     * 2. Fetch upcoming TV series whose release date is today or future (matching comingSoonService.ts)
+     * 1. Fetch upcoming movies with Digital/OTT releases starting today onwards (matching src/services/tmdb.ts)
      */
-    suspend fun fetchUpcomingTV(page: Int = 1, forceRefresh: Boolean = false): List<TmdbUpcomingItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchUpcomingMovies(page: Int = 1, forceRefresh: Boolean = false): List<TmdbUpcomingItem> {
+        return fetchUpcomingMoviesInternal(page, forceRefresh).items
+    }
+
+    private suspend fun fetchUpcomingTVInternal(
+        page: Int = 1,
+        forceRefresh: Boolean = false
+    ): UpcomingQueryOutcome = withContext(Dispatchers.IO) {
         try {
             val today = getTodayString()
             val discoverJson = fetchTmdbRaw(
@@ -295,6 +490,7 @@ class TmdbRepository {
                 forceRefresh = forceRefresh
             )
 
+            var hadNetworkSuccess = discoverJson != null
             val rawShows = mutableListOf<JSONObject>()
             val existingIds = HashSet<Int>()
             val results = discoverJson?.optJSONArray("results")
@@ -302,51 +498,73 @@ class TmdbRepository {
                 for (i in 0 until results.length()) {
                     val obj = results.optJSONObject(i) ?: continue
                     val id = obj.optInt("id")
-                    val firstAirDate = obj.optString("first_air_date", "")
-                    if (id > 0 && existingIds.add(id) && (firstAirDate.isBlank() || firstAirDate >= today)) {
+                    val firstAirDate = obj.optString("first_air_date", "").takeIf { it != "null" }.orEmpty()
+                    if (id > 0 && firstAirDate.isNotBlank() && firstAirDate >= today && existingIds.add(id)) {
                         rawShows.add(obj)
                     }
                 }
             }
 
-            if (rawShows.size < 8) {
+            if (rawShows.size < 8 && page == 1) {
                 val onAirJson = fetchTmdbRaw(
                     "tv/on_the_air",
                     mapOf(
                         "language" to "en-US",
-                        "page" to page.toString()
+                        "page" to "1"
                     ),
                     forceRefresh = forceRefresh
                 )
+                if (onAirJson != null) hadNetworkSuccess = true
                 val onAirResults = onAirJson?.optJSONArray("results")
                 if (onAirResults != null) {
                     for (i in 0 until onAirResults.length()) {
                         val obj = onAirResults.optJSONObject(i) ?: continue
                         val id = obj.optInt("id")
-                        if (id > 0 && existingIds.add(id)) {
+                        val firstAirDate = obj.optString("first_air_date", "").takeIf { it != "null" }.orEmpty()
+                        if (id > 0 && firstAirDate.isNotBlank() && firstAirDate >= today && existingIds.add(id)) {
                             rawShows.add(obj)
                         }
                     }
                 }
             }
 
-            rawShows.take(20).mapNotNull { item ->
-                parseTmdbUpcomingObject(item, "tv")
-            }
-        } catch (e: Exception) {
-            emptyList()
+            val formattedShows = rawShows
+                .filter { obj ->
+                    val firstAirDate = obj.optString("first_air_date", "").takeIf { it != "null" }.orEmpty()
+                    firstAirDate.isNotBlank() && firstAirDate >= today
+                }
+                .take(15)
+                .mapNotNull { item -> parseTmdbUpcomingObject(item, "tv") }
+                .sortedWith { a, b ->
+                    if (a.releaseDate.isNotBlank() && b.releaseDate.isNotBlank()) {
+                        a.releaseDate.compareTo(b.releaseDate)
+                    } else {
+                        b.popularity.compareTo(a.popularity)
+                    }
+                }
+
+            UpcomingQueryOutcome(items = formattedShows, hadNetworkSuccess = hadNetworkSuccess)
+        } catch (_: Exception) {
+            UpcomingQueryOutcome(items = emptyList(), hadNetworkSuccess = false)
         }
     }
 
     /**
-     * 3. Combined & sorted chronologically with 6-hour caching (matching fetchUpcomingCombined in comingSoonService.ts)
+     * 2. Fetch upcoming TV series whose air/OTT release date is today or in the future (matching src/services/tmdb.ts)
      */
-    suspend fun fetchUpcomingCombined(
+    suspend fun fetchUpcomingTV(page: Int = 1, forceRefresh: Boolean = false): List<TmdbUpcomingItem> {
+        return fetchUpcomingTVInternal(page, forceRefresh).items
+    }
+
+    /**
+     * 3. Combined & sorted chronologically with 6-hour caching and error status (matching src/services/tmdb.ts + ComingSoonSection.tsx)
+     */
+    suspend fun fetchUpcomingCombinedWithStatus(
         context: Context? = null,
         filter: String = "all",
         forceRefresh: Boolean = false
-    ): List<TmdbUpcomingItem> = withContext(Dispatchers.IO) {
-        val normalizedFilter = when (filter.lowercase()) {
+    ): TmdbUpcomingFetchResult = withContext(Dispatchers.IO) {
+        val normalizedFilter = when (filter.lowercase(Locale.US)) {
             "movie", "movies" -> "movie"
             "tv", "series" -> "tv"
             else -> "all"
@@ -357,55 +575,76 @@ class TmdbRepository {
         if (!forceRefresh) {
             memoryUpcomingCache[cacheKey]?.let { (ts, cachedList) ->
                 if (now - ts < CACHE_TTL_MS && cachedList.isNotEmpty()) {
-                    return@withContext cachedList
+                    return@withContext TmdbUpcomingFetchResult(items = cachedList, error = null)
                 }
             }
             if (context != null) {
                 loadFromDiskCache(context, cacheKey, now)?.let { diskList ->
                     if (diskList.isNotEmpty()) {
                         memoryUpcomingCache[cacheKey] = now to diskList
-                        return@withContext diskList
+                        return@withContext TmdbUpcomingFetchResult(items = diskList, error = null)
                     }
                 }
             }
         }
 
-        val combined = coroutineScope {
+        val outcome = coroutineScope {
             when (normalizedFilter) {
-                "movie" -> fetchUpcomingMovies(1, forceRefresh)
-                "tv" -> fetchUpcomingTV(1, forceRefresh)
+                "movie" -> fetchUpcomingMoviesInternal(1, forceRefresh)
+                "tv" -> fetchUpcomingTVInternal(1, forceRefresh)
                 else -> {
-                    val moviesDef = async { fetchUpcomingMovies(1, forceRefresh) }
-                    val tvDef = async { fetchUpcomingTV(1, forceRefresh) }
-                    moviesDef.await() + tvDef.await()
+                    val moviesDef = async { fetchUpcomingMoviesInternal(1, forceRefresh) }
+                    val tvDef = async { fetchUpcomingTVInternal(1, forceRefresh) }
+                    val mRes = moviesDef.await()
+                    val tvRes = tvDef.await()
+                    val combined = (mRes.items + tvRes.items)
+                        .distinctBy { "${it.mediaType}_${it.id}" }
+                        .sortedWith { a, b ->
+                            when {
+                                a.hasOttDate && b.hasOttDate && a.releaseDate.isNotBlank() && b.releaseDate.isNotBlank() ->
+                                    a.releaseDate.compareTo(b.releaseDate)
+                                a.hasOttDate -> -1
+                                b.hasOttDate -> 1
+                                else -> b.popularity.compareTo(a.popularity)
+                            }
+                        }
+                    UpcomingQueryOutcome(
+                        items = combined,
+                        hadNetworkSuccess = mRes.hadNetworkSuccess || tvRes.hadNetworkSuccess
+                    )
                 }
             }
         }
 
-        // Sort by upcoming date ascending first, then by popularity descending (matching comingSoonService.ts)
-        val sorted = combined
-            .distinctBy { "${it.mediaType}_${it.id}" }
-            .sortedWith { a, b ->
-                if (a.releaseDate.isNotBlank() && b.releaseDate.isNotBlank()) {
-                    val cmp = a.releaseDate.compareTo(b.releaseDate)
-                    if (cmp != 0) cmp else b.popularity.compareTo(a.popularity)
-                } else {
-                    b.popularity.compareTo(a.popularity)
-                }
-            }
-
-        if (sorted.isNotEmpty()) {
-            memoryUpcomingCache[cacheKey] = now to sorted
+        if (outcome.items.isNotEmpty()) {
+            memoryUpcomingCache[cacheKey] = now to outcome.items
             if (context != null) {
-                saveToDiskCache(context, cacheKey, now, sorted)
+                saveToDiskCache(context, cacheKey, now, outcome.items)
             }
+            TmdbUpcomingFetchResult(items = outcome.items, error = null)
+        } else if (!outcome.hadNetworkSuccess) {
+            TmdbUpcomingFetchResult(
+                items = emptyList(),
+                error = "Failed to fetch upcoming titles from TMDB."
+            )
+        } else {
+            TmdbUpcomingFetchResult(
+                items = emptyList(),
+                error = "No upcoming releases found at this moment."
+            )
         }
+    }
 
-        sorted
+    suspend fun fetchUpcomingCombined(
+        context: Context? = null,
+        filter: String = "all",
+        forceRefresh: Boolean = false
+    ): List<TmdbUpcomingItem> {
+        return fetchUpcomingCombinedWithStatus(context = context, filter = filter, forceRefresh = forceRefresh).items
     }
 
     /**
-     * Backward-compatible entry point used by ComingSoonSection
+     * Backward-compatible entry point
      */
     suspend fun fetchComingSoon(
         forceRefresh: Boolean = false,
@@ -416,30 +655,21 @@ class TmdbRepository {
     }
 
     /**
-     * 4. Fetch official YouTube Trailer (matching fetchTMDBTrailer in comingSoonService.ts)
+     * 4. Multi-tier Trailer Selection matching fetchTMDBTrailer in src/services/tmdb.ts
      */
     suspend fun fetchTMDBTrailer(id: Int, type: String): String? = withContext(Dispatchers.IO) {
         try {
             val mediaType = if (type.equals("series", ignoreCase = true) || type.equals("tv", ignoreCase = true)) "tv" else "movie"
-            val json = fetchTmdbRaw("$mediaType/$id/videos", mapOf("language" to "en-US")) ?: return@withContext null
-            val videos = json.optJSONArray("videos")?.let { it } ?: json.optJSONArray("results") ?: return@withContext null
-            var officialKey: String? = null
-            var fallbackKey: String? = null
-            for (i in 0 until videos.length()) {
-                val v = videos.optJSONObject(i) ?: continue
-                val site = v.optString("site")
-                val vType = v.optString("type")
-                val key = v.optString("key")
-                if (site.equals("YouTube", ignoreCase = true) && key.isNotBlank()) {
-                    if (vType.equals("Trailer", ignoreCase = true)) {
-                        officialKey = key
-                        break
-                    } else if (fallbackKey == null) {
-                        fallbackKey = key
-                    }
-                }
-            }
-            officialKey ?: fallbackKey
+            val json = fetchTmdbRaw(
+                "$mediaType/$id/videos",
+                mapOf("include_video_language" to "hi,en,es,fr,de,ja,ko,null")
+            )
+            val videos = json?.optJSONArray("results") ?: json?.optJSONArray("videos")
+            val tmdbKey = getBestTrailerKeyFromVideos(videos)
+            if (tmdbKey != null) return@withContext tmdbKey
+
+            // KinoCheck fallback
+            fetchKinoCheckTrailerKey(id, mediaType)
         } catch (_: Exception) {
             null
         }
@@ -452,77 +682,55 @@ class TmdbRepository {
                 "$cleanType/$id",
                 mapOf(
                     "append_to_response" to "videos,images,watch/providers",
-                    "include_image_language" to "en,null"
+                    "include_image_language" to "en,hi,null",
+                    "include_video_language" to "hi,en,es,fr,de,ja,ko,null"
                 )
             ) ?: return@withContext TmdbItemExtraDetails()
 
-            // Parse YouTube trailer
-            var trailerKey: String? = null
-            val videosObj = json.optJSONObject("videos")
-            val videoResults = videosObj?.optJSONArray("results")
-            if (videoResults != null) {
-                for (i in 0 until videoResults.length()) {
-                    val v = videoResults.optJSONObject(i) ?: continue
-                    val site = v.optString("site")
-                    val type = v.optString("type")
-                    val key = v.optString("key")
-                    if (site.equals("YouTube", ignoreCase = true) && key.isNotBlank()) {
-                        if (type.equals("Trailer", ignoreCase = true)) {
-                            trailerKey = key
-                            break
-                        } else if (trailerKey == null) {
-                            trailerKey = key
-                        }
-                    }
-                }
-            }
+            // Parse YouTube trailer using multi-tier selection + KinoCheck fallback
+            val videoResults = json.optJSONObject("videos")?.optJSONArray("results")
+            val trailerKey = getBestTrailerKeyFromVideos(videoResults)
+                ?: fetchKinoCheckTrailerKey(id, cleanType)
 
-            // Parse Gallery images (posters + backdrops)
+            // Parse Gallery images (posters first, then backdrops) matching ComingSoonSection.tsx allModalImages
             val gallery = mutableListOf<String>()
-            val imagesObj = json.optJSONObject("images")
-            val postersArr = imagesObj?.optJSONArray("posters")
+            var imagesObj = json.optJSONObject("images")
+            var postersArr = imagesObj?.optJSONArray("posters")
+            var backdropsArr = imagesObj?.optJSONArray("backdrops")
+            if ((postersArr == null || postersArr.length() == 0) && (backdropsArr == null || backdropsArr.length() == 0)) {
+                val allImages = fetchTmdbRaw("$cleanType/$id/images")
+                if (allImages != null) {
+                    postersArr = allImages.optJSONArray("posters")
+                    backdropsArr = allImages.optJSONArray("backdrops")
+                }
+            }
+
             if (postersArr != null) {
-                for (i in 0 until minOf(postersArr.length(), 10)) {
+                for (i in 0 until postersArr.length()) {
                     val filePath = postersArr.optJSONObject(i)?.optString("file_path").orEmpty()
-                    if (filePath.isNotBlank()) {
+                    if (filePath.isNotBlank() && filePath != "null") {
                         gallery.add("$BACKDROP_BASE_URL$filePath")
                     }
                 }
             }
-            val backdropsArr = imagesObj?.optJSONArray("backdrops")
             if (backdropsArr != null) {
-                for (i in 0 until minOf(backdropsArr.length(), 10)) {
+                for (i in 0 until backdropsArr.length()) {
                     val filePath = backdropsArr.optJSONObject(i)?.optString("file_path").orEmpty()
-                    if (filePath.isNotBlank()) {
-                        gallery.add("$BACKDROP_BASE_URL$filePath")
+                    if (filePath.isNotBlank() && filePath != "null") {
+                        gallery.add("$ORIGINAL_IMAGE_BASE_URL$filePath")
                     }
                 }
             }
 
-            // Parse OTT Watch Provider / Network
-            var ottName: String? = null
-            val networksArr = json.optJSONArray("networks")
-            if (networksArr != null && networksArr.length() > 0) {
-                ottName = networksArr.optJSONObject(0)?.optString("name")?.takeIf { it.isNotBlank() }
-            }
-            if (ottName == null) {
-                val providersResults = json.optJSONObject("watch/providers")?.optJSONObject("results")
-                val regionObj = providersResults?.optJSONObject("US")
-                    ?: providersResults?.optJSONObject("IN")
-                    ?: providersResults?.optJSONObject("PK")
-                    ?: providersResults?.optJSONObject("GB")
-                val flatrate = regionObj?.optJSONArray("flatrate")
-                if (flatrate != null && flatrate.length() > 0) {
-                    ottName = flatrate.optJSONObject(0)?.optString("provider_name")?.takeIf { it.isNotBlank() }
-                }
-            }
+            // Parse OTT Watch Provider / Network / Production Companies matching extractOttPlatformFromTMDBDetails
+            val ottName = extractOttPlatformFromTMDBDetails(json)
 
             TmdbItemExtraDetails(
                 trailerYoutubeKey = trailerKey,
                 galleryUrls = gallery.distinct(),
                 ottPlatform = ottName
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             TmdbItemExtraDetails()
         }
     }
@@ -541,7 +749,7 @@ class TmdbRepository {
             obj.optString("original_title", "")
         } else {
             obj.optString("original_name", "")
-        }
+        }.takeIf { it != "null" }.orEmpty()
 
         val rawPoster = obj.optString("poster_path", "").takeIf { it.isNotBlank() && it != "null" }
         val rawBackdrop = obj.optString("backdrop_path", "").takeIf { it.isNotBlank() && it != "null" }
@@ -554,9 +762,9 @@ class TmdbRepository {
         }
 
         val releaseDate = if (mediaType == "movie") {
-            obj.optString("release_date", "").takeIf { it != "null" }.orEmpty()
+            obj.optString("release_date", "").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
         } else {
-            obj.optString("first_air_date", "").takeIf { it != "null" }.orEmpty()
+            obj.optString("first_air_date", "").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
         }
 
         val genreIdsArray = obj.optJSONArray("genre_ids")
@@ -579,9 +787,10 @@ class TmdbRepository {
             releaseDate = releaseDate,
             ottReleaseDate = releaseDate,
             hasOttDate = releaseDate.isNotBlank(),
+            ottPlatform = null,
             rating = obj.optDouble("vote_average", 0.0),
             voteCount = obj.optInt("vote_count", 0),
-            overview = obj.optString("overview", ""),
+            overview = obj.optString("overview", "").takeIf { it != "null" }.orEmpty(),
             genreIds = genreIds,
             genreNames = genreNames,
             popularity = obj.optDouble("popularity", 0.0)
@@ -609,17 +818,19 @@ class TmdbRepository {
                 if (gNamesArr != null) {
                     for (j in 0 until gNamesArr.length()) gNames.add(gNamesArr.optString(j))
                 }
+                val ottPlat = o.optString("ottPlatform", "").takeIf { it.isNotBlank() && it != "null" }
                 list.add(
                     TmdbUpcomingItem(
                         id = o.optInt("id"),
                         title = o.optString("title"),
-                        originalTitle = o.optString("originalTitle"),
+                        originalTitle = o.optString("originalTitle", ""),
                         mediaType = o.optString("type", o.optString("mediaType", "movie")),
                         posterUrl = o.optString("posterPath", o.optString("posterUrl", "")),
                         backdropUrl = o.optString("backdropPath", o.optString("backdropUrl", "")),
                         releaseDate = o.optString("releaseDate", ""),
                         ottReleaseDate = o.optString("ottReleaseDate", ""),
                         hasOttDate = o.optBoolean("hasOttDate", false),
+                        ottPlatform = ottPlat,
                         rating = o.optDouble("voteAverage", o.optDouble("rating", 0.0)),
                         voteCount = o.optInt("voteCount", 0),
                         overview = o.optString("overview", ""),
@@ -650,6 +861,9 @@ class TmdbRepository {
                     put("releaseDate", item.releaseDate)
                     put("ottReleaseDate", item.ottReleaseDate)
                     put("hasOttDate", item.hasOttDate)
+                    if (!item.ottPlatform.isNullOrBlank()) {
+                        put("ottPlatform", item.ottPlatform)
+                    }
                     put("voteAverage", item.rating)
                     put("voteCount", item.voteCount)
                     put("popularity", item.popularity)

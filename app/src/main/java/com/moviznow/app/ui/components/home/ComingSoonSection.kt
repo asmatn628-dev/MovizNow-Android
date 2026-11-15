@@ -59,21 +59,148 @@ import com.moviznow.app.ui.components.details.PosterLightboxModal
 import com.moviznow.app.ui.components.details.TrailerVideoPopupModal
 import com.moviznow.app.ui.components.getQualityPillColors
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
 
-private fun normalizeClean(text: String): String {
-    return text.lowercase()
-        .replace(Regex("\\(\\d{4}\\)"), "")
-        .replace(Regex("[^a-z0-9]"), "")
-        .trim()
+private data class LibraryMatchInfo(
+    val year: Int,
+    val sequelTag: String?
+)
+
+private val PART_ONE_REGEX = Regex("""\bpart\s*one\b""", RegexOption.IGNORE_CASE)
+private val PART_TWO_REGEX = Regex("""\bpart\s*two\b""", RegexOption.IGNORE_CASE)
+private val PART_THREE_REGEX = Regex("""\bpart\s*three\b""", RegexOption.IGNORE_CASE)
+private val PART_FOUR_REGEX = Regex("""\bpart\s*four\b""", RegexOption.IGNORE_CASE)
+private val PART_FIVE_REGEX = Regex("""\bpart\s*five\b""", RegexOption.IGNORE_CASE)
+private val CHAPTER_ONE_REGEX = Regex("""\bchapter\s*one\b""", RegexOption.IGNORE_CASE)
+private val CHAPTER_TWO_REGEX = Regex("""\bchapter\s*two\b""", RegexOption.IGNORE_CASE)
+private val CHAPTER_THREE_REGEX = Regex("""\bchapter\s*three\b""", RegexOption.IGNORE_CASE)
+private val CHAPTER_FOUR_REGEX = Regex("""\bchapter\s*four\b""", RegexOption.IGNORE_CASE)
+private val CHAPTER_FIVE_REGEX = Regex("""\bchapter\s*five\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_8_REGEX = Regex("""\b(viii|8th)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_7_REGEX = Regex("""\b(vii|7th)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_6_REGEX = Regex("""\b(vi|6th)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_4_REGEX = Regex("""\b(iv|4th)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_5_REGEX = Regex("""\b(v|5th)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_3_REGEX = Regex("""\b(iii|3rd)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_2_REGEX = Regex("""\b(ii|2nd)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_9_REGEX = Regex("""\b(ix|9th)\b""", RegexOption.IGNORE_CASE)
+private val ROMAN_10_REGEX = Regex("""\b(x|10th)\b""", RegexOption.IGNORE_CASE)
+private val SEQUEL_PART_REGEX = Regex("""\b(?:part|chapter|volume|vol)\s*(\d+)\b""", RegexOption.IGNORE_CASE)
+private val SEQUEL_NUM_REGEX = Regex("""\b(\d+)\b""")
+private val ARTICLE_REGEX = Regex("""\b(a|an|the)\b""", RegexOption.IGNORE_CASE)
+private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]""")
+
+private fun isHdPrint(str: String?): Boolean {
+    if (str.isNullOrBlank()) return false
+    val s = str.lowercase(Locale.US)
+    val isHd = s.contains("web-dl") ||
+        s.contains("webdl") ||
+        s.contains("hdrip") ||
+        s.contains("bluray") ||
+        s.contains("blu-ray") ||
+        s.contains("webrip") ||
+        s.contains("brrip") ||
+        s.contains("1080p") ||
+        s.contains("2160p") ||
+        s.contains("4k")
+    val isLow = s.contains("cam") ||
+        s.contains("hdcam") ||
+        s.contains("predvd") ||
+        s.contains("telesync") ||
+        s.contains("hdts") ||
+        s.contains("hdtc")
+    return isHd && !isLow
 }
 
-private fun isHdPrint(qualityName: String): Boolean {
-    val q = qualityName.lowercase().trim()
-    if (q.isBlank()) return false
-    if (q.contains("cam") || q.contains("hdts") || q.contains("predvd") || q.contains("telesync") || q.contains("tc")) {
-        return false
+private fun normalizeNumerals(str: String): String {
+    return str.lowercase(Locale.US)
+        .replace(PART_ONE_REGEX, "part 1")
+        .replace(PART_TWO_REGEX, "part 2")
+        .replace(PART_THREE_REGEX, "part 3")
+        .replace(PART_FOUR_REGEX, "part 4")
+        .replace(PART_FIVE_REGEX, "part 5")
+        .replace(CHAPTER_ONE_REGEX, "chapter 1")
+        .replace(CHAPTER_TWO_REGEX, "chapter 2")
+        .replace(CHAPTER_THREE_REGEX, "chapter 3")
+        .replace(CHAPTER_FOUR_REGEX, "chapter 4")
+        .replace(CHAPTER_FIVE_REGEX, "chapter 5")
+        .replace(ROMAN_8_REGEX, "8")
+        .replace(ROMAN_7_REGEX, "7")
+        .replace(ROMAN_6_REGEX, "6")
+        .replace(ROMAN_4_REGEX, "4")
+        .replace(ROMAN_5_REGEX, "5")
+        .replace(ROMAN_3_REGEX, "3")
+        .replace(ROMAN_2_REGEX, "2")
+        .replace(ROMAN_9_REGEX, "9")
+        .replace(ROMAN_10_REGEX, "10")
+}
+
+private fun extractSequelTag(str: String): String? {
+    val norm = normalizeNumerals(str)
+    val partMatch = SEQUEL_PART_REGEX.find(norm)
+    if (partMatch != null) return "part${partMatch.groupValues[1]}"
+    val numMatch = SEQUEL_NUM_REGEX.find(norm)
+    if (numMatch != null) {
+        val raw = numMatch.groupValues[1]
+        val parsed = raw.toIntOrNull()
+        if (raw.length < 4 || (parsed != null && parsed < 1900)) {
+            return raw
+        }
     }
-    return q.contains("4k") || q.contains("1080p") || q.contains("720p") || q.contains("web-dl") || q.contains("bluray") || q.contains("hd")
+    return null
+}
+
+private fun normalizeClean(str: String): String {
+    return normalizeNumerals(str)
+        .lowercase(Locale.US)
+        .replace("&", " and ")
+        .replace(ARTICLE_REGEX, " ")
+        .replace(NON_ALNUM_REGEX, "")
+}
+
+private fun hasContentLinks(item: ContentItem): Boolean {
+    if (item.movieLinks.any { it.url.isNotBlank() }) return true
+    return item.seasons.any { season ->
+        season.seasonZipLinks.any { it.url.isNotBlank() } ||
+            season.seasonMkvLinks.any { it.url.isNotBlank() } ||
+            season.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+    }
+}
+
+private fun isContentHdPrint(item: ContentItem): Boolean {
+    if (isHdPrint(item.quality)) return true
+    if (item.movieLinks.any { isHdPrint(it.name) }) return true
+    return item.seasons.any { season ->
+        season.seasonZipLinks.any { isHdPrint(it.name) } ||
+            season.seasonMkvLinks.any { isHdPrint(it.name) } ||
+            season.episodes.any { ep -> ep.links.any { isHdPrint(it.name) } }
+    }
+}
+
+private fun getDaysUntilRelease(dateStr: String): String? {
+    if (dateStr.isBlank()) return null
+    return try {
+        val clean = dateStr.trim().substringBefore('T')
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val targetDate = sdf.parse(clean) ?: return null
+        val todayStr = sdf.format(Date())
+        val todayDate = sdf.parse(todayStr) ?: return null
+        val diffDays = ((targetDate.time - todayDate.time) / (1000L * 60L * 60L * 24L)).toInt()
+        when {
+            diffDays > 1 -> "$diffDays days left"
+            diffDays == 1 -> "Tomorrow"
+            diffDays == 0 -> "Releasing Today"
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private val CompactBubbleTextStyle = TextStyle(
@@ -120,6 +247,7 @@ fun ComingSoonSection(
     val tmdbRepository = remember { TmdbRepository() }
     var tmdbItems by remember { mutableStateOf<List<TmdbUpcomingItem>>(emptyList()) }
     var isLoadingTmdb by remember { mutableStateOf(true) }
+    var tmdbError by remember { mutableStateOf<String?>(null) }
 
     // Selected TMDB item for full-height details modal
     var selectedTmdbItem by remember { mutableStateOf<TmdbUpcomingItem?>(null) }
@@ -134,25 +262,45 @@ fun ComingSoonSection(
     var lightboxInitialIndex by remember { mutableStateOf(0) }
     var isLightboxOpen by remember { mutableStateOf(false) }
 
-    // Fetch live TMDB Coming Soon items using comingSoonService.ts algorithm + 6h cache
-    LaunchedEffect(Unit) {
+    // Fetch live TMDB Coming Soon items matching active filter using src/services/tmdb.ts logic + 6h cache
+    LaunchedEffect(filterType) {
         isLoadingTmdb = true
-        tmdbItems = tmdbRepository.fetchUpcomingCombined(context = context, filter = "all", forceRefresh = false)
+        tmdbError = null
+        val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
+            context = context,
+            filter = filterType,
+            forceRefresh = false
+        )
+        tmdbItems = result.items
+        tmdbError = result.error
         isLoadingTmdb = false
     }
 
     // Fetch extra details (trailer, gallery, OTT platform) when a TMDB item is clicked
-    LaunchedEffect(selectedTmdbItem) {
+    LaunchedEffect(selectedTmdbItem?.id, selectedTmdbItem?.mediaType) {
         val item = selectedTmdbItem
         if (item != null) {
             isLoadingExtras = true
             selectedItemExtras = null
-            selectedItemExtras = tmdbRepository.fetchItemExtraDetails(item.id, item.mediaType)
+            val extras = tmdbRepository.fetchItemExtraDetails(item.id, item.mediaType)
+            selectedItemExtras = extras
+            if (!extras.ottPlatform.isNullOrBlank()) {
+                tmdbItems = tmdbItems.map { existing ->
+                    if (existing.id == item.id && existing.mediaType == item.mediaType) {
+                        existing.copy(ottPlatform = extras.ottPlatform)
+                    } else existing
+                }
+                selectedTmdbItem = selectedTmdbItem?.let { current ->
+                    if (current.id == item.id && current.mediaType == item.mediaType) {
+                        current.copy(ottPlatform = extras.ottPlatform)
+                    } else current
+                }
+            }
             isLoadingExtras = false
         }
     }
 
-    // Direct Trailer Play helper matching UpcomingGrid.tsx handlePlayTrailer
+    // Direct Trailer Play helper matching ComingSoonSection.tsx handlePlayTrailer
     fun handlePlayTrailer(item: TmdbUpcomingItem) {
         if (loadingTrailerId != null) return
         coroutineScope.launch {
@@ -163,8 +311,8 @@ fun ComingSoonSection(
                 activeTrailerTitle = "${item.title} - Official Trailer"
                 activeTrailerKey = key
             } else {
-                // Fallback to YouTube search query matching UpcomingGrid.tsx
-                val searchUrl = "https://www.youtube.com/results?search_query=${Uri.encode("${item.title} trailer")}"
+                val typeLabel = if (item.mediaType == "tv") "Series" else "Movie"
+                val searchUrl = "https://www.youtube.com/results?search_query=${Uri.encode("${item.title} $typeLabel official trailer")}"
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)))
                 } catch (_: Exception) {
@@ -174,58 +322,100 @@ fun ComingSoonSection(
         }
     }
 
-    // Build HD Library Map so items already available in HD in the catalog are excluded from Coming Soon
-    val hdLibraryKeys = remember(allContent) {
-        allContent.asSequence()
-            .filter { item ->
-                val status = item.status.lowercase()
-                status != "coming_soon" && status != "upcoming" && !item.isUpcoming && isHdPrint(item.quality)
+    // Pre-index HD content in library in O(N) once matching ComingSoonSection.tsx hdLibraryMap
+    val hdLibraryMap = remember(allContent) {
+        val map = HashMap<String, MutableList<LibraryMatchInfo>>()
+        fun addTitle(title: String, year: Int) {
+            val clean = normalizeClean(title)
+            if (clean.isBlank()) return
+            val info = LibraryMatchInfo(year = year, sequelTag = extractSequelTag(title))
+            map.getOrPut(clean) { mutableListOf() }.add(info)
+        }
+
+        for (c in allContent) {
+            if (!hasContentLinks(c)) continue
+            if (isContentHdPrint(c)) {
+                if (c.title.isNotBlank()) addTitle(c.title, c.year)
+                if (c.secondTitle.isNotBlank()) addTitle(c.secondTitle, c.year)
             }
-            .map { normalizeClean(it.title) }
-            .filter { it.isNotBlank() }
-            .toSet()
+        }
+        map
     }
 
-    // Map of non-HD / existing library items by normalized title
+    // Map of non-HD / existing library items by normalized title (with sequelTag + year safety)
     val catalogMatchMap = remember(allContent) {
-        allContent.associateBy { normalizeClean(it.title) }
+        val map = HashMap<String, ContentItem>()
+        for (c in allContent) {
+            if (c.status.equals("coming_soon", ignoreCase = true) ||
+                c.status.equals("upcoming", ignoreCase = true) ||
+                c.isUpcoming
+            ) continue
+            if (c.title.isNotBlank()) {
+                val cleanTitle = normalizeClean(c.title)
+                if (cleanTitle.isNotBlank() && !map.containsKey(cleanTitle)) {
+                    map[cleanTitle] = c
+                }
+            }
+            if (c.secondTitle.isNotBlank()) {
+                val cleanSecond = normalizeClean(c.secondTitle)
+                if (cleanSecond.isNotBlank() && !map.containsKey(cleanSecond)) {
+                    map[cleanSecond] = c
+                }
+            }
+        }
+        map
     }
 
-    val filteredTmdbItems = remember(tmdbItems, filterType, hdLibraryKeys) {
+    fun findCatalogMatch(item: TmdbUpcomingItem): ContentItem? {
+        val titles = listOf(item.title, item.originalTitle).filter { it.isNotBlank() }
+        val itemYear = item.releaseDate.substringBefore('-').toIntOrNull()
+        for (t in titles) {
+            val clean = normalizeClean(t)
+            val candidate = catalogMatchMap[clean] ?: continue
+            val itemTag = extractSequelTag(t)
+            val candTag = extractSequelTag(candidate.title)
+            if (itemTag != candTag && (itemTag != null || candTag != null)) continue
+            if (candidate.year > 1900 && itemYear != null && abs(candidate.year - itemYear) > 1) continue
+            return candidate
+        }
+        return null
+    }
+
+    // Filter out items already available in HD print in our library (exact parity with Web ComingSoonSection.tsx)
+    val filteredTmdbItems = remember(tmdbItems, filterType, hdLibraryMap) {
         tmdbItems.filter { item ->
-            val cleanTitle = normalizeClean(item.title)
-            val alreadyInHd = cleanTitle.isNotBlank() && hdLibraryKeys.contains(cleanTitle)
             val matchesFilter = when (filterType) {
                 "movie" -> item.mediaType == "movie"
                 "tv", "series" -> item.mediaType == "tv"
                 else -> true
             }
-            !alreadyInHd && matchesFilter
-        }
-    }
+            if (!matchesFilter) return@filter false
+            if (hdLibraryMap.isEmpty()) return@filter true
 
-    // Fallback to catalog items only if TMDB hasn't returned anything
-    val fallbackCatalogItems = remember(allContent, filterType) {
-        val explicit = allContent.filter {
-            it.isUpcoming ||
-                it.status.equals("coming_soon", ignoreCase = true) ||
-                it.status.equals("upcoming", ignoreCase = true)
-        }
-        val pool = explicit.ifEmpty {
-            allContent.sortedByDescending { it.year }.take(12)
-        }
-        pool.filter {
-            when (filterType) {
-                "movie" -> it.type.equals("movie", ignoreCase = true)
-                "tv", "series" -> it.type.equals("series", ignoreCase = true)
-                else -> true
+            val titlesToCheck = listOf(item.title, item.originalTitle).filter { it.isNotBlank() }
+            val itemYear = item.releaseDate.substringBefore('-').toIntOrNull()
+            for (t in titlesToCheck) {
+                val clean = normalizeClean(t)
+                val matches = if (clean.isNotBlank()) hdLibraryMap[clean] else null
+                if (!matches.isNullOrEmpty()) {
+                    val itemTag = extractSequelTag(t)
+                    val isTrueMatch = matches.any { m ->
+                        if (itemTag != m.sequelTag && (itemTag != null || m.sequelTag != null)) {
+                            return@any false
+                        }
+                        if (m.year > 1900 && itemYear != null && abs(m.year - itemYear) > 1) {
+                            return@any false
+                        }
+                        true
+                    }
+                    if (isTrueMatch) return@filter false
+                }
             }
+            true
         }
     }
 
-    if (!isLoadingTmdb && filteredTmdbItems.isEmpty() && fallbackCatalogItems.isEmpty()) return
-
-    val totalCount = if (filteredTmdbItems.isNotEmpty()) filteredTmdbItems.size else fallbackCatalogItems.size
+    val totalCount = filteredTmdbItems.size
     val displayTmdbItems = remember(filteredTmdbItems) { filteredTmdbItems.take(5) }
     val pillShape = RoundedCornerShape(50)
 
@@ -316,13 +506,18 @@ fun ComingSoonSection(
                         if (!isLoadingTmdb) {
                             coroutineScope.launch {
                                 isLoadingTmdb = true
-                                tmdbItems = tmdbRepository.fetchUpcomingCombined(
+                                tmdbError = null
+                                val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
                                     context = context,
-                                    filter = "all",
+                                    filter = filterType,
                                     forceRefresh = true
                                 )
+                                tmdbItems = result.items
+                                tmdbError = result.error
                                 isLoadingTmdb = false
-                                Toast.makeText(context, "Coming Soon updated from TMDB", Toast.LENGTH_SHORT).show()
+                                if (result.error == null) {
+                                    Toast.makeText(context, "Coming Soon updated from TMDB", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     },
@@ -426,7 +621,7 @@ fun ComingSoonSection(
             Column {
                 Spacer(modifier = Modifier.height(4.dp))
 
-                if (isLoadingTmdb && tmdbItems.isEmpty()) {
+                if (isLoadingTmdb && displayTmdbItems.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -439,6 +634,48 @@ fun ComingSoonSection(
                             strokeWidth = 2.5.dp
                         )
                     }
+                } else if (tmdbError != null && displayTmdbItems.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = tmdbError ?: "Failed to fetch upcoming titles from TMDB.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (!isLoadingTmdb) {
+                                    coroutineScope.launch {
+                                        isLoadingTmdb = true
+                                        tmdbError = null
+                                        val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
+                                            context = context,
+                                            filter = filterType,
+                                            forceRefresh = true
+                                        )
+                                        tmdbItems = result.items
+                                        tmdbError = result.error
+                                        isLoadingTmdb = false
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = "Try Again",
+                                color = Color(0xFF10B981),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 } else if (displayTmdbItems.isNotEmpty()) {
                     LazyRow(
                         state = listState,
@@ -450,7 +687,7 @@ fun ComingSoonSection(
                             key = { "${it.mediaType}_${it.id}" },
                             contentType = { "tmdb_upcoming_card" }
                         ) { item ->
-                            val matchedCatalog = catalogMatchMap[normalizeClean(item.title)]
+                            val matchedCatalog = findCatalogMatch(item)
                             TmdbComingSoonCard(
                                 item = item,
                                 catalogPrintLabel = matchedCatalog?.quality?.takeIf { it.isNotBlank() && !isHdPrint(it) },
@@ -471,21 +708,19 @@ fun ComingSoonSection(
                         }
                     }
                 } else {
-                    LazyRow(
-                        state = listState,
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        items(
-                            items = fallbackCatalogItems.take(5),
-                            key = { it.id },
-                            contentType = { "fallback_upcoming_card" }
-                        ) { item ->
-                            ComingSoonCard(
-                                content = item,
-                                onClick = { onContentClick(item.id) }
-                            )
-                        }
+                        Text(
+                            text = "All upcoming digital titles in this category are already available in HD print in our library!",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -595,30 +830,60 @@ fun ComingSoonSection(
                     Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 145.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .weight(1f),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(
-                            items = filteredTmdbItems,
-                            key = { "${it.mediaType}_${it.id}" },
-                            contentType = { "tmdb_upcoming_grid_card" }
-                        ) { item ->
-                            val matchedCatalog = catalogMatchMap[normalizeClean(item.title)]
-                            TmdbComingSoonCard(
-                                item = item,
-                                catalogPrintLabel = matchedCatalog?.quality?.takeIf { it.isNotBlank() && !isHdPrint(it) },
-                                catalogPrintColor = matchedCatalog?.qualityColor.orEmpty(),
-                                isLoadingTrailer = loadingTrailerId == item.id,
-                                onClick = { selectedTmdbItem = item },
-                                onPlayTrailer = { handlePlayTrailer(item) },
-                                modifier = Modifier.fillMaxWidth()
+                    if (isLoadingTmdb && filteredTmdbItems.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF10B981),
+                                modifier = Modifier.size(32.dp),
+                                strokeWidth = 3.dp
                             )
+                        }
+                    } else if (filteredTmdbItems.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f)
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tmdbError ?: "All upcoming digital titles in this category are already available in HD print in our library!",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 145.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f),
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(
+                                items = filteredTmdbItems,
+                                key = { "${it.mediaType}_${it.id}" },
+                                contentType = { "tmdb_upcoming_grid_card" }
+                            ) { item ->
+                                val matchedCatalog = findCatalogMatch(item)
+                                TmdbComingSoonCard(
+                                    item = item,
+                                    catalogPrintLabel = matchedCatalog?.quality?.takeIf { it.isNotBlank() && !isHdPrint(it) },
+                                    catalogPrintColor = matchedCatalog?.qualityColor.orEmpty(),
+                                    isLoadingTrailer = loadingTrailerId == item.id,
+                                    onClick = { selectedTmdbItem = item },
+                                    onPlayTrailer = { handlePlayTrailer(item) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -649,7 +914,9 @@ fun ComingSoonSection(
                     ).distinct()
                 }
             }
-            val matchedCatalogItem = catalogMatchMap[normalizeClean(currentSelected.title)]
+            val matchedCatalogItem = remember(currentSelected, allContent) {
+                findCatalogMatch(currentSelected)?.takeIf { !isContentHdPrint(it) }
+            }
 
             Surface(
                 modifier = Modifier
@@ -1076,6 +1343,9 @@ private fun TmdbComingSoonCard(
         if (item.posterUrl.isBlank()) null
         else buildPosterImageRequest(context, item.posterUrl, isSmall = false)
     }
+    val daysLeft = remember(item.releaseDate, item.hasOttDate) {
+        if (item.hasOttDate && item.releaseDate.isNotBlank()) getDaysUntilRelease(item.releaseDate) else null
+    }
     val surfaceColor = MaterialTheme.colorScheme.surface
 
     Box(
@@ -1117,36 +1387,36 @@ private fun TmdbComingSoonCard(
         Column(
             modifier = Modifier.fillMaxWidth()
         ) {
-            // 2:3 Aspect Ratio Poster matching UpcomingGrid.tsx
+            // 2:3 Aspect Ratio Poster matching ComingSoonSection.tsx
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-            if (imageRequest != null) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Movie,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp)
+                if (imageRequest != null) {
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
                 }
-            }
 
-            // Release Date Pill at Top-Left matching UpcomingGrid.tsx
-            if (item.releaseDate.isNotBlank()) {
+                // Release Date & Countdown Pill at Top-Left
+                val dateLabel = item.releaseDate.ifBlank { "OTT TBA" }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1158,145 +1428,156 @@ private fun TmdbComingSoonCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = item.releaseDate,
+                        text = if (daysLeft != null) "$dateLabel • $daysLeft" else dateLabel,
                         color = Color(0xFF34D399),
-                        fontSize = 8.sp,
+                        fontSize = 7.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = CompactBubbleTextStyle
                     )
                 }
-            }
 
-            // Top-Right Stack: Type Chip Bubble + Optional Early Print Quality Bubble
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.5.dp),
-                horizontalAlignment = Alignment.End
-            ) {
-                val typeBg = if (item.mediaType == "movie") Color(0xFF2563EB) else Color(0xFF9333EA)
-                Box(
+                // Top-Right Stack: Type Chip Bubble + Optional OTT Brand Bubble + Optional Early Print Quality Bubble
+                Column(
                     modifier = Modifier
-                        .wrapContentSize()
-                        .background(typeBg, pillShape)
-                        .border(0.5.dp, Color.White.copy(alpha = 0.25f), pillShape)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.5.dp),
+                    horizontalAlignment = Alignment.End
                 ) {
-                    Text(
-                        text = if (item.mediaType == "movie") "MOVIE" else "SERIES",
-                        color = Color.White,
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        style = CompactBubbleTextStyle
-                    )
-                }
-
-                if (!catalogPrintLabel.isNullOrBlank()) {
-                    val (qBg, qText) = remember(catalogPrintLabel, catalogPrintColor) {
-                        getQualityPillColors(catalogPrintLabel, catalogPrintColor)
-                    }
+                    val typeBg = if (item.mediaType == "movie") Color(0xFF2563EB) else Color(0xFF9333EA)
                     Box(
                         modifier = Modifier
                             .wrapContentSize()
-                            .background(qBg, pillShape)
+                            .background(typeBg, pillShape)
+                            .border(0.5.dp, Color.White.copy(alpha = 0.25f), pillShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = catalogPrintLabel.trim(),
-                            color = qText,
+                            text = if (item.mediaType == "movie") "MOVIE" else "SERIES",
+                            color = Color.White,
                             fontSize = 7.sp,
-                            fontWeight = FontWeight.Black,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             style = CompactBubbleTextStyle
+                        )
+                    }
+
+                    if (!item.ottPlatform.isNullOrBlank()) {
+                        OttBadge(
+                            platform = item.ottPlatform,
+                            isSmall = true,
+                            showName = true,
+                            showIcon = false
+                        )
+                    }
+
+                    if (!catalogPrintLabel.isNullOrBlank()) {
+                        val (qBg, qText) = remember(catalogPrintLabel, catalogPrintColor) {
+                            getQualityPillColors(catalogPrintLabel, catalogPrintColor)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .wrapContentSize()
+                                .background(qBg, pillShape)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = catalogPrintLabel.trim(),
+                                color = qText,
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                style = CompactBubbleTextStyle
+                            )
+                        }
+                    }
+                }
+
+                // Play Trailer Floating Button at Bottom-Right of Poster
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10B981).copy(alpha = 0.92f))
+                        .clickable { onPlayTrailer() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isLoadingTrailer) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Watch Trailer",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // Play Trailer Floating Button at Bottom-Right of Poster
-            Box(
+            // Info Footer matching ComingSoonSection.tsx (Title + Genre & VoteAverage Row)
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF10B981).copy(alpha = 0.92f))
-                    .clickable { onPlayTrailer() },
-                contentAlignment = Alignment.Center
-            ) {
-                if (isLoadingTrailer) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Watch Trailer",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-
-        // Info Footer matching UpcomingGrid.tsx (Title + Genre & VoteAverage Row)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text(
-                text = item.title,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = item.genreNames.firstOrNull() ?: if (item.mediaType == "movie") "Movie" else "Series",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 10.sp,
+                    text = item.title,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (item.rating > 0.0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = Color(0xFFEAB308),
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = String.format(java.util.Locale.US, "%.1f", item.rating),
-                            color = Color(0xFFEAB308),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.genreNames.take(2).joinToString(" • ").ifBlank {
+                            if (item.mediaType == "movie") "Movie" else "Series"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (item.rating > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = Color(0xFFEAB308),
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.1f", item.rating),
+                                color = Color(0xFFEAB308),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
     }
-}
 }
 
 @Composable
@@ -1343,141 +1624,11 @@ private fun ComingSoonViewAllCard(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Upcoming Titles",
+                text = "$totalCount Upcoming Titles",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
             )
         }
     }
-}
-
-@Composable
-private fun ComingSoonCard(
-    content: ContentItem,
-    onClick: () -> Unit
-) {
-    val context = LocalContext.current
-    val imageRequest = remember(content.posterUrl) {
-        buildPosterImageRequest(context, content.posterUrl, isSmall = false)
-    }
-    val surfaceColor = MaterialTheme.colorScheme.surface
-
-    Box(
-        modifier = Modifier
-            .width(142.dp)
-            .drawWithCache {
-                val outerCorner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
-                val rainbowCorner = CornerRadius(15.5.dp.toPx(), 15.5.dp.toPx())
-                val innerCorner = CornerRadius(14.5.dp.toPx(), 14.5.dp.toPx())
-                val inset1 = 0.5.dp.toPx()
-                val inset2 = 1.5.dp.toPx()
-                val inset3 = 2.dp.toPx()
-                onDrawBehind {
-                    drawRoundRect(brush = OuterGradientBrush, cornerRadius = outerCorner)
-                    drawRoundRect(
-                        brush = RainbowBrush,
-                        topLeft = Offset(inset1, inset1),
-                        size = Size(size.width - inset1 * 2f, size.height - inset1 * 2f),
-                        cornerRadius = rainbowCorner
-                    )
-                    drawRoundRect(
-                        color = Color.Black,
-                        topLeft = Offset(inset2, inset2),
-                        size = Size(size.width - inset2 * 2f, size.height - inset2 * 2f),
-                        cornerRadius = innerCorner
-                    )
-                    drawRoundRect(
-                        color = surfaceColor,
-                        topLeft = Offset(inset3, inset3),
-                        size = Size(size.width - inset3 * 2f, size.height - inset3 * 2f),
-                        cornerRadius = innerCorner
-                    )
-                }
-            }
-            .padding(2.dp)
-            .clip(ComingSoonInnerShape)
-            .clickable { onClick() }
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = content.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            val typeBg = if (content.type.equals("movie", ignoreCase = true)) Color(0xFF2563EB) else Color(0xFF9333EA)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .wrapContentSize()
-                    .background(typeBg, pillShape)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (content.type.equals("movie", ignoreCase = true)) "MOVIE" else "SERIES",
-                    color = Color.White,
-                    fontSize = 7.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    style = CompactBubbleTextStyle
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .wrapContentSize()
-                    .background(Color.Black.copy(alpha = 0.78f), pillShape)
-                    .border(0.8.dp, Color(0xFF10B981).copy(alpha = 0.45f), pillShape)
-                    .padding(horizontal = 6.5.dp, vertical = 2.5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = content.releaseDate.ifBlank { "COMING SOON" },
-                    color = Color(0xFF34D399),
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    style = CompactBubbleTextStyle
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = content.title,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${content.year} • ${content.genres.firstOrNull() ?: "Upcoming"}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 }
