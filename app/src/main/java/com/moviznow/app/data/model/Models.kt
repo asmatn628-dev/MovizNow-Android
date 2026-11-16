@@ -289,7 +289,8 @@ data class InAppPlaybackSession(
     val selectedQualityLabel: String = "",
     val qualityOptions: List<PlayerQualityOption> = emptyList(),
     val candidates: List<CandidateLink> = emptyList(),
-    val accessibleSeasonNumbers: Set<Int>? = null
+    val accessibleSeasonNumbers: Set<Int>? = null,
+    val isFullSeasonMkv: Boolean = false
 )
 
 

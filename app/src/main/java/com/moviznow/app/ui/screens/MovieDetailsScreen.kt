@@ -244,6 +244,8 @@ fun MovieDetailsScreen(
     var activePlaybackSeasonNumber by remember { mutableStateOf<Int?>(null) }
     var activePlaybackEpisode by remember { mutableStateOf<EpisodeItem?>(null) }
     var activePlaybackQualityOptions by remember { mutableStateOf<List<PlayerQualityOption>>(emptyList()) }
+    var activePlaybackIsZip by remember { mutableStateOf(false) }
+    var activePlaybackIsMkv by remember { mutableStateOf(false) }
     var extractingLinkId by remember { mutableStateOf<String?>(null) }
     var isDirectPlaying by remember { mutableStateOf(false) }
 
@@ -463,7 +465,9 @@ fun MovieDetailsScreen(
         label: String,
         linkKey: String,
         seasonNumber: Int? = null,
-        episode: EpisodeItem? = null
+        episode: EpisodeItem? = null,
+        isZip: Boolean = false,
+        isMkv: Boolean = false
     ) {
         if (!verifyAccess(link = link, seasonNumber = seasonNumber)) return
 
@@ -475,6 +479,7 @@ fun MovieDetailsScreen(
 
         val sizeDisplay = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else ""
         val resolvedQuality = ContentFormatters.resolvePlaybackQuality(link.name, currentContent.quality)
+        val stableLinkId = link.id.ifBlank { rawUrl }
 
         val contentKey = when {
             episode != null && seasonNumber != null ->
@@ -488,8 +493,14 @@ fun MovieDetailsScreen(
         }
 
         val siblingLinks: List<StreamLink> = when {
-            episode != null -> sortStreamLinksBySize(episode.links.filter { it.url.isNotBlank() && !it.isSample })
+            episode != null -> sortStreamLinksBySize(episode.links.filter { it.url.isNotBlank() && !it.isSample && it.id != "sample" })
                 .ifEmpty { listOf(link) }
+            isMkv && seasonNumber != null -> {
+                val matchedSeason = currentContent.seasons.firstOrNull { it.seasonNumber == seasonNumber }
+                sortStreamLinksBySize(
+                    matchedSeason?.seasonMkvLinks.orEmpty().filter { it.url.isNotBlank() && !it.isSample && it.id != "sample" }
+                ).ifEmpty { listOf(link) }
+            }
             seasonNumber != null || link.isSample || link.id == "sample" -> listOf(link)
             else -> validMovieLinks.ifEmpty { listOf(link) }
         }
@@ -497,13 +508,14 @@ fun MovieDetailsScreen(
         fun buildQualityOptions(activeResult: ExtractionResult?): List<PlayerQualityOption> {
             return siblingLinks.map { lk ->
                 val lkRaw = lk.url.trim()
-                val cached = if (lk.id == link.id && activeResult != null) activeResult
-                else streamExtractionCache[lkRaw]?.second
+                val lkStableId = lk.id.ifBlank { lkRaw }
+                val cached = if (lkStableId == stableLinkId && activeResult != null) activeResult
+                else StreamExtractor.getCachedExtraction(lkRaw) ?: streamExtractionCache[lkRaw]?.second
                 val qName = ContentFormatters.resolvePlaybackQuality(lk.name, currentContent.quality)
                     .ifBlank { lk.name.ifBlank { "Standard" } }
                 val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
                 PlayerQualityOption(
-                    id = lk.id,
+                    id = lkStableId,
                     label = lk.name.ifBlank { qName },
                     qualityName = qName,
                     sizeText = sz,
@@ -521,18 +533,21 @@ fun MovieDetailsScreen(
             activePlaybackUrl = result.directUrl ?: rawUrl
             activeCandidates = result.candidates
             activePlaybackContentKey = contentKey
-            activePlaybackLinkId = link.id
+            activePlaybackLinkId = stableLinkId
             activePlaybackSeasonNumber = seasonNumber
             activePlaybackEpisode = episode
+            activePlaybackIsZip = isZip
+            activePlaybackIsMkv = isMkv
             activePlaybackQualityOptions = buildQualityOptions(result)
             showPlaybackModal = true
         }
 
         // Check 10-minute extraction cache first for instant 0ms response
         val now = System.currentTimeMillis()
-        val cachedEntry = streamExtractionCache[rawUrl]
-        if (cachedEntry != null && (now - cachedEntry.first) < EXTRACTION_CACHE_TTL_MS) {
-            openModalWith(cachedEntry.second)
+        val cachedEntry = streamExtractionCache[rawUrl]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
+            ?: StreamExtractor.getCachedExtraction(rawUrl)
+        if (cachedEntry != null) {
+            openModalWith(cachedEntry)
             return
         }
 
@@ -571,14 +586,15 @@ fun MovieDetailsScreen(
     ): List<PlayerQualityOption> {
         return sortStreamLinksBySize(links.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }).map { lk ->
             val lkRaw = lk.url.trim()
-            val cached = if (lk.id == activeLinkId && activeResult != null) activeResult
+            val lkStableId = lk.id.ifBlank { lkRaw }
+            val cached = if (lkStableId == activeLinkId && activeResult != null) activeResult
             else StreamExtractor.getCachedExtraction(lkRaw) ?: streamExtractionCache[lkRaw]?.second
             val qName = ContentFormatters.resolvePlaybackQuality(lk.name, currentContent.quality)
                 .ifBlank { lk.name.ifBlank { "Standard" } }
             val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
-            val resolved = if (lk.id == activeLinkId && !activeResolvedUrl.isNullOrBlank()) activeResolvedUrl else cached?.directUrl
+            val resolved = if (lkStableId == activeLinkId && !activeResolvedUrl.isNullOrBlank()) activeResolvedUrl else cached?.directUrl
             PlayerQualityOption(
-                id = lk.id,
+                id = lkStableId,
                 label = lk.name.ifBlank { qName },
                 qualityName = qName,
                 sizeText = sz,
@@ -600,35 +616,63 @@ fun MovieDetailsScreen(
             ) { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
 
             if (startPair == null) {
-                // Fallback to accessible season pack links (MKV / ZIP) or series-level links when individual episode links are not present
-                val accessiblePackSeason = currentContent.seasons
+                // Prefer playable Full Season MKV packs before falling back to ZIP packs
+                val accessibleMkvSeason = currentContent.seasons
                     .filter { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
                     .sortedBy { it.seasonNumber }
                     .firstOrNull { s ->
-                        s.seasonMkvLinks.any { !it.isSample && it.url.isNotBlank() } ||
-                                s.seasonZipLinks.any { !it.isSample && it.url.isNotBlank() }
+                        s.seasonMkvLinks.any { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
                     }
-                if (accessiblePackSeason != null) {
-                    val packLinks = sortStreamLinksBySize(
-                        (accessiblePackSeason.seasonMkvLinks + accessiblePackSeason.seasonZipLinks)
-                            .filter { !it.isSample && it.url.isNotBlank() }
+                if (accessibleMkvSeason != null) {
+                    val mkvLinks = sortStreamLinksBySize(
+                        accessibleMkvSeason.seasonMkvLinks.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
                     )
                     val packLink = PlaybackProgressStore.pickBestLinkForQuality(
                         context = context,
                         contentId = currentContent.id,
-                        links = packLinks,
+                        links = mkvLinks,
                         defaultContentQuality = currentContent.quality
-                    ) ?: packLinks.firstOrNull()
+                    ) ?: mkvLinks.firstOrNull()
                     if (packLink != null) {
                         handleLinkAction(
                             link = packLink,
                             label = ContentFormatters.formatPlaybackTitle(
                                 content = currentContent,
                                 link = packLink,
-                                seasonNumber = accessiblePackSeason.seasonNumber
+                                seasonNumber = accessibleMkvSeason.seasonNumber
                             ),
-                            linkKey = "season_${accessiblePackSeason.seasonNumber}_${packLink.id}",
-                            seasonNumber = accessiblePackSeason.seasonNumber
+                            linkKey = "season_mkv_${accessibleMkvSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            seasonNumber = accessibleMkvSeason.seasonNumber,
+                            isZip = false,
+                            isMkv = true
+                        )
+                        return
+                    }
+                }
+
+                val accessibleZipSeason = currentContent.seasons
+                    .filter { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
+                    .sortedBy { it.seasonNumber }
+                    .firstOrNull { s ->
+                        s.seasonZipLinks.any { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                    }
+                if (accessibleZipSeason != null) {
+                    val zipLinks = sortStreamLinksBySize(
+                        accessibleZipSeason.seasonZipLinks.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                    )
+                    val packLink = zipLinks.firstOrNull()
+                    if (packLink != null) {
+                        handleLinkAction(
+                            link = packLink,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = packLink,
+                                seasonNumber = accessibleZipSeason.seasonNumber
+                            ),
+                            linkKey = "season_zip_${accessibleZipSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            seasonNumber = accessibleZipSeason.seasonNumber,
+                            isZip = true,
+                            isMkv = false
                         )
                         return
                     }
@@ -1270,7 +1314,7 @@ fun MovieDetailsScreen(
                             onTelegramEpisode = { sNum, _, link ->
                                 handleTelegramLink(link, sNum)
                             },
-                            onPlaySeasonPack = { season, packLink ->
+                            onDownloadSeasonZip = { season, packLink ->
                                 handleLinkAction(
                                     link = packLink,
                                     label = ContentFormatters.formatPlaybackTitle(
@@ -1278,11 +1322,13 @@ fun MovieDetailsScreen(
                                         link = packLink,
                                         seasonNumber = season.seasonNumber
                                     ),
-                                    linkKey = "season_${season.seasonNumber}_${packLink.id}",
-                                    seasonNumber = season.seasonNumber
+                                    linkKey = "season_zip_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                                    seasonNumber = season.seasonNumber,
+                                    isZip = true,
+                                    isMkv = false
                                 )
                             },
-                            onDownloadSeasonPack = { season, packLink ->
+                            onPlaySeasonMkv = { season, packLink ->
                                 handleLinkAction(
                                     link = packLink,
                                     label = ContentFormatters.formatPlaybackTitle(
@@ -1290,8 +1336,24 @@ fun MovieDetailsScreen(
                                         link = packLink,
                                         seasonNumber = season.seasonNumber
                                     ),
-                                    linkKey = "season_${season.seasonNumber}_${packLink.id}",
-                                    seasonNumber = season.seasonNumber
+                                    linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                                    seasonNumber = season.seasonNumber,
+                                    isZip = false,
+                                    isMkv = true
+                                )
+                            },
+                            onDownloadSeasonMkv = { season, packLink ->
+                                handleLinkAction(
+                                    link = packLink,
+                                    label = ContentFormatters.formatPlaybackTitle(
+                                        content = currentContent,
+                                        link = packLink,
+                                        seasonNumber = season.seasonNumber
+                                    ),
+                                    linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                                    seasonNumber = season.seasonNumber,
+                                    isZip = false,
+                                    isMkv = true
                                 )
                             },
                             onTelegramSeasonPack = { season, packLink ->
@@ -1559,6 +1621,8 @@ fun MovieDetailsScreen(
                 linkName = activePlaybackLinkName,
                 linkSize = activePlaybackLinkSize,
                 isSeries = currentContent.type.equals("series", ignoreCase = true),
+                isZip = activePlaybackIsZip,
+                isMkv = activePlaybackIsMkv,
                 onDismiss = { showPlaybackModal = false },
                 onPlayInApp = { url ->
                     PlaybackProgressStore.savePreferredQuality(
@@ -1593,7 +1657,8 @@ fun MovieDetailsScreen(
                         selectedQualityLabel = activePlaybackLinkName,
                         qualityOptions = updatedOptions,
                         candidates = activeCandidates,
-                        accessibleSeasonNumbers = accessibleSeasonNumbers
+                        accessibleSeasonNumbers = accessibleSeasonNumbers,
+                        isFullSeasonMkv = activePlaybackIsMkv
                     )
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
