@@ -589,10 +589,9 @@ fun SeasonProgressCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 6. Episodes List or Upcoming Season Card
-            if (currentSeason.episodes.isEmpty()) {
+            // 6. Episodes List or Upcoming Season Card (Matching web MovieDetails.tsx line 4748)
+            if (currentSeason.episodes.isEmpty() && allSeasonPackLinks.isEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -663,7 +662,8 @@ fun SeasonProgressCard(
                         }
                     }
                 }
-            } else {
+            } else if (currentSeason.episodes.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)

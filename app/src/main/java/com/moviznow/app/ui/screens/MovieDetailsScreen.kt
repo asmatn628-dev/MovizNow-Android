@@ -282,7 +282,11 @@ fun MovieDetailsScreen(
         if (currentContent.type.equals("movie", ignoreCase = true)) {
             validMovieLinks.isNotEmpty()
         } else {
-            currentContent.seasons.any { s -> s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } } }
+            validMovieLinks.isNotEmpty() || currentContent.seasons.any { s ->
+                s.seasonZipLinks.any { it.url.isNotBlank() } ||
+                        s.seasonMkvLinks.any { it.url.isNotBlank() } ||
+                        s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+            }
         }
     }
     val isFutureRelease = remember(currentContent.releaseDate) {
@@ -596,11 +600,56 @@ fun MovieDetailsScreen(
             ) { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
 
             if (startPair == null) {
-                // Check if content/seasons exist but user lacks access
+                // Fallback to accessible season pack links (MKV / ZIP) or series-level links when individual episode links are not present
+                val accessiblePackSeason = currentContent.seasons
+                    .filter { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
+                    .sortedBy { it.seasonNumber }
+                    .firstOrNull { s ->
+                        s.seasonMkvLinks.any { !it.isSample && it.url.isNotBlank() } ||
+                                s.seasonZipLinks.any { !it.isSample && it.url.isNotBlank() }
+                    }
+                if (accessiblePackSeason != null) {
+                    val packLinks = sortStreamLinksBySize(
+                        (accessiblePackSeason.seasonMkvLinks + accessiblePackSeason.seasonZipLinks)
+                            .filter { !it.isSample && it.url.isNotBlank() }
+                    )
+                    val packLink = PlaybackProgressStore.pickBestLinkForQuality(
+                        context = context,
+                        contentId = currentContent.id,
+                        links = packLinks,
+                        defaultContentQuality = currentContent.quality
+                    ) ?: packLinks.firstOrNull()
+                    if (packLink != null) {
+                        handleLinkAction(
+                            link = packLink,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = packLink,
+                                seasonNumber = accessiblePackSeason.seasonNumber
+                            ),
+                            linkKey = "season_${accessiblePackSeason.seasonNumber}_${packLink.id}",
+                            seasonNumber = accessiblePackSeason.seasonNumber
+                        )
+                        return
+                    }
+                }
+
+                // Check if content/seasons exist (episodes or season packs) but user lacks access
                 val firstAnySeason = currentContent.seasons.firstOrNull { s ->
-                    s.episodes.any { ep -> ep.links.any { !it.isSample && it.url.isNotBlank() } }
+                    s.seasonMkvLinks.any { !it.isSample && it.url.isNotBlank() } ||
+                            s.seasonZipLinks.any { !it.isSample && it.url.isNotBlank() } ||
+                            s.episodes.any { ep -> ep.links.any { !it.isSample && it.url.isNotBlank() } }
                 }
                 if (firstAnySeason != null && !verifyAccess(seasonNumber = firstAnySeason.seasonNumber)) {
+                    return
+                }
+                if (validMovieLinks.isNotEmpty()) {
+                    val fallbackMovieLink = validMovieLinks.first()
+                    handleLinkAction(
+                        link = fallbackMovieLink,
+                        label = ContentFormatters.formatPlaybackTitle(content = currentContent, link = fallbackMovieLink),
+                        linkKey = "movie_${fallbackMovieLink.id}"
+                    )
                     return
                 }
                 Toast.makeText(context, "No playable episodes available yet", Toast.LENGTH_SHORT).show()
@@ -1299,7 +1348,7 @@ fun MovieDetailsScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            if (!currentContent.type.equals("series", ignoreCase = true) && validMovieLinks.isNotEmpty()) {
+                            if (validMovieLinks.isNotEmpty()) {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxWidth()

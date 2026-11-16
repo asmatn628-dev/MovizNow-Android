@@ -534,7 +534,10 @@ class CatalogRepository(private val context: Context) {
         if (id.isEmpty()) return null
 
         val chunkId = obj.optString("chunkId", "")
-        val isSeries = chunkId.startsWith("series") || obj.has("sea")
+        val isSeries = chunkId.startsWith("series") ||
+                obj.has("sea") ||
+                obj.has("seasons") ||
+                obj.optString("type", "").equals("series", ignoreCase = true)
         val title = obj.optString("tit", obj.optString("title", ""))
         val secondTitle = obj.optString("secondTitle", "")
         val description = obj.optString("dsc", obj.optString("plot", obj.optString("description", "")))
@@ -547,20 +550,22 @@ class CatalogRepository(private val context: Context) {
         val releaseDate = obj.optString("rdte", obj.optString("releaseDate", ""))
         val country = obj.optString("cnt", obj.optString("country", ""))
         val rating = obj.optString("rat", obj.optString("rating", obj.optString("imdbRating", "")))
-        val imdbUrl = obj.optString("imdb", "")
+        val imdbUrl = obj.optString("imdb", obj.optString("imdbLink", ""))
         val imdbId = obj.optString("imdbId", "")
-        val rawQua = obj.optString("qua", "")
+        val rawQua = obj.optString("qua", obj.optString("qualityId", ""))
         val quality = qualityMap[rawQua] ?: rawQua
         val qualityColor = qualityColorMap[rawQua] ?: qualityColorMap[quality.lowercase()] ?: ""
         val ottPlatform = obj.optString("ott", obj.optString("ottPlatform", ""))
         val rawSta = obj.optString("sta", obj.optString("status", "p"))
         val status = when {
             rawSta.equals("p", true) -> "published"
+            rawSta.equals("d", true) -> "draft"
             rawSta.equals("u", true) -> "upcoming"
             else -> rawSta
         }
-        val isUpcoming = obj.optBoolean("upc", obj.optBoolean("isUpcoming", status.equals("upcoming", true)))
-        val subtitles = obj.optBoolean("sub", obj.optBoolean("subtitles", false))
+        val rawIsUpcoming = obj.optBoolean("upc", obj.optBoolean("isUpcoming", status.equals("upcoming", true)))
+        val subtitles = obj.optBoolean("sub", obj.optBoolean("subtitles", false)) ||
+                obj.optString("sub", "").equals("yes", ignoreCase = true)
         val order = obj.optLong("ord", obj.optLong("order", 0L))
 
         // Genres: decode abbreviations or map IDs to friendly names
@@ -606,32 +611,104 @@ class CatalogRepository(private val context: Context) {
 
         fun parseStreamLinkArray(rawArrObj: Any?, defaultPrefix: String): List<StreamLink> {
             val result = mutableListOf<StreamLink>()
-            val arr = when (rawArrObj) {
-                is JSONArray -> rawArrObj
-                is String -> try { JSONArray(rawArrObj) } catch (_: Exception) { null }
-                else -> null
-            } ?: return result
-            for (j in 0 until arr.length()) {
-                val lObj = arr.optJSONObject(j) ?: continue
-                val url = lObj.optString("ur", lObj.optString("url", ""))
-                if (url.isNotEmpty()) {
-                    result.add(
-                        StreamLink(
-                            id = lObj.optString("id", "${defaultPrefix}_$j"),
-                            name = lObj.optString("nm", lObj.optString("name", "Standard")),
-                            url = url,
-                            size = lObj.optString("sz", lObj.optString("size", "")),
-                            unit = lObj.optString("un", lObj.optString("unit", "MB")),
-                            isSample = lObj.optBoolean("isSample", false)
+            var resolved: Any? = rawArrObj
+            var depth = 0
+            while (resolved is String && depth < 3) {
+                val trimmed = resolved.trim()
+                if (trimmed.isEmpty() || trimmed == "null" || trimmed == "[]") {
+                    resolved = null
+                    break
+                }
+                resolved = try {
+                    if (trimmed.startsWith("[")) JSONArray(trimmed)
+                    else if (trimmed.startsWith("{")) JSONObject(trimmed)
+                    else null
+                } catch (_: Exception) {
+                    null
+                }
+                depth++
+            }
+
+            when (resolved) {
+                is JSONArray -> {
+                    for (j in 0 until resolved.length()) {
+                        val lObj = resolved.optJSONObject(j) ?: continue
+                        val url = lObj.optString("ur", lObj.optString("url", "")).trim()
+                        if (url.isNotEmpty()) {
+                            result.add(
+                                StreamLink(
+                                    id = lObj.optString("id", "${defaultPrefix}_$j"),
+                                    name = lObj.optString("nm", lObj.optString("name", "Standard")).ifBlank { "Standard" },
+                                    url = url,
+                                    size = lObj.optString("sz", lObj.optString("size", "")),
+                                    unit = lObj.optString("un", lObj.optString("unit", "MB")).ifBlank { "MB" },
+                                    isSample = lObj.optBoolean("isSample", false)
+                                )
+                            )
+                        }
+                    }
+                }
+                is JSONObject -> {
+                    val directUrl = resolved.optString("ur", resolved.optString("url", "")).trim()
+                    if (directUrl.isNotEmpty()) {
+                        result.add(
+                            StreamLink(
+                                id = resolved.optString("id", "${defaultPrefix}_0"),
+                                name = resolved.optString("nm", resolved.optString("name", "Standard")).ifBlank { "Standard" },
+                                url = directUrl,
+                                size = resolved.optString("sz", resolved.optString("size", "")),
+                                unit = resolved.optString("un", resolved.optString("unit", "MB")).ifBlank { "MB" },
+                                isSample = resolved.optBoolean("isSample", false)
+                            )
                         )
-                    )
+                    } else {
+                        var idx = 0
+                        val keys = resolved.keys()
+                        while (keys.hasNext()) {
+                            val keyName = keys.next()
+                            val entry = resolved.opt(keyName)
+                            when (entry) {
+                                is JSONObject -> {
+                                    val url = entry.optString("ur", entry.optString("url", "")).trim()
+                                    if (url.isNotEmpty()) {
+                                        result.add(
+                                            StreamLink(
+                                                id = entry.optString("id", "${defaultPrefix}_$idx"),
+                                                name = entry.optString("nm", entry.optString("name", keyName)).ifBlank { keyName.ifBlank { "Standard" } },
+                                                url = url,
+                                                size = entry.optString("sz", entry.optString("size", "")),
+                                                unit = entry.optString("un", entry.optString("unit", "MB")).ifBlank { "MB" },
+                                                isSample = entry.optBoolean("isSample", false)
+                                            )
+                                        )
+                                        idx++
+                                    }
+                                }
+                                is String -> {
+                                    val url = entry.trim()
+                                    if (url.startsWith("http", ignoreCase = true)) {
+                                        result.add(
+                                            StreamLink(
+                                                id = "${defaultPrefix}_$idx",
+                                                name = keyName.ifBlank { "Standard" },
+                                                url = url,
+                                                size = "",
+                                                unit = "MB"
+                                            )
+                                        )
+                                        idx++
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             return result
         }
 
         // Movie Links
-        val movieLinks = parseStreamLinkArray(obj.opt("lik") ?: obj.opt("movieLinks"), "link").toMutableList()
+        val movieLinks = parseStreamLinkArray(obj.opt("lik") ?: obj.opt("movieLinks") ?: obj.opt("links"), "link").toMutableList()
         if (sampleUrl.isNotEmpty() && movieLinks.none { it.isSample || it.url == sampleUrl }) {
             // Keep sampleUrl accessible on ContentItem directly
         }
@@ -646,16 +723,22 @@ class CatalogRepository(private val context: Context) {
         }
         if (seaArr != null) {
             for (s in 0 until seaArr.length()) {
-                val sObj = seaArr.getJSONObject(s)
+                val sObj = seaArr.optJSONObject(s) ?: continue
                 val seasonNum = sObj.optInt("sn", sObj.optInt("seasonNumber", s + 1))
-                val sId = sObj.optString("id", "s_$seasonNum")
+                val sId = sObj.optString("id", "s$seasonNum")
                 val sTitle = sObj.optString("ti", sObj.optString("title", "Season $seasonNum"))
-                val sYear = if (sObj.has("yea")) sObj.getInt("yea") else if (sObj.has("year")) sObj.getInt("year") else null
+                val sYear = if (sObj.has("yea")) sObj.optInt("yea").takeIf { it > 0 }
+                else if (sObj.has("year")) sObj.optInt("year").takeIf { it > 0 }
+                else null
                 val sTrai = sObj.optString("trai", sObj.optString("trailerUrl", ""))
-                val sIsUpcoming = sObj.optBoolean("upc", sObj.optBoolean("isUpcoming", false))
+                val rawSeasonUpcoming = sObj.optBoolean("upc", sObj.optBoolean("isUpcoming", false))
+                val isFullSeasonMkvFlag = sObj.optInt("fsm", 0) == 1 || sObj.optBoolean("fsm", false) || sObj.optBoolean("isFullSeasonMKV", false)
 
-                val sZipLinks = parseStreamLinkArray(sObj.opt("zip") ?: sObj.opt("seasonZipLinks"), "zip_${seasonNum}").toMutableList()
-                val legacyZipUrl = sObj.optString("seasonZipUrl", "")
+                val sZipLinks = parseStreamLinkArray(
+                    sObj.opt("zl") ?: sObj.opt("zipLinks") ?: sObj.opt("zip") ?: sObj.opt("seasonZipLinks"),
+                    "zip_${seasonNum}"
+                ).toMutableList()
+                val legacyZipUrl = sObj.optString("seasonZipUrl", "").trim()
                 if (legacyZipUrl.isNotEmpty() && sZipLinks.none { it.url == legacyZipUrl }) {
                     sZipLinks.add(
                         StreamLink(
@@ -668,8 +751,11 @@ class CatalogRepository(private val context: Context) {
                     )
                 }
 
-                val sMkvLinks = parseStreamLinkArray(sObj.opt("mkv") ?: sObj.opt("seasonMkvLinks"), "mkv_${seasonNum}").toMutableList()
-                val legacyMkvUrl = sObj.optString("seasonMkvUrl", "")
+                val sMkvLinks = parseStreamLinkArray(
+                    sObj.opt("ml") ?: sObj.opt("mkvLinks") ?: sObj.opt("mkv") ?: sObj.opt("seasonMkvLinks"),
+                    "mkv_${seasonNum}"
+                ).toMutableList()
+                val legacyMkvUrl = sObj.optString("seasonMkvUrl", "").trim()
                 if (legacyMkvUrl.isNotEmpty() && sMkvLinks.none { it.url == legacyMkvUrl }) {
                     sMkvLinks.add(
                         StreamLink(
@@ -682,6 +768,34 @@ class CatalogRepository(private val context: Context) {
                     )
                 }
 
+                val folderLinkUrl = sObj.optString("fl", sObj.optString("folderLink", "")).trim()
+                if (folderLinkUrl.isNotEmpty() &&
+                    sZipLinks.none { it.url == folderLinkUrl } &&
+                    sMkvLinks.none { it.url == folderLinkUrl }
+                ) {
+                    if (isFullSeasonMkvFlag) {
+                        sMkvLinks.add(
+                            StreamLink(
+                                id = "mkv_${seasonNum}_folder",
+                                name = "Full Season MKV",
+                                url = folderLinkUrl,
+                                size = "",
+                                unit = "GB"
+                            )
+                        )
+                    } else {
+                        sZipLinks.add(
+                            StreamLink(
+                                id = "zip_${seasonNum}_folder",
+                                name = "Full Season Zip",
+                                url = folderLinkUrl,
+                                size = "",
+                                unit = "GB"
+                            )
+                        )
+                    }
+                }
+
                 val episodes = mutableListOf<EpisodeItem>()
                 val rawEps = sObj.opt("eps") ?: sObj.opt("episodes")
                 val epsArr = when (rawEps) {
@@ -691,15 +805,16 @@ class CatalogRepository(private val context: Context) {
                 }
                 if (epsArr != null) {
                     for (e in 0 until epsArr.length()) {
-                        val eObj = epsArr.getJSONObject(e)
+                        val eObj = epsArr.optJSONObject(e) ?: continue
                         val epNum = eObj.optInt("en", eObj.optInt("episodeNumber", e + 1))
-                        val epId = eObj.optString("id", "ep_${seasonNum}_${epNum}")
+                        val epId = eObj.optString("id", "e$epNum")
                         val epTitle = eObj.optString("ti", eObj.optString("title", "Episode $epNum"))
                         val epDuration = eObj.optString("du", eObj.optString("duration", ""))
                         val epAirDate = eObj.optString("ad", eObj.optString("airDate", ""))
                         val epLinks = parseStreamLinkArray(eObj.opt("lks") ?: eObj.opt("links"), "ep_${seasonNum}_${epNum}")
-                        val epDesc = eObj.optString("dsc", eObj.optString("description", ""))
-                        val epIsUpcoming = eObj.optBoolean("upc", eObj.optBoolean("isUpcoming", false))
+                        val epDesc = eObj.optString("de", eObj.optString("dsc", eObj.optString("description", "")))
+                        val hasEpLinks = epLinks.any { it.url.isNotBlank() }
+                        val epIsUpcoming = if (hasEpLinks) false else eObj.optBoolean("upc", eObj.optBoolean("isUpcoming", false))
                         episodes.add(
                             EpisodeItem(
                                 episodeNumber = epNum,
@@ -714,6 +829,10 @@ class CatalogRepository(private val context: Context) {
                         )
                     }
                 }
+                val hasSeasonLinks = sZipLinks.any { it.url.isNotBlank() } ||
+                        sMkvLinks.any { it.url.isNotBlank() } ||
+                        episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+                val sIsUpcoming = if (hasSeasonLinks) false else rawSeasonUpcoming
                 seasons.add(
                     SeasonItem(
                         seasonNumber = seasonNum,
@@ -757,6 +876,17 @@ class CatalogRepository(private val context: Context) {
         val isFreeContent = genres.any { it.equals("Free", ignoreCase = true) } ||
                 title.contains("[Free]", ignoreCase = true) ||
                 movieLinks.any { it.name.contains("free", ignoreCase = true) }
+
+        val hasAnyPlayableLinks = if (isSeries) {
+            movieLinks.any { it.url.isNotBlank() } || seasons.any { s ->
+                s.seasonZipLinks.any { it.url.isNotBlank() } ||
+                        s.seasonMkvLinks.any { it.url.isNotBlank() } ||
+                        s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+            }
+        } else {
+            movieLinks.any { it.url.isNotBlank() }
+        }
+        val isUpcoming = if (hasAnyPlayableLinks) false else rawIsUpcoming
 
         return ContentItem(
             id = id,
