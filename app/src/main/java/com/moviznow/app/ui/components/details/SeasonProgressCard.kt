@@ -662,7 +662,7 @@ fun SeasonProgressCard(
             }
 
             // 6. Episodes List or Upcoming Season Card (Matching web MovieDetails.tsx line 4748)
-            if (currentSeason.episodes.isEmpty() && allSeasonPackLinks.isEmpty()) {
+            if (currentSeason.episodes.isEmpty() && seasonZipLinks.isEmpty() && seasonMkvLinks.isEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
