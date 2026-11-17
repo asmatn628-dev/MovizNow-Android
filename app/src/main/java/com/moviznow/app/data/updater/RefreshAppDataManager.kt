@@ -29,6 +29,30 @@ object RefreshAppDataManager {
     private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
     val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
 
+    private val _lastSyncOrRefreshTime = MutableStateFlow(0L)
+    val lastSyncOrRefreshTime: StateFlow<Long> = _lastSyncOrRefreshTime.asStateFlow()
+
+    fun initLastSyncTime(context: Context, currentUserUid: String? = null) {
+        val prefs = context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
+        val safeStorage = SafeStorage.getInstance(context)
+        val uidTime = if (!currentUserUid.isNullOrBlank()) {
+            prefs.getString("last_user_refresh_and_sync_time_$currentUserUid", null)?.toLongOrNull() ?: 0L
+        } else 0L
+        val generalTime = prefs.getString("last_sync_or_refresh_time", null)?.toLongOrNull()
+            ?: safeStorage.getItem("last_sync_or_refresh_time")?.toLongOrNull()
+            ?: 0L
+        val resolved = maxOf(uidTime, generalTime)
+        if (resolved > 0L) {
+            _lastSyncOrRefreshTime.value = resolved
+        }
+    }
+
+    internal fun notifySyncOrRefreshSucceeded(timestampMs: Long) {
+        if (timestampMs > 0L) {
+            _lastSyncOrRefreshTime.value = timestampMs
+        }
+    }
+
     fun clearSyncStatus() {
         _syncStatus.value = SyncStatus.Idle
     }
@@ -61,6 +85,9 @@ object RefreshAppDataManager {
 
         val prefs = context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
         val storageKey = "last_user_refresh_and_sync_time_$currentUserUid"
+        if (_lastSyncOrRefreshTime.value == 0L) {
+            initLastSyncTime(context, currentUserUid)
+        }
 
         if (!isOnline(context)) {
             if (isManualTrigger) {
@@ -207,13 +234,15 @@ object RefreshAppDataManager {
             // =========================================================================
             // STEP 4: BOTH REFRESH & SYNC COMPLETED -> PERSIST LAST SYNC & REFRESH TIMESTAMP
             // =========================================================================
-            val nowTimestamp = System.currentTimeMillis().toString()
+            val nowMs = System.currentTimeMillis()
+            val nowTimestamp = nowMs.toString()
             prefs.edit()
                 .putString(storageKey, nowTimestamp)
                 .putString("last_unified_10h_refresh_sync_time_v2_$currentUserUid", nowTimestamp)
                 .putString("last_sync_or_refresh_time", nowTimestamp)
                 .apply()
             safeStorage.setItem("last_sync_or_refresh_time", nowTimestamp)
+            notifySyncOrRefreshSucceeded(nowMs)
 
             if (isManualTrigger) {
                 _syncStatus.value = SyncStatus.Success("Refresh & Sync completed")

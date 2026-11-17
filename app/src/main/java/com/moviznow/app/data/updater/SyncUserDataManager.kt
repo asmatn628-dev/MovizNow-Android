@@ -120,7 +120,8 @@ object SyncUserDataManager {
         }
 
         // Save 10-hour refresh & sync timestamp upon successful sync
-        val nowMs = System.currentTimeMillis().toString()
+        val nowMsLong = System.currentTimeMillis()
+        val nowMs = nowMsLong.toString()
         val prefs = context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
         prefs.edit()
             .putString("last_user_refresh_and_sync_time_$currentUserUid", nowMs)
@@ -128,6 +129,7 @@ object SyncUserDataManager {
             .putString("last_sync_or_refresh_time", nowMs)
             .apply()
         safeStorage.setItem("last_sync_or_refresh_time", nowMs)
+        RefreshAppDataManager.notifySyncOrRefreshSucceeded(nowMsLong)
 
         true
     }

@@ -42,6 +42,13 @@ class CatalogRepository(private val context: Context) {
     private val _lastSyncTime = MutableStateFlow(prefs.getLong("last_sync_timestamp", 0L))
     val lastSyncTime: StateFlow<Long> = _lastSyncTime.asStateFlow()
 
+    private val _lastContentCheckTime = MutableStateFlow(
+        prefs.getLong("last_content_check_timestamp", 0L).let { saved ->
+            if (saved > 0L) saved else prefs.getLong("last_sync_timestamp", 0L)
+        }
+    )
+    val lastContentCheckTime: StateFlow<Long> = _lastContentCheckTime.asStateFlow()
+
     private val _lastExportedAt = MutableStateFlow(prefs.getString("last_exported_at_utc", "") ?: "")
     val lastExportedAt: StateFlow<String> = _lastExportedAt.asStateFlow()
 
@@ -52,9 +59,20 @@ class CatalogRepository(private val context: Context) {
     private val collectionsCacheFile = java.io.File(context.filesDir, "collections_cache.json")
     private val reviewsCacheFile = java.io.File(context.filesDir, "reviews_cache.json")
 
+    private fun hasSignedInUser(): Boolean {
+        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null) return true
+        val cachedProfile = com.moviznow.app.data.util.SafeStorage.getInstance(context).getCachedProfile()
+        return cachedProfile != null && !cachedProfile.isGuest && cachedProfile.uid.isNotBlank()
+    }
+
+    private fun recordContentCheckTime(now: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong("last_content_check_timestamp", now).apply()
+        _lastContentCheckTime.value = now
+    }
+
     suspend fun loadCatalog() = withContext(Dispatchers.IO) {
         // Do not check or load catalog, collections, or reviews until user is logged in
-        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null) {
+        if (!hasSignedInUser()) {
             return@withContext
         }
         if (_isLoaded.value && _contentItems.value.isNotEmpty()) return@withContext
@@ -323,7 +341,7 @@ class CatalogRepository(private val context: Context) {
      */
     suspend fun checkAndSyncCatalog(force: Boolean = false): com.moviznow.app.data.model.CatalogSyncResult = withContext(Dispatchers.IO) {
         // Strictly do not check or download catalog, collections, or reviews until user is logged in
-        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null) {
+        if (!hasSignedInUser()) {
             return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Sign in required")
         }
         if (_isSyncing.value) {
@@ -356,6 +374,7 @@ class CatalogRepository(private val context: Context) {
                     collectionsCacheFile.exists() &&
                     reviewsCacheFile.exists()
                 ) {
+                    recordContentCheckTime()
                     _isSyncing.value = false
                     val pktDisplay = if (remoteVersion.exportedAtPkt.isNotEmpty()) " (${remoteVersion.exportedAtPkt})" else ""
                     return@withContext com.moviznow.app.data.model.CatalogSyncResult(
@@ -449,11 +468,13 @@ class CatalogRepository(private val context: Context) {
 
             prefs.edit()
                 .putLong("last_sync_timestamp", now)
+                .putLong("last_content_check_timestamp", now)
                 .putString("last_exported_at_utc", newExportedAt)
                 .putString("last_exported_at_pkt", newExportedAtPkt)
                 .apply()
 
             _lastSyncTime.value = now
+            _lastContentCheckTime.value = now
             _lastExportedAt.value = newExportedAt
             _lastExportedAtPkt.value = newExportedAtPkt
             _isLoaded.value = true
@@ -507,10 +528,12 @@ class CatalogRepository(private val context: Context) {
             }
             prefs.edit()
                 .remove("last_sync_timestamp")
+                .remove("last_content_check_timestamp")
                 .remove("last_exported_at_utc")
                 .remove("last_exported_at_pkt")
                 .apply()
             _lastSyncTime.value = 0L
+            _lastContentCheckTime.value = 0L
             _lastExportedAt.value = ""
             _lastExportedAtPkt.value = ""
 
