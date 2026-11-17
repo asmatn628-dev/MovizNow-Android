@@ -65,7 +65,7 @@ fun CollectionModal(
     val sortedItems = remember(displayCollection, contentMap, sortOrder, userProfile) {
         val baseList = displayCollection.contentIds
             .mapNotNull { contentMap[it] }
-            .filter { it.status != "draft" }
+            .filter { RoleUtils.isContentPermittedForUser(userProfile, it) }
 
         val ordered = when (sortOrder) {
             "reverse" -> baseList.reversed()

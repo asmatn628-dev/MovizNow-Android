@@ -152,9 +152,10 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
 
+    val effectiveUserStatus = userProfile?.effectiveStatus?.lowercase()?.trim()
     var showAccountStatusAlert by remember(userProfile?.uid, isProfileSyncing) { mutableStateOf(false) }
-    LaunchedEffect(userProfile?.uid, userProfile?.status, isProfileSyncing) {
-        if (isProfileSyncing || userProfile == null || (userProfile.status != "pending" && userProfile.status != "expired")) {
+    LaunchedEffect(userProfile?.uid, effectiveUserStatus, isProfileSyncing) {
+        if (isProfileSyncing || userProfile == null || (effectiveUserStatus != "pending" && effectiveUserStatus != "expired")) {
             showAccountStatusAlert = false
             return@LaunchedEffect
         }
@@ -192,9 +193,14 @@ fun HomeScreen(
         }
     }
 
+    // Permitted Content List matching web Home.tsx permittedContentList
+    val permittedContentList = remember(allContent, userProfile) {
+        allContent.filter { RoleUtils.isContentPermittedForUser(userProfile, it) }
+    }
+
     // Content Map for fast O(1) lookups
-    val contentMap = remember(allContent) {
-        allContent.associateBy { it.id }
+    val contentMap = remember(permittedContentList) {
+        permittedContentList.associateBy { it.id }
     }
 
     // Precompute O(1) watched Set including episode watch entries ("contentId,season,episode")
@@ -216,14 +222,14 @@ fun HomeScreen(
         set
     }
 
-    // Recently viewed items with assigned/accessible first
-    val recentlyViewedItems = remember(recentlyViewedIds, contentMap, userProfile) {
-        RoleUtils.sortAccessibleFirst(recentlyViewedIds.mapNotNull { contentMap[it] }, userProfile)
+    // Recently viewed items in chronological order matching web Home.tsx
+    val recentlyViewedItems = remember(recentlyViewedIds, contentMap) {
+        recentlyViewedIds.mapNotNull { contentMap[it] }
     }
 
     // Unique Years for dropdown
-    val uniqueYears = remember(allContent) {
-        allContent.map { it.year }.filter { it > 1900 }.distinct().sortedDescending()
+    val uniqueYears = remember(permittedContentList) {
+        permittedContentList.map { it.year }.filter { it > 1900 }.distinct().sortedDescending()
     }
 
     // Check active filters flag
@@ -256,9 +262,9 @@ fun HomeScreen(
         homeUiState.currentPage = 1
     }
 
-    // Filter & Sort Items (assigned & accessible always shown first)
+    // Filter & Sort Items (assigned & accessible always shown first for non-subscribed roles)
     val filteredContent = remember(
-        allContent, search, sort, selectedType, selectedGenre,
+        permittedContentList, search, sort, selectedType, selectedGenre,
         selectedLanguage, selectedQuality, selectedYear,
         selectedOttPlatform, selectedResolution, userProfile
     ) {
@@ -267,7 +273,7 @@ fun HomeScreen(
         val langName = languages.find { it.id == selectedLanguage }?.name?.lowercase() ?: selectedLanguage.lowercase()
         val qualityName = qualities.find { it.id == selectedQuality }?.name?.lowercase() ?: selectedQuality.lowercase()
 
-        var result = allContent.filter { item ->
+        var result = permittedContentList.filter { item ->
             // Type filter
             if (selectedType.isNotBlank() && item.type != selectedType) return@filter false
 
@@ -349,7 +355,7 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
 
     // Trending Collection matching web Home.tsx
-    val trendingCollection = remember(collections, allContent) {
+    val trendingCollection = remember(collections, permittedContentList) {
         val found = collections.find { c ->
             (c.id == "71aWpZf98jb7zG6gtmgwG0" ||
              c.id == "7R6Mc6ofAVfe5XSK3PMR" ||
@@ -360,7 +366,7 @@ fun HomeScreen(
         }
         if (found != null) return@remember found.copy(description = "")
 
-        val topIds = allContent.take(20).map { it.id }
+        val topIds = permittedContentList.take(20).map { it.id }
         if (topIds.size >= 2) {
             CollectionItem(
                 id = "scroll_trending",
@@ -373,7 +379,7 @@ fun HomeScreen(
     }
 
     // Newly Added Collection matching web Home.tsx
-    val newlyAddedCollection = remember(collections, allContent) {
+    val newlyAddedCollection = remember(collections, permittedContentList) {
         val found = collections.find { c ->
             (c.id == "99gpp9l0t5nhv" ||
              c.id == "aWpZf98jb7zG6gtmgwG0" ||
@@ -383,7 +389,7 @@ fun HomeScreen(
         }
         if (found != null) return@remember found.copy(description = "")
 
-        val latestSorted = allContent.sortedByDescending { it.order }
+        val latestSorted = permittedContentList.sortedByDescending { it.order }
             .take(20)
             .map { it.id }
         if (latestSorted.size >= 2) {
@@ -637,7 +643,7 @@ fun HomeScreen(
 
             // 4. Pending / Expired Account Alerts (delayed so freshly signed-in users never see transient status flashes)
             if (showAccountStatusAlert && !isProfileSyncing && userProfile != null && !userProfile.isGuest) {
-            if (userProfile.status == "pending") {
+            if (effectiveUserStatus == "pending") {
                 item(key = "home_pending_alert", contentType = "alert") {
                     Surface(
                         color = Color(0xFFD97706).copy(alpha = 0.15f),
@@ -668,7 +674,7 @@ fun HomeScreen(
                         }
                     }
                 }
-            } else if (userProfile.status == "expired") {
+            } else if (effectiveUserStatus == "expired") {
                 item(key = "home_expired_alert", contentType = "alert") {
                     Surface(
                         color = Color(0xFFDC2626).copy(alpha = 0.15f),

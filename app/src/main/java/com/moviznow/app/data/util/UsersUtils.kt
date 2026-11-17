@@ -15,8 +15,10 @@ object UsersUtils {
     )
 
     fun isUserExpired(expiryDate: String?): Boolean {
-        if (expiryDate.isNullOrBlank() || expiryDate == "Lifetime" || expiryDate == "null") return false
-        val cleanDateStr = expiryDate.split("T")[0]
+        if (expiryDate.isNullOrBlank()) return false
+        val trimmed = expiryDate.trim()
+        if (trimmed.equals("lifetime", ignoreCase = true) || trimmed.equals("null", ignoreCase = true)) return false
+        val cleanDateStr = trimmed.split("T")[0]
         val parts = cleanDateStr.split("-")
         if (parts.size != 3) return false
 
@@ -24,7 +26,7 @@ object UsersUtils {
         val month = parts[1].toIntOrNull()?.minus(1) ?: return false
         val day = parts[2].toIntOrNull() ?: return false
 
-        val isMidnightBoundary = expiryDate.contains("T00:00:00") && !expiryDate.contains("23:59")
+        val isMidnightBoundary = trimmed.contains("T00:00:00") && !trimmed.contains("23:59")
         val boundaryDay = if (isMidnightBoundary) day - 1 else day
 
         // PKT is UTC+5. 11:59:59 PM PKT = 19:00:00 UTC boundary.
@@ -61,47 +63,48 @@ object UsersUtils {
             return profile.copy(role = "admin", status = "active", expiryDate = profile.expiryDate ?: "Lifetime")
         }
 
-        if (profile.role.isBlank()) {
-            profile = profile.copy(role = "user")
-        }
+        val normalizedRole = profile.role.lowercase().trim().ifBlank { "user" }
+        var normalizedStatus = profile.status.lowercase().trim()
+        val trimmedExpiry = profile.expiryDate?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        profile = profile.copy(role = normalizedRole, status = normalizedStatus, expiryDate = trimmedExpiry)
 
-        if (profile.status == "deleted") {
+        if (normalizedStatus == "deleted") {
             return profile
         }
 
-        val roleLower = profile.role.lowercase().trim()
-        if (roleLower == "owner" || roleLower == "admin") {
-            return profile.copy(status = "active", expiryDate = profile.expiryDate ?: "Lifetime")
+        if (normalizedRole == "owner" || normalizedRole == "admin") {
+            return profile.copy(status = "active", expiryDate = trimmedExpiry ?: "Lifetime")
         }
 
-        if (profile.status.isBlank() || profile.status == "null") {
-            if (!profile.expiryDate.isNullOrBlank() && (profile.expiryDate == "Lifetime" || !isUserExpired(profile.expiryDate))) {
-                profile = profile.copy(status = "active")
+        if (normalizedStatus.isBlank() || normalizedStatus == "null") {
+            normalizedStatus = if (!trimmedExpiry.isNullOrBlank() && (trimmedExpiry.equals("lifetime", ignoreCase = true) || !isUserExpired(trimmedExpiry))) {
+                "active"
             } else {
-                profile = profile.copy(status = "pending")
+                "pending"
             }
+            profile = profile.copy(status = normalizedStatus)
         }
 
-        if (profile.expiryDate == "Lifetime") {
-            if (profile.status != "suspended") {
+        if (trimmedExpiry != null && trimmedExpiry.equals("lifetime", ignoreCase = true)) {
+            if (normalizedStatus != "suspended") {
                 return profile.copy(status = "active", expiryDate = "Lifetime")
             }
             return profile
         }
 
-        if (profile.expiryDate.isNullOrBlank() || profile.expiryDate == "null") {
-            if (profile.status != "suspended" && profile.status != "pending") {
+        if (trimmedExpiry == null) {
+            if (normalizedStatus != "suspended" && normalizedStatus != "pending") {
                 return profile.copy(status = "pending", expiryDate = null)
             }
             return profile.copy(expiryDate = null)
         }
 
-        if (isUserExpired(profile.expiryDate)) {
-            if (profile.status != "suspended") {
+        if (isUserExpired(trimmedExpiry)) {
+            if (normalizedStatus != "suspended") {
                 return profile.copy(status = "expired")
             }
         } else {
-            if (profile.status != "suspended" && profile.status != "pending") {
+            if (normalizedStatus != "suspended" && normalizedStatus != "pending") {
                 return profile.copy(status = "active")
             }
         }

@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
@@ -89,6 +91,9 @@ fun SeasonProgressCard(
     onTelegramEpisode: (Int, EpisodeItem, StreamLink) -> Unit = onPlayEpisode,
     onPlaySeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
     onDownloadSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onDownloadSeasonZip: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onPlaySeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onDownloadSeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = null,
     onTelegramSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
     isSeasonAccessible: (SeasonItem) -> Boolean = { true },
     onNavigateToCart: (() -> Unit)? = null,
@@ -113,11 +118,19 @@ fun SeasonProgressCard(
         }
     }
 
+    fun seasonHasLinks(s: SeasonItem): Boolean {
+        return s.seasonZipLinks.any { it.url.isNotBlank() } ||
+            s.seasonMkvLinks.any { it.url.isNotBlank() } ||
+            s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+    }
+
     var selectedSeasonNumber by remember(content.id) {
         val lastEp = com.moviznow.app.data.util.PlaybackProgressStore.getLastSeriesEpisode(context, content.id)
         val initial = lastEp?.seasonNumber?.takeIf { sNum ->
             sortedSeasons.any { it.seasonNumber == sNum && isSeasonAccessible(it) }
-        } ?: sortedSeasons.firstOrNull { isSeasonAccessible(it) }?.seasonNumber
+        } ?: sortedSeasons.firstOrNull { isSeasonAccessible(it) && seasonHasLinks(it) }?.seasonNumber
+            ?: sortedSeasons.firstOrNull { isSeasonAccessible(it) }?.seasonNumber
+            ?: sortedSeasons.firstOrNull { seasonHasLinks(it) }?.seasonNumber
             ?: sortedSeasons.first().seasonNumber
         mutableIntStateOf(initial)
     }
@@ -126,7 +139,8 @@ fun SeasonProgressCard(
     LaunchedEffect(content.id, accessibleSeasonKey) {
         val currentIsAccessible = sortedSeasons.any { it.seasonNumber == selectedSeasonNumber && isSeasonAccessible(it) }
         if (!currentIsAccessible) {
-            val firstAccessible = sortedSeasons.firstOrNull { isSeasonAccessible(it) }
+            val firstAccessible = sortedSeasons.firstOrNull { isSeasonAccessible(it) && seasonHasLinks(it) }
+                ?: sortedSeasons.firstOrNull { isSeasonAccessible(it) }
             if (firstAccessible != null) {
                 val lastEp = com.moviznow.app.data.util.PlaybackProgressStore.getLastSeriesEpisode(context, content.id)
                 val preferred = lastEp?.seasonNumber?.takeIf { sNum ->
@@ -423,31 +437,98 @@ fun SeasonProgressCard(
                 }
             }
 
-            // 4. Full Season Zip & Full Season MKV Links (Matching web MovieDetails.tsx lines 4369-4572)
-            val allSeasonPackLinks = remember(currentSeason.seasonZipLinks, currentSeason.seasonMkvLinks) {
-                val zips = sortStreamLinksBySize(currentSeason.seasonZipLinks.filter { it.url.isNotBlank() }).map {
+            // 4. Full Season Zip & Full Season MKV Links (Separated sections matching web MovieDetails.tsx)
+            val seasonZipLinks = remember(currentSeason.seasonZipLinks) {
+                sortStreamLinksBySize(currentSeason.seasonZipLinks.filter { it.url.isNotBlank() }).map {
                     if (it.name.isBlank() || it.name == "Standard") it.copy(name = "Full Season Zip") else it
                 }
-                val mkvs = sortStreamLinksBySize(currentSeason.seasonMkvLinks.filter { it.url.isNotBlank() }).map {
+            }
+            val seasonMkvLinks = remember(currentSeason.seasonMkvLinks) {
+                sortStreamLinksBySize(currentSeason.seasonMkvLinks.filter { it.url.isNotBlank() }).map {
                     if (it.name.isBlank() || it.name == "Standard") it.copy(name = "Full Season MKV") else it
                 }
-                zips + mkvs
             }
 
-            if (allSeasonPackLinks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
+            if (seasonZipLinks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Inventory2,
+                        contentDescription = null,
+                        tint = onSurfaceVariantColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "FULL SEASON ZIP",
+                        color = onSurfaceVariantColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.8.sp
+                    )
+                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    allSeasonPackLinks.forEach { packLink ->
-                        val linkKey = "season_${currentSeason.seasonNumber}_${packLink.id}"
+                    seasonZipLinks.forEach { packLink ->
+                        val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
                         StreamLinkActionCard(
                             link = packLink,
                             isLocked = !seasonAccessible,
                             isExtracting = extractingLinkId == linkKey,
-                            onPlay = { onPlaySeasonPack?.invoke(currentSeason, packLink) },
-                            onDownload = { onDownloadSeasonPack?.invoke(currentSeason, packLink) },
+                            showPlayButton = false,
+                            onPlay = {},
+                            onDownload = {
+                                (onDownloadSeasonZip ?: onDownloadSeasonPack)?.invoke(currentSeason, packLink)
+                            },
+                            onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
+                        )
+                    }
+                }
+            }
+
+            if (seasonMkvLinks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Movie,
+                        contentDescription = null,
+                        tint = Color(0xFF10B981),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "FULL SEASON MKV",
+                        color = Color(0xFF10B981),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    seasonMkvLinks.forEach { packLink ->
+                        val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                        StreamLinkActionCard(
+                            link = packLink,
+                            isLocked = !seasonAccessible,
+                            isExtracting = extractingLinkId == linkKey,
+                            showPlayButton = true,
+                            onPlay = {
+                                (onPlaySeasonMkv ?: onPlaySeasonPack)?.invoke(currentSeason, packLink)
+                            },
+                            onDownload = {
+                                (onDownloadSeasonMkv ?: onDownloadSeasonPack)?.invoke(currentSeason, packLink)
+                            },
                             onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
                         )
                     }
@@ -589,10 +670,9 @@ fun SeasonProgressCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 6. Episodes List or Upcoming Season Card
-            if (currentSeason.episodes.isEmpty()) {
+            // 6. Episodes List or Upcoming Season Card (Matching web MovieDetails.tsx line 4748)
+            if (currentSeason.episodes.isEmpty() && seasonZipLinks.isEmpty() && seasonMkvLinks.isEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -663,7 +743,8 @@ fun SeasonProgressCard(
                         }
                     }
                 }
-            } else {
+            } else if (currentSeason.episodes.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1019,6 +1100,7 @@ fun StreamLinkActionCard(
     link: StreamLink,
     isLocked: Boolean,
     isExtracting: Boolean = false,
+    showPlayButton: Boolean = true,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onTelegram: () -> Unit
@@ -1107,42 +1189,44 @@ fun StreamLinkActionCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Play Button
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(playBrush)
-                        .then(
-                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                            else Modifier
-                        )
-                        .clickable(enabled = !isExtracting) { onPlay() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isExtracting) {
-                            CircularProgressIndicator(
-                                color = Color.Black,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp)
+                // Play Button (hidden for ZIP files)
+                if (showPlayButton) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(playBrush)
+                            .then(
+                                if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                                else Modifier
                             )
-                        } else {
-                            Icon(
-                                imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.PlayArrow,
-                                contentDescription = "Play",
-                                tint = if (isLocked) Color(0xFFEF4444) else Color.Black,
-                                modifier = Modifier.size(15.dp)
+                            .clickable(enabled = !isExtracting) { onPlay() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isExtracting) {
+                                CircularProgressIndicator(
+                                    color = Color.Black,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.PlayArrow,
+                                    contentDescription = "Play",
+                                    tint = if (isLocked) Color(0xFFEF4444) else Color.Black,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isLocked) "Locked" else "Play",
+                                color = if (isLocked) Color(0xFFEF4444) else Color.Black,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isLocked) "Locked" else "Play",
-                            color = if (isLocked) Color(0xFFEF4444) else Color.Black,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Black
-                        )
                     }
                 }
 

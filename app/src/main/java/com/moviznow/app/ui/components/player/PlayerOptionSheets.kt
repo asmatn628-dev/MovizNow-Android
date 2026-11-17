@@ -438,7 +438,7 @@ fun PlayerPopupOverlay(
                                         SectionHeaderLabel("AVAILABLE QUALITIES (PROGRESS SAVED)")
                                     }
                                     items(qualityOptions, key = { "${it.id}_${it.rawUrl}" }) { opt ->
-                                        val isChosen = opt.id == selectedLinkId ||
+                                        val isChosen = (opt.id.isNotBlank() && opt.id == selectedLinkId) ||
                                             opt.resolvedUrl == activeUrl ||
                                             opt.candidates.any { it.url == activeUrl }
                                         OptionChoiceRow(

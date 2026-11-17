@@ -487,6 +487,44 @@ class FirestoreRepository(private val context: Context) {
             res
         }
 
+        fun parseExpiryDateValue(raw: Any?): String? {
+            return when (raw) {
+                null -> null
+                is String -> raw.trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                is com.google.firebase.Timestamp -> {
+                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }
+                    sdf.format(raw.toDate())
+                }
+                is java.util.Date -> {
+                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }
+                    sdf.format(raw)
+                }
+                is Number -> {
+                    val ms = raw.toLong().let { if (it < 10_000_000_000L) it * 1000L else it }
+                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }
+                    sdf.format(java.util.Date(ms))
+                }
+                is Map<*, *> -> {
+                    val secs = (raw["seconds"] as? Number)?.toLong() ?: (raw["_seconds"] as? Number)?.toLong()
+                    if (secs != null) {
+                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }
+                        sdf.format(java.util.Date(secs * 1000L))
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            }
+        }
+
         return UserProfile(
             uid = uid,
             email = (data["email"] as? String).orEmpty(),
@@ -503,9 +541,9 @@ class FirestoreRepository(private val context: Context) {
             fcmToken = data["fcmToken"] as? String,
             lastNotificationCheck = data["lastNotificationCheck"] as? String,
             notificationPreferences = notifPrefs,
-            role = (data["role"] as? String) ?: "user",
-            status = (data["status"] as? String) ?: "active",
-            expiryDate = data["expiryDate"] as? String,
+            role = (data["role"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT)?.ifBlank { "user" } ?: "user",
+            status = (data["status"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT)?.ifBlank { "active" } ?: "active",
+            expiryDate = parseExpiryDateValue(data["expiryDate"]),
             assignedContent = when (val rawAssigned = data["assignedContent"]) {
                 is List<*> -> rawAssigned.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotBlank) }
                 is String -> {

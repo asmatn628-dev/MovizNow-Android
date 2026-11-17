@@ -36,6 +36,7 @@ fun MembershipReminderBanner(
     userProfile: UserProfile?,
     currentRoute: String,
     isProfileSyncing: Boolean = false,
+    hasBottomNavBar: Boolean = false,
     onNavigateToTopUp: (planId: String) -> Unit,
     onNavigateToMembership: () -> Unit,
     languageManager: LanguageManager,
@@ -43,22 +44,23 @@ fun MembershipReminderBanner(
 ) {
     if (userProfile == null || userProfile.isGuest || isProfileSyncing) return
 
-    val role = userProfile.role.lowercase()
+    val role = userProfile.role.lowercase().trim()
     val isStaff = RoleUtils.STAFF_ROLES.contains(role)
     if (isStaff) return
 
+    val resolvedStatus = userProfile.effectiveStatus.lowercase().trim()
     val isRoleMember = role == "vip" || role == "basic" || role == "trial"
-    val isStatusActive = userProfile.status == "active"
+    val isStatusActive = resolvedStatus == "active"
     val isExpiredByDate = userProfile.isExpired
     val hasActiveMembership = isRoleMember && isStatusActive && !isExpiredByDate
 
     if (hasActiveMembership) return
 
     val isTrial = role == "trial" || userProfile.trialActivated
-    val isExpired = userProfile.status == "expired" || isExpiredByDate
+    val isExpired = resolvedStatus == "expired" || isExpiredByDate
     val isTrialExpired = isTrial && isExpired
     val isMembershipExpired = !isTrial && isExpired
-    val isPending = userProfile.status == "pending"
+    val isPending = resolvedStatus == "pending"
 
     val currentLang by languageManager.currentLanguage.collectAsState()
     fun t(key: String): String = languageManager.getString(key)
@@ -71,7 +73,7 @@ fun MembershipReminderBanner(
     val isExcludedRoute = currentRoute in listOf("membership", "top_up", "login", "admin", "admin_content", "admin_users")
 
     // Delay showing the floating pill and modal popup until profile sync finishes + settle delay
-    LaunchedEffect(userProfile.uid, userProfile.role, userProfile.status, isProfileSyncing, isExcludedRoute, hasDismissedInSession) {
+    LaunchedEffect(userProfile.uid, userProfile.role, resolvedStatus, isProfileSyncing, isExcludedRoute, hasDismissedInSession) {
         if (isProfileSyncing || isExcludedRoute) {
             isPillReady = false
             return@LaunchedEffect
@@ -95,7 +97,8 @@ fun MembershipReminderBanner(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .padding(bottom = 12.dp, end = 16.dp),
+                .navigationBarsPadding()
+                .padding(bottom = if (hasBottomNavBar) 92.dp else 16.dp, end = 16.dp),
             contentAlignment = Alignment.BottomEnd
         ) {
             Surface(

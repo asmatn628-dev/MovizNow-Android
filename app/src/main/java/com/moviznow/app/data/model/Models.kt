@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonElement
 data class ContentItem(
     val id: String,
     val chunkId: String = "",
-    val type: String = if (chunkId.startsWith("series")) "series" else "movie",
+    val type: String = if (chunkId.removePrefix("content_chunk_").startsWith("series", ignoreCase = true) || chunkId.contains("series", ignoreCase = true)) "series" else "movie",
     val title: String = "",
     val secondTitle: String = "",
     val description: String = "",
@@ -176,13 +176,19 @@ data class UserProfile(
         get() = com.moviznow.app.util.RoleUtils.getEffectiveStatus(this)
 
     val isExpired: Boolean
-        get() = com.moviznow.app.util.RoleUtils.isUserExpired(expiryDate, role)
+        get() = com.moviznow.app.util.RoleUtils.isUserExpired(expiryDate, role, email)
 
     val isVip: Boolean
-        get() = (role == "vip" || role == "owner" || role == "admin") && effectiveStatus == "active"
+        get() {
+            val cleanRole = role.lowercase().trim()
+            return (cleanRole == "vip" || cleanRole == "owner" || cleanRole == "admin") && effectiveStatus == "active"
+        }
 
     val isSubscribed: Boolean
-        get() = (role == "vip" || role == "basic" || role == "owner" || role == "admin") && effectiveStatus == "active"
+        get() {
+            val cleanRole = role.lowercase().trim()
+            return (cleanRole == "vip" || cleanRole == "basic" || cleanRole == "owner" || cleanRole == "admin") && effectiveStatus == "active"
+        }
 }
 
 @Serializable
@@ -289,7 +295,8 @@ data class InAppPlaybackSession(
     val selectedQualityLabel: String = "",
     val qualityOptions: List<PlayerQualityOption> = emptyList(),
     val candidates: List<CandidateLink> = emptyList(),
-    val accessibleSeasonNumbers: Set<Int>? = null
+    val accessibleSeasonNumbers: Set<Int>? = null,
+    val isFullSeasonMkv: Boolean = false
 )
 
 

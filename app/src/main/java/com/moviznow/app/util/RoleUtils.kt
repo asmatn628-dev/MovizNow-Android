@@ -1,7 +1,7 @@
 package com.moviznow.app.util
 
-import com.google.firebase.auth.FirebaseAuth
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.util.UsersUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -10,28 +10,27 @@ import java.util.TimeZone
 object RoleUtils {
 
     /**
-     * Checks if a user is a guest (unauthenticated or marked as guest).
+     * Checks if a user is a guest (null profile, blank uid, or explicitly marked as guest).
+     * Never treats signed-in cached/email-session users as guests when FirebaseAuth.currentUser is null.
      */
     fun isGuestUser(profile: UserProfile?): Boolean {
-        val authUser = try {
-            FirebaseAuth.getInstance().currentUser
-        } catch (_: Exception) {
-            null
-        }
-        if (authUser == null) return true
         if (profile == null) return true
         if (profile.uid.isBlank()) return true
-        if (profile.role.equals("guest", ignoreCase = true)) return true
+        if (profile.role.trim().equals("guest", ignoreCase = true)) return true
         return false
     }
 
     /**
-     * Dynamically determines whether the user's membership has expired.
-     * Owners and Admins never expire. Lifetime users never expire.
+     * Dynamically determines whether the user's membership has expired, unified with web UsersContext.isUserExpired.
+     * Owners, whitelisted Admins, and Lifetime users never expire.
      */
-    fun isUserExpired(expiryDate: String?, role: String? = null): Boolean {
+    fun isUserExpired(expiryDate: String?, role: String? = null, email: String? = null): Boolean {
         val cleanRole = role?.lowercase(Locale.ROOT)?.trim().orEmpty()
         if (cleanRole == "owner" || cleanRole == "admin") {
+            return false
+        }
+        val cleanEmail = email?.lowercase(Locale.ROOT)?.trim().orEmpty()
+        if (cleanEmail.isNotEmpty() && UsersUtils.ADMIN_EMAILS.contains(cleanEmail)) {
             return false
         }
 
@@ -40,15 +39,24 @@ object RoleUtils {
         }
 
         val trimmed = expiryDate.trim()
-        if (trimmed.equals("lifetime", ignoreCase = true)) {
+        if (trimmed.equals("lifetime", ignoreCase = true) || trimmed.equals("null", ignoreCase = true)) {
             return false
         }
 
-        val parsedDate = parseDate(trimmed) ?: return false
+        // Standard ISO YYYY-MM-DD / YYYY-MM-DDTHH:mm:ss... uses exact Web PKT (19:00 UTC) boundary
+        if (Regex("""^\d{4}-\d{1,2}-\d{1,2}""").containsMatchIn(trimmed)) {
+            return UsersUtils.isUserExpired(trimmed)
+        }
 
-        // Check if date has passed (compare with end-of-day for calendar dates)
-        val now = System.currentTimeMillis()
-        return now > parsedDate.time
+        // Handle DD-MM-YYYY by normalizing to YYYY-MM-DD for the exact Web PKT boundary
+        val dmyMatch = Regex("""^(\d{1,2})-(\d{1,2})-(\d{4})""").find(trimmed)
+        if (dmyMatch != null) {
+            val (d, m, y) = dmyMatch.destructured
+            return UsersUtils.isUserExpired("$y-${m.padStart(2, '0')}-${d.padStart(2, '0')}")
+        }
+
+        val parsedDate = parseDate(trimmed) ?: return false
+        return System.currentTimeMillis() >= parsedDate.time
     }
 
     /**
@@ -70,7 +78,7 @@ object RoleUtils {
             return "pending"
         }
 
-        if (isUserExpired(profile.expiryDate, profile.role)) {
+        if (isUserExpired(profile.expiryDate, profile.role, profile.email)) {
             return "expired"
         }
 
@@ -128,6 +136,8 @@ object RoleUtils {
 
     private fun parseDate(str: String): Date? {
         val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd'T'HH:mm:ss",
@@ -143,8 +153,6 @@ object RoleUtils {
                 }
                 val d = sdf.parse(str)
                 if (d != null) {
-                    // If it was just a date without time (like yyyy-MM-dd or dd-MM-yyyy),
-                    // allow until 23:59:59 of that day before marking expired
                     if (pattern == "yyyy-MM-dd" || pattern == "dd-MM-yyyy" || pattern == "MM/dd/yyyy") {
                         return Date(d.time + 86400000L - 1000L)
                     }

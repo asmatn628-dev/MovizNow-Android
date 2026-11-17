@@ -454,16 +454,25 @@ private fun InAppPlayerContent(
         }
     }
 
-    // Series episode helpers & next episode lookup
-    val hasSeriesEpisodes = remember(session?.content) {
-        val c = session?.content
-        c != null && c.type.equals("series", ignoreCase = true) && c.seasons.isNotEmpty()
+    // Series episode helpers & next episode lookup (suppressed for Full Season MKV playback)
+    val isFullSeasonMkv = remember(session?.isFullSeasonMkv, session?.seasonNumber, currentEpisode) {
+        session?.isFullSeasonMkv == true || (session?.seasonNumber != null && currentEpisode == null)
     }
-    val nextEpisodePair = remember(session?.content, currentSeasonNumber, currentEpisode, session?.accessibleSeasonNumbers) {
+    val hasSeriesEpisodes = remember(session?.content, isFullSeasonMkv, currentEpisode) {
+        val c = session?.content
+        !isFullSeasonMkv &&
+            currentEpisode != null &&
+            c != null &&
+            c.type.equals("series", ignoreCase = true) &&
+            c.seasons.any { s ->
+                s.episodes.any { ep -> ep.links.any { !it.isSample && it.url.isNotBlank() } }
+            }
+    }
+    val nextEpisodePair = remember(session?.content, isFullSeasonMkv, currentSeasonNumber, currentEpisode, session?.accessibleSeasonNumbers) {
         val c = session?.content
         val sNum = currentSeasonNumber
         val epNum = currentEpisode?.episodeNumber
-        if (c != null && c.type.equals("series", ignoreCase = true) && sNum != null && epNum != null) {
+        if (!isFullSeasonMkv && c != null && c.type.equals("series", ignoreCase = true) && sNum != null && epNum != null) {
             PlaybackProgressStore.resolveNextEpisode(
                 content = c,
                 currentSeasonNumber = sNum,
@@ -560,23 +569,24 @@ private fun InAppPlayerContent(
             currentEpisode = targetEpisode
             currentTitle = newTitle
             currentQualityBadge = resolvedQuality
-            currentSelectedLinkId = chosenLink.id
+            currentSelectedLinkId = chosenLink.id.ifBlank { rawUrl }
             currentCandidates = sortedCandidates
             qualityOptionsState = validEpLinks.map { lk ->
                 val lkRaw = lk.url.trim()
-                val cached = if (lk.id == chosenLink.id && activeResult != null) activeResult
+                val lkStableId = lk.id.ifBlank { lkRaw }
+                val cached = if (lkStableId == currentSelectedLinkId && activeResult != null) activeResult
                 else StreamExtractor.getCachedExtraction(lkRaw)
                 val qn = ContentFormatters.resolvePlaybackQuality(lk.name, contentItem.quality)
                     .ifBlank { lk.name.ifBlank { "Standard" } }
                 val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
                 PlayerQualityOption(
-                    id = lk.id,
+                    id = lkStableId,
                     label = lk.name.ifBlank { qn },
                     qualityName = qn,
                     sizeText = sz,
                     rawUrl = lkRaw,
-                    resolvedUrl = if (lk.id == chosenLink.id) chosenUrl else cached?.directUrl,
-                    candidates = if (lk.id == chosenLink.id) sortedCandidates else cached?.candidates.orEmpty()
+                    resolvedUrl = if (lkStableId == currentSelectedLinkId) chosenUrl else cached?.directUrl,
+                    candidates = if (lkStableId == currentSelectedLinkId) sortedCandidates else cached?.candidates.orEmpty()
                 )
             }
             activePopup = PlayerPopupMode.NONE

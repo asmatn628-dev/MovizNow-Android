@@ -148,7 +148,7 @@ object DirectContentShareManager {
                     }
                 }
 
-                val availableEps = season.episodes.filter { !it.isUpcoming && it.links.any { l -> l.url.isNotBlank() } }
+                val availableEps = season.episodes.filter { it.links.any { l -> l.url.isNotBlank() } }
                 if (availableEps.isNotEmpty()) {
                     sb.append("\n🎬 *Episodes:*\n")
                     for (ep in availableEps) {
@@ -164,7 +164,7 @@ object DirectContentShareManager {
                     }
                 }
 
-                val upcomingEps = season.episodes.filter { it.isUpcoming || it.links.none { l -> l.url.isNotBlank() } }
+                val upcomingEps = season.episodes.filter { it.links.none { l -> l.url.isNotBlank() } }
                 if (upcomingEps.isNotEmpty()) {
                     sb.append("\n🗓️ *Upcoming Schedule:*\n")
                     for (ep in upcomingEps) {

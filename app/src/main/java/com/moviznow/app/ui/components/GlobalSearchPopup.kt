@@ -111,6 +111,7 @@ fun GlobalSearchPopup(
         val qualityName = qualities.find { it.id == selectedQuality }?.name?.lowercase() ?: selectedQuality.lowercase()
 
         var result = allContent.filter { item ->
+            if (!RoleUtils.isContentPermittedForUser(userProfile, item)) return@filter false
             if (selectedType.isNotBlank() && item.type != selectedType) return@filter false
 
             if (q.isNotBlank()) {
