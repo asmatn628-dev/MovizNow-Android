@@ -160,26 +160,20 @@ object RoleUtils {
     }
 
     /**
-     * Priority tier for ordering catalog items (unified with web Home.tsx & CollectionModal.tsx):
-     * - Playable/accessible items appear before locked items (1 vs 0).
-     * - Explicitly assigned items in `assignedContent` only receive an extra boost (2) when
-     *   `profile.role == "selected_content"`. When a user has a subscribed membership
-     *   (or is staff/admin) so all contents are accessible, assigned items share the exact
-     *   same priority (1) as all other playable items and never jump ahead of the catalog sort order.
+     * Priority tier for ordering catalog items:
+     * 2 = Explicitly assigned in assignedContent
+     * 1 = Otherwise playable/accessible for the user
+     * 0 = Locked / restricted
      */
     fun getAccessSortPriority(profile: UserProfile?, content: ContentItem): Int {
-        val role = profile?.role?.lowercase()?.trim() ?: ""
-        if (role == "selected_content" && isContentAssigned(profile, content.id)) {
-            return 2
-        }
+        if (isContentAssigned(profile, content.id)) return 2
         if (canUserStreamContent(profile, content)) return 1
         return 0
     }
 
     /**
-     * Stable-sorts items so accessible items appear before locked items while preserving
-     * the caller's existing sort order within each access tier (matching web Home.tsx & CollectionModal.tsx).
-     * Only `selected_content` role users get an additional sub-tier for `assignedContent` over free items.
+     * Stable-sorts items so assigned and accessible items always appear first everywhere,
+     * while preserving the caller's existing sort order within each access tier.
      */
     fun sortAccessibleFirst(items: List<ContentItem>, profile: UserProfile?): List<ContentItem> {
         if (items.size <= 1) return items
@@ -194,22 +188,16 @@ object RoleUtils {
             role != "selected_content" &&
             profile!!.effectiveStatus.lowercase().trim() == "active"
 
-        // Fast-path: staff/admin can stream all items, so original order is preserved
-        if (isStaffOrAdmin) return items
-
         return items.sortedByDescending { item ->
             val cleanId = item.id.trim()
             val isAssigned = cleanId.isNotBlank() && normalizedAssigned.any { entry ->
                 entry.equals(cleanId, ignoreCase = true) ||
                     entry.startsWith("$cleanId:", ignoreCase = true)
             }
-            val canPlay = item.isFree ||
-                isAssigned ||
-                (isGeneralActiveSubscriber && !item.status.equals("selected_content", ignoreCase = true))
-
             when {
-                role == "selected_content" && isAssigned -> 2
-                canPlay -> 1
+                isAssigned -> 2
+                item.isFree || isStaffOrAdmin -> 1
+                isGeneralActiveSubscriber && !item.status.equals("selected_content", ignoreCase = true) -> 1
                 else -> 0
             }
         }

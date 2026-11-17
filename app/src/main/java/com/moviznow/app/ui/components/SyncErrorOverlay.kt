@@ -1,7 +1,6 @@
 package com.moviznow.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,8 +22,6 @@ import com.moviznow.app.ui.theme.Emerald500
 @Composable
 fun SyncErrorOverlay(
     lastSyncedDate: String,
-    isContentOverdue: Boolean = true,
-    isAppDataOverdue: Boolean = false,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -32,10 +29,6 @@ fun SyncErrorOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF09090B).copy(alpha = 0.95f))
-            .clickable(
-                interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null
-            ) {}
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -79,15 +72,9 @@ fun SyncErrorOverlay(
                     textAlign = TextAlign.Center
                 )
 
-                val overdueDetail = when {
-                    isContentOverdue && isAppDataOverdue -> " Content version and app data were last checked/synced on $lastSyncedDate."
-                    isContentOverdue -> " Content version was last checked on $lastSyncedDate."
-                    isAppDataOverdue -> " App data was last synced on $lastSyncedDate."
-                    else -> " Data was last synced on $lastSyncedDate."
-                }
                 Text(
                     text = "You have been offline for over 30 hours." +
-                            if (lastSyncedDate.isNotBlank()) overdueDetail else "",
+                            if (lastSyncedDate.isNotBlank()) " Data was last synced on $lastSyncedDate." else "",
                     fontSize = 14.sp,
                     color = Color(0xFFA1A1AA),
                     textAlign = TextAlign.Center,

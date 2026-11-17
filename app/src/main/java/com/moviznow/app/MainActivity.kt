@@ -154,10 +154,6 @@ class MainActivity : AppCompatActivity() {
                 val isCatalogLoaded by catalogRepo.isLoaded.collectAsState()
                 val isCatalogSyncing by catalogRepo.isSyncing.collectAsState()
                 val lastCatalogSyncTime by catalogRepo.lastSyncTime.collectAsState()
-                val lastContentCheckTime by catalogRepo.lastContentCheckTime.collectAsState()
-                val lastAppDataSyncTime by com.moviznow.app.data.updater.RefreshAppDataManager.lastSyncOrRefreshTime.collectAsState()
-                val networkMonitor = remember { com.moviznow.app.data.util.NetworkMonitor.getInstance(this@MainActivity) }
-                val isOnline by networkMonitor.isOnline.collectAsState()
                 val userProfile by firestoreRepo.currentUserProfile.collectAsState()
                 val isProfileSyncing by firestoreRepo.isProfileSyncing.collectAsState()
                 val favoritesSet by firestoreRepo.localFavorites.collectAsState()
@@ -485,53 +481,51 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                var isCheckingOnlineContent by remember(activeAuthUid, isOnline) {
-                    mutableStateOf(isOnline && !activeAuthUid.isNullOrBlank())
-                }
-                var currentTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        kotlinx.coroutines.delay(60_000L)
-                        currentTimeMs = System.currentTimeMillis()
-                    }
-                }
-
-                LaunchedEffect(lastContentCheckTime, lastAppDataSyncTime, isOnline) {
-                    currentTimeMs = System.currentTimeMillis()
-                }
-
-                // Immediately load cached catalog & initialize persisted sync timestamp upon login
+                // Immediately load and sync catalog, collections, and reviews from GitHub ONLY after user is logged in or signed up
                 LaunchedEffect(activeAuthUid) {
                     val uid = activeAuthUid
                     if (uid.isNullOrBlank()) return@LaunchedEffect
 
-                    com.moviznow.app.data.updater.RefreshAppDataManager.initLastSyncTime(this@MainActivity, uid)
                     catalogRepo.loadCatalog()
 
+                    // Immediately check & get latest catalog, collections, and reviews from GitHub
                     launch {
                         try {
+                            val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                            if (syncResult.isSuccess && !syncResult.isUpToDate) {
+                                val msg = "Catalog updated!" +
+                                        if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            // Non-blocking background sync
+                        }
+                    }
+
+                    // Refresh Firestore settings, notifications, and user profile
+                    launch {
+                        try {
+                            settingsManager.refreshSettings(force = false)
+                            com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                                context = this@MainActivity,
+                                currentUserUid = uid,
+                                currentProfile = userProfile,
+                                reason = "app_open"
+                            )
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 com.moviznow.app.data.util.AutoMetadataEnricher.runPeriodicCacheCleanup(this@MainActivity)
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            // Non-blocking
+                        }
                     }
                 }
 
-                // Whenever logged in and active internet is available (including reconnects), check content version and refresh app data
-                LaunchedEffect(activeAuthUid, isOnline) {
-                    val uid = activeAuthUid
-                    if (uid.isNullOrBlank() || !isOnline) {
-                        isCheckingOnlineContent = false
-                        return@LaunchedEffect
-                    }
-
-                    isCheckingOnlineContent = true
-                    try {
-                        networkMonitor.recordOnlineIfConnected()
-                        catalogRepo.loadCatalog()
-                        kotlinx.coroutines.coroutineScope {
-                            launch {
+                // Check content_version.json on foreground resume ONLY when logged in
+                DisposableEffect(isUserLoggedIn, isCatalogLoaded) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn && isCatalogLoaded) {
+                            coroutineScope.launch {
                                 try {
                                     val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
                                     if (syncResult.isSuccess && !syncResult.isUpToDate) {
@@ -539,71 +533,8 @@ class MainActivity : AppCompatActivity() {
                                                 if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
                                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                     }
-                                } catch (_: Exception) {
-                                    // Non-blocking background sync
-                                }
-                            }
-                            launch {
-                                try {
-                                    settingsManager.refreshSettings(force = false)
-                                    com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
-                                        context = this@MainActivity,
-                                        currentUserUid = uid,
-                                        currentProfile = userProfile,
-                                        reason = "app_open"
-                                    )
-                                } catch (_: Exception) {
-                                    // Non-blocking
-                                }
-                            }
-                        }
-                    } finally {
-                        currentTimeMs = System.currentTimeMillis()
-                        isCheckingOnlineContent = false
-                    }
-                }
-
-                // Check content_version.json and app data sync on foreground resume ONLY when logged in
-                DisposableEffect(isUserLoggedIn, isCatalogLoaded, isOnline, activeAuthUid) {
-                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
-                            currentTimeMs = System.currentTimeMillis()
-                            if (isUserLoggedIn && isOnline) {
-                                isCheckingOnlineContent = true
-                                networkMonitor.recordOnlineIfConnected()
-                                coroutineScope.launch {
-                                    try {
-                                        kotlinx.coroutines.coroutineScope {
-                                            if (isCatalogLoaded) {
-                                                launch {
-                                                    try {
-                                                        val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
-                                                        if (syncResult.isSuccess && !syncResult.isUpToDate) {
-                                                            val msg = "Catalog updated!" +
-                                                                    if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
-                                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    } catch (_: Exception) {}
-                                                }
-                                            }
-                                            val uid = activeAuthUid
-                                            if (!uid.isNullOrBlank()) {
-                                                launch {
-                                                    try {
-                                                        com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
-                                                            context = this@MainActivity,
-                                                            currentUserUid = uid,
-                                                            currentProfile = userProfile,
-                                                            reason = "app_open"
-                                                        )
-                                                    } catch (_: Exception) {}
-                                                }
-                                            }
-                                        }
-                                    } finally {
-                                        currentTimeMs = System.currentTimeMillis()
-                                        isCheckingOnlineContent = false
-                                    }
+                                } catch (e: Exception) {
+                                    // Non-blocking foreground version check
                                 }
                             }
                         }
@@ -764,6 +695,9 @@ class MainActivity : AppCompatActivity() {
 
                 val lastExportedAtPkt by catalogRepo.lastExportedAtPkt.collectAsState()
                 val lastExportedAt by catalogRepo.lastExportedAt.collectAsState()
+
+                val networkMonitor = remember { com.moviznow.app.data.util.NetworkMonitor.getInstance(this@MainActivity) }
+                val isOnline by networkMonitor.isOnline.collectAsState()
                 val notifications by firestoreRepo.notifications.collectAsState()
 
                 LaunchedEffect(userProfile?.uid) {
@@ -1533,62 +1467,25 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // 30-Hour Offline Sync & Content Check Blocking Overlay
-                        val thirtyHoursMs = 30L * 3600L * 1000L
-                        val isContentCheckOver30Hours = isUserLoggedIn &&
-                            lastContentCheckTime > 0L &&
-                            (currentTimeMs - lastContentCheckTime > thirtyHoursMs)
-                        val isAppDataSyncOver30Hours = isUserLoggedIn &&
-                            lastAppDataSyncTime > 0L &&
-                            (currentTimeMs - lastAppDataSyncTime > thirtyHoursMs)
-                        val isOver30HoursBlocked = (isContentCheckOver30Hours || isAppDataSyncOver30Hours) &&
-                            !isCheckingOnlineContent &&
-                            !isCatalogSyncing &&
-                            !isSyncing
-                        if (isOver30HoursBlocked) {
-                            val blockingTimestamp = listOfNotNull(
-                                lastContentCheckTime.takeIf { isContentCheckOver30Hours && it > 0L },
-                                lastAppDataSyncTime.takeIf { isAppDataSyncOver30Hours && it > 0L }
-                            ).minOrNull() ?: 0L
-                            val lastSyncDateStr = remember(blockingTimestamp) {
-                                if (blockingTimestamp > 0L) {
-                                    val sdf = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault())
-                                    sdf.format(java.util.Date(blockingTimestamp))
-                                } else ""
+                        // 30-Hour Offline Sync Warning Overlay
+                        val isOver30HoursOffline = remember(lastCatalogSyncTime) {
+                            lastCatalogSyncTime > 0 && (System.currentTimeMillis() - lastCatalogSyncTime > 30L * 3600L * 1000L)
+                        }
+                        var dismiss30hWarning by remember { mutableStateOf(false) }
+                        if (isOver30HoursOffline && !dismiss30hWarning) {
+                            val lastSyncDateStr = remember(lastCatalogSyncTime) {
+                                val sdf = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault())
+                                sdf.format(java.util.Date(lastCatalogSyncTime))
                             }
                             SyncErrorOverlay(
                                 lastSyncedDate = lastSyncDateStr,
-                                isContentOverdue = isContentCheckOver30Hours,
-                                isAppDataOverdue = isAppDataSyncOver30Hours,
                                 onRetry = {
                                     coroutineScope.launch {
-                                        isCheckingOnlineContent = true
-                                        try {
-                                            var toastMessage: String? = null
-                                            if (isContentCheckOver30Hours) {
-                                                val res = catalogRepo.checkAndSyncCatalog(force = false)
-                                                toastMessage = res.message
-                                            }
-                                            if (isAppDataSyncOver30Hours && !activeAuthUid.isNullOrBlank()) {
-                                                val appOk = com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
-                                                    context = this@MainActivity,
-                                                    currentUserUid = activeAuthUid,
-                                                    currentProfile = userProfile,
-                                                    reason = "manual"
-                                                )
-                                                if (!appOk && toastMessage.isNullOrBlank()) {
-                                                    toastMessage = "Failed to sync app data. Please check your internet connection."
-                                                } else if (appOk && toastMessage.isNullOrBlank()) {
-                                                    toastMessage = "App data synced successfully"
-                                                }
-                                            }
-                                            currentTimeMs = System.currentTimeMillis()
-                                            if (!toastMessage.isNullOrBlank()) {
-                                                Toast.makeText(this@MainActivity, toastMessage, Toast.LENGTH_SHORT).show()
-                                            }
-                                        } finally {
-                                            isCheckingOnlineContent = false
+                                        val res = catalogRepo.syncCatalogFromRemote()
+                                        if (res.isSuccess) {
+                                            dismiss30hWarning = true
                                         }
+                                        Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
