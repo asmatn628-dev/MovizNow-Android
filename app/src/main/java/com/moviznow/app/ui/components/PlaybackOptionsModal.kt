@@ -55,11 +55,6 @@ fun PlaybackOptionsModal(
     onPlayInApp: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val effectiveIsZip = remember(isZip, linkName, streamUrl) {
-        isZip ||
-            linkName.contains("zip", ignoreCase = true) ||
-            (streamUrl.contains(".zip", ignoreCase = true) && !streamUrl.contains("vcloud.zip", ignoreCase = true))
-    }
 
     // Sort candidates: Pixeldrain first (Server 1), then FSLv2 (Server 2), then FSL (Server 3), then others
     val sortedCandidates = remember(candidates, streamUrl) {
@@ -112,7 +107,7 @@ fun PlaybackOptionsModal(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (effectiveIsZip) "Download Content" else "Play Content",
+                        text = if (isZip) "Download Season Pack" else "Play Content",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = Color.White
@@ -213,8 +208,8 @@ fun PlaybackOptionsModal(
                 }
             }
 
-            if (!effectiveIsZip) {
-                // 1. Primary Play Movie / Episode / Series in MovizNow Player
+            if (!isZip) {
+                // 1. Primary Play Movie / Episode in MovizNow Player
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -237,7 +232,7 @@ fun PlaybackOptionsModal(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = when {
-                                isMkv -> "Play Series"
+                                isMkv -> "Play Full Season"
                                 isSeries -> "Play Episode"
                                 else -> "Play Movie"
                             },
@@ -248,36 +243,36 @@ fun PlaybackOptionsModal(
                     }
                 }
 
-                // 2. Play in Video Player (System Chooser)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Emerald500.copy(alpha = 0.14f))
-                        .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .clickable {
-                            onDismiss()
-                            launchGenericPlayer(context, selectedUrl, title)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.PlayCircleOutline,
-                            contentDescription = null,
-                            tint = Color(0xFF34D399),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Play in Video Player",
-                            color = Color(0xFF34D399),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp
-                        )
-                    }
+            // 2. Play in Video Player (System Chooser)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Emerald500.copy(alpha = 0.14f))
+                    .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        onDismiss()
+                        launchGenericPlayer(context, selectedUrl, title)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.PlayCircleOutline,
+                        contentDescription = null,
+                        tint = Color(0xFF34D399),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Play in Video Player",
+                        color = Color(0xFF34D399),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp
+                    )
                 }
+            }
 
             // 3. MX Player & VLC Player 2-Column Row (Matching web MovieDetails.tsx lines 5212-5234)
             Row(
@@ -460,7 +455,7 @@ fun PlaybackOptionsModal(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Download",
+                        text = if (isZip) "Download Zip" else "Download",
                         color = Color.White,
                         fontWeight = FontWeight.Black,
                         fontSize = 14.sp

@@ -222,9 +222,9 @@ fun HomeScreen(
         set
     }
 
-    // Recently viewed items in chronological order matching web Home.tsx
-    val recentlyViewedItems = remember(recentlyViewedIds, contentMap) {
-        recentlyViewedIds.mapNotNull { contentMap[it] }
+    // Recently viewed items with assigned/accessible first
+    val recentlyViewedItems = remember(recentlyViewedIds, contentMap, userProfile) {
+        RoleUtils.sortAccessibleFirst(recentlyViewedIds.mapNotNull { contentMap[it] }, userProfile)
     }
 
     // Unique Years for dropdown
