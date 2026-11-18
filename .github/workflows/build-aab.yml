@@ -22,13 +22,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK (API 36)
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK Platform 36 & Build-Tools 36.0.0
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          export ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+
+          SDKMANAGER=$(find "$ANDROID_SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER=$(which sdkmanager)
+          fi
+          echo "Using sdkmanager at: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -114,29 +122,29 @@ jobs:
           KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_FILE")
           CERT_INFO=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS")
 
-          cat <<EOF > dist-keystore/KEYSTORE_INSTRUCTIONS.txt
-          ============================================================
-          MOVIZNOW GOOGLE PLAY UPLOAD KEYSTORE DETAILS
-          ============================================================
-          Keystore File : moviznow-upload.jks
-          Key Alias     : $KEY_ALIAS
-          Store Password: $STORE_PASS
-          Key Password  : $KEY_PASS
-
-          IMPORTANT — SAVE THIS KEYSTORE FOR FUTURE UPDATES:
-          To make sure all future GitHub Actions runs sign with this exact same key:
-          1. In your GitHub repo, go to: Settings -> Secrets and variables -> Actions
-          2. Tap "New repository secret"
-          3. Name : UPLOAD_KEYSTORE_BASE64
-          4. Value: (copy the single-line base64 string below)
-
-          $KEYSTORE_B64
-
-          ------------------------------------------------------------
-          CERTIFICATE FINGERPRINTS (Add SHA-1 & SHA-256 to Firebase):
-          ------------------------------------------------------------
-          $CERT_INFO
-          EOF
+          {
+            echo "============================================================"
+            echo "MOVIZNOW GOOGLE PLAY UPLOAD KEYSTORE DETAILS"
+            echo "============================================================"
+            echo "Keystore File : moviznow-upload.jks"
+            echo "Key Alias     : $KEY_ALIAS"
+            echo "Store Password: $STORE_PASS"
+            echo "Key Password  : $KEY_PASS"
+            echo ""
+            echo "IMPORTANT — SAVE THIS KEYSTORE FOR FUTURE UPDATES:"
+            echo "To make sure all future GitHub Actions runs sign with this exact same key:"
+            echo "1. In your GitHub repo, go to: Settings -> Secrets and variables -> Actions"
+            echo "2. Tap 'New repository secret'"
+            echo "3. Name : UPLOAD_KEYSTORE_BASE64"
+            echo "4. Value: (copy the single-line base64 string below)"
+            echo ""
+            echo "$KEYSTORE_B64"
+            echo ""
+            echo "------------------------------------------------------------"
+            echo "CERTIFICATE FINGERPRINTS (Add SHA-1 & SHA-256 to Firebase):"
+            echo "------------------------------------------------------------"
+            echo "$CERT_INFO"
+          } > dist-keystore/KEYSTORE_INSTRUCTIONS.txt
 
       - name: Upload Play Store Signed AAB (Download this for Play Console)
         uses: actions/upload-artifact@v4
