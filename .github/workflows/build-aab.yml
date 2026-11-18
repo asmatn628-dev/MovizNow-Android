@@ -1,15 +1,20 @@
 name: Build Signed Play Store AAB & APK
 
 on:
-  push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
+    inputs:
+      version_code_override:
+        description: 'Optional Mobile versionCode override (leave empty for auto 10000 + run number)'
+        required: false
+        default: ''
+      version_name_override:
+        description: 'Optional Mobile versionName override (leave empty for auto 1.0.<10 + run number>)'
+        required: false
+        default: ''
 
 jobs:
   build-release:
-    name: Build Play Store AAB & APK
+    name: Build Mobile Play Store AAB & APK
     runs-on: ubuntu-latest
 
     steps:
@@ -59,17 +64,28 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Auto-Increment Version Code for Google Play Upgrade
+      - name: Set Mobile Version Code & Version Name
+        env:
+          OVERRIDE_CODE: ${{ github.event.inputs.version_code_override }}
+          OVERRIDE_NAME: ${{ github.event.inputs.version_name_override }}
         run: |
-          NEW_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          NEW_PATCH=$((10 + GITHUB_RUN_NUMBER))
-          NEW_VERSION_NAME="1.0.${NEW_PATCH}"
-          echo "Setting versionCode=$NEW_VERSION_CODE and versionName=$NEW_VERSION_NAME"
+          if [ -n "$OVERRIDE_CODE" ]; then
+            NEW_VERSION_CODE="$OVERRIDE_CODE"
+          else
+            NEW_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+          fi
+          if [ -n "$OVERRIDE_NAME" ]; then
+            NEW_VERSION_NAME="$OVERRIDE_NAME"
+          else
+            NEW_PATCH=$((10 + GITHUB_RUN_NUMBER))
+            NEW_VERSION_NAME="1.0.${NEW_PATCH}"
+          fi
+          echo "Setting Mobile versionCode=$NEW_VERSION_CODE and versionName=$NEW_VERSION_NAME"
           sed -i "s/versionCode = [0-9]\+/versionCode = ${NEW_VERSION_CODE}/" app/build.gradle.kts
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NEW_VERSION_NAME}\"/" app/build.gradle.kts
           grep -E "versionCode|versionName" app/build.gradle.kts
 
-      - name: Build Release AAB and APK
+      - name: Build Mobile Release AAB and APK
         run: |
           gradle :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
 
