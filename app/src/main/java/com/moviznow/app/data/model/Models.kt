@@ -299,23 +299,6 @@ data class InAppPlaybackSession(
     val isFullSeasonMkv: Boolean = false
 )
 
-
-@Serializable
-data class AppUpdateInfo(
-    val latestVersionCode: Int,
-    val latestVersionName: String,
-    val minSupportedVersionCode: Int = 1,
-    val releaseNotes: String = "",
-    val apkUrl: String = "",
-    val catalogUrl: String = "",
-    val catalogUpdatedAt: String = "",
-    val productionBuildDateTime: String = "",
-    val mandatory: Boolean = false
-) {
-    val isUpdateAvailable: Boolean
-        get() = latestVersionCode > com.moviznow.app.BuildConfig.VERSION_CODE
-}
-
 data class CatalogSyncResult(
     val isSuccess: Boolean,
     val itemCount: Int = 0,

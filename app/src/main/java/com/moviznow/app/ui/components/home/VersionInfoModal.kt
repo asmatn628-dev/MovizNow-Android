@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.BuildConfig
-import com.moviznow.app.data.updater.UpdateManager
+import com.moviznow.app.data.repository.RemoteCatalogTransport
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.theme.Emerald400
@@ -39,14 +39,14 @@ fun VersionInfoModal(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val updateManager = remember(context) { UpdateManager(context) }
+    val remoteTransport = remember(context) { RemoteCatalogTransport(context) }
     var buildDateTime by remember {
-        mutableStateOf(updateManager.getCachedProductionBuildDateTime())
+        mutableStateOf(remoteTransport.getCachedProductionBuildDateTime())
     }
 
     LaunchedEffect(isOpen) {
         if (isOpen) {
-            updateManager.fetchProductionBuildDateTime().onSuccess { fetched ->
+            remoteTransport.fetchProductionBuildDateTime().onSuccess { fetched ->
                 if (fetched.isNotBlank()) {
                     buildDateTime = fetched
                 }

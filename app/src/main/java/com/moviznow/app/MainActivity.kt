@@ -165,11 +165,6 @@ class MainActivity : AppCompatActivity() {
                 val qualities by catalogRepo.qualities.collectAsState()
                 val collections by catalogRepo.collections.collectAsState()
 
-                // Update Manager State
-                val updateManager = remember { com.moviznow.app.data.updater.UpdateManager(this@MainActivity) }
-                var pendingUpdateInfo by remember { mutableStateOf<com.moviznow.app.data.model.AppUpdateInfo?>(null) }
-                var isCheckingUpdate by remember { mutableStateOf(false) }
-
                 // Persistent Screen Scroll & UI States (survives navigating to Details and back)
                 val homeUiState = remember { HomeUiState() }
                 val favoritesGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
@@ -465,20 +460,6 @@ class MainActivity : AppCompatActivity() {
                     if (!isUserLoggedIn || !isCatalogLoaded) return@LaunchedEffect
                     pendingDeepLinkFlow.value = null
                     executeDeepLink(event.destination)
-                }
-
-                // Check for app APK updates on launch
-                LaunchedEffect(Unit) {
-                    try {
-                        val updateResult = updateManager.checkForAppUpdate()
-                        updateResult.onSuccess { info ->
-                            if (info != null && info.isUpdateAvailable) {
-                                pendingUpdateInfo = info
-                            }
-                        }
-                    } catch (e: Exception) {
-                        // Silent catch on background check
-                    }
                 }
 
                 // Immediately load and sync catalog, collections, and reviews from GitHub ONLY after user is logged in or signed up
@@ -1005,40 +986,12 @@ class MainActivity : AppCompatActivity() {
                                         onNavigate = { route -> navigateTo(route) },
                                         onSignOut = { firestoreRepo.signOut() },
                                         onLoginClick = { navigateTo("login") },
-                                        onCheckAppUpdate = {
-                                            coroutineScope.launch {
-                                                isCheckingUpdate = true
-                                                val res = updateManager.checkForAppUpdate()
-                                                isCheckingUpdate = false
-                                                res.onSuccess { info ->
-                                                    if (info != null && info.isUpdateAvailable) {
-                                                        pendingUpdateInfo = info
-                                                    } else {
-                                                        Toast.makeText(
-                                                            this@MainActivity,
-                                                            "MovizNow is up to date (v${com.moviznow.app.BuildConfig.VERSION_NAME})",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                }.onFailure { err ->
-                                                    Toast.makeText(
-                                                        this@MainActivity,
-                                                        com.moviznow.app.data.updater.UpdateManager.sanitizeErrorMessage(
-                                                            err,
-                                                            "Unable to reach update server. Please try again."
-                                                        ),
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                            }
-                                        },
                                         onSyncCatalog = {
                                             coroutineScope.launch {
                                                 val syncRes = catalogRepo.syncCatalogFromRemote()
                                                 Toast.makeText(this@MainActivity, syncRes.message, Toast.LENGTH_LONG).show()
                                             }
                                         },
-                                        isCheckingUpdate = isCheckingUpdate,
                                         isSyncingCatalog = isCatalogSyncing,
                                         catalogItemCount = allContent.size,
                                         lastExportedAtPkt = lastExportedAtPkt,
@@ -1064,40 +1017,12 @@ class MainActivity : AppCompatActivity() {
                                         onNavigate = { route -> navigateTo(route) },
                                         onSignOut = { firestoreRepo.signOut() },
                                         onLoginClick = { navigateTo("login") },
-                                        onCheckAppUpdate = {
-                                            coroutineScope.launch {
-                                                isCheckingUpdate = true
-                                                val res = updateManager.checkForAppUpdate()
-                                                isCheckingUpdate = false
-                                                res.onSuccess { info ->
-                                                    if (info != null && info.isUpdateAvailable) {
-                                                        pendingUpdateInfo = info
-                                                    } else {
-                                                        Toast.makeText(
-                                                            this@MainActivity,
-                                                            "MovizNow is up to date (v${com.moviznow.app.BuildConfig.VERSION_NAME})",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                }.onFailure { err ->
-                                                    Toast.makeText(
-                                                        this@MainActivity,
-                                                        com.moviznow.app.data.updater.UpdateManager.sanitizeErrorMessage(
-                                                            err,
-                                                            "Unable to reach update server. Please try again."
-                                                        ),
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                            }
-                                        },
                                         onSyncCatalog = {
                                             coroutineScope.launch {
                                                 val syncRes = catalogRepo.checkAndSyncCatalog(force = true)
                                                 Toast.makeText(this@MainActivity, syncRes.message, Toast.LENGTH_LONG).show()
                                             }
                                         },
-                                        isCheckingUpdate = isCheckingUpdate,
                                         isSyncingCatalog = isCatalogSyncing,
                                         lastCatalogSyncTime = lastCatalogSyncTime,
                                         lastExportedAtPkt = lastExportedAtPkt,
@@ -1409,26 +1334,6 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // App Update Modal Dialog (kept mounted via `visible` so closing animation plays smoothly)
-                        var cachedUpdateInfo by remember { mutableStateOf(pendingUpdateInfo) }
-                        if (pendingUpdateInfo != null) {
-                            cachedUpdateInfo = pendingUpdateInfo
-                        }
-                        val activeUpdateInfo = pendingUpdateInfo ?: cachedUpdateInfo
-                        if (activeUpdateInfo != null) {
-                            AppUpdateDialog(
-                                visible = pendingUpdateInfo != null,
-                                updateInfo = activeUpdateInfo,
-                                onDownloadClick = { apkUrl ->
-                                    updateManager.openDownloadPage(apkUrl)
-                                    if (!activeUpdateInfo.mandatory) {
-                                        pendingUpdateInfo = null
-                                    }
-                                },
-                                onDismiss = { pendingUpdateInfo = null }
-                            )
-                        }
-
                         // User Profile Popup Menu (from Header Avatar Click)
                         if (showUserProfileMenu) {
                             UserProfileMenu(
@@ -1442,7 +1347,7 @@ class MainActivity : AppCompatActivity() {
                                 onChangeThemeMode = { mode -> themeManager.setThemeMode(mode) },
                                 currentLanguage = currentLanguage,
                                 onChangeLanguage = { lang -> languageManager.setLanguage(lang) },
-                                isRefreshingData = isSyncing || isCatalogSyncing || isCheckingUpdate,
+                                isRefreshingData = isSyncing || isCatalogSyncing,
                                 onRefreshAppData = {
                                     coroutineScope.launch {
                                         com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(

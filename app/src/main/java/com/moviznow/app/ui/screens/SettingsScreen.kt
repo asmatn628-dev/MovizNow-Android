@@ -51,9 +51,7 @@ fun SettingsScreen(
     currentLanguage: AppLanguage = AppLanguage.EN,
     onChangeLanguage: (AppLanguage) -> Unit = {},
     appSettings: AppSettings? = null,
-    onCheckAppUpdate: () -> Unit = {},
     onSyncCatalog: () -> Unit = {},
-    isCheckingUpdate: Boolean = false,
     isSyncingCatalog: Boolean = false,
     lastCatalogSyncTime: Long = 0L,
     lastExportedAtPkt: String = "",
@@ -622,13 +620,6 @@ fun SettingsScreen(
                                 AppLanguage.UR -> "اردو (Urdu)"
                             },
                             onClick = { showLanguageDialog = true }
-                        )
-
-                        PreferenceItem(
-                            icon = Icons.Default.SystemUpdate,
-                            title = "Check for App Update",
-                            value = if (isCheckingUpdate) "Checking..." else "v${com.moviznow.app.BuildConfig.VERSION_NAME}",
-                            onClick = onCheckAppUpdate
                         )
 
                         PreferenceItem(

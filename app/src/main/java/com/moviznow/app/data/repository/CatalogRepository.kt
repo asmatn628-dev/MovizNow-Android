@@ -350,10 +350,10 @@ class CatalogRepository(private val context: Context) {
 
         _isSyncing.value = true
         try {
-            val updateManager = com.moviznow.app.data.updater.UpdateManager(context)
+            val remoteTransport = RemoteCatalogTransport(context)
 
             // Step 1: Lightweight uncached version check from GitHub
-            val remoteVersionResult = updateManager.fetchRemoteContentVersion()
+            val remoteVersionResult = remoteTransport.fetchRemoteContentVersion()
             val remoteVersion = remoteVersionResult.getOrNull()
 
             val currentExportedAt = _lastExportedAt.value.ifEmpty {
@@ -389,22 +389,22 @@ class CatalogRepository(private val context: Context) {
             }
 
             // Step 2: Download fresh Catalog, Collections, and Reviews JSON (bypassing GitHub Raw CDN cache)
-            val catalogUrl = remoteVersion?.catalogUrl?.ifEmpty { null } ?: updateManager.getCatalogUrl()
-            val collectionsUrl = remoteVersion?.collectionsUrl?.ifEmpty { null } ?: updateManager.getCollectionsUrl()
-            val reviewsUrl = remoteVersion?.reviewsUrl?.ifEmpty { null } ?: updateManager.getReviewsUrl()
+            val catalogUrl = remoteVersion?.catalogUrl?.ifEmpty { null } ?: remoteTransport.getCatalogUrl()
+            val collectionsUrl = remoteVersion?.collectionsUrl?.ifEmpty { null } ?: remoteTransport.getCollectionsUrl()
+            val reviewsUrl = remoteVersion?.reviewsUrl?.ifEmpty { null } ?: remoteTransport.getReviewsUrl()
 
             val client = okhttp3.OkHttpClient.Builder()
                 .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(35, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
 
-            val catalogBodyResult = com.moviznow.app.data.updater.UpdateManager.fetchFreshUrlBody(client, catalogUrl)
+            val catalogBodyResult = RemoteCatalogTransport.fetchFreshUrlBody(client, catalogUrl)
             val catalogBody = catalogBodyResult.getOrElse { err ->
                 _isSyncing.value = false
                 return@withContext com.moviznow.app.data.model.CatalogSyncResult(
                     false,
                     0,
-                    "Failed to sync from cloud server: ${com.moviznow.app.data.updater.UpdateManager.sanitizeErrorMessage(err, "Network error")}"
+                    "Failed to sync from cloud server: ${RemoteCatalogTransport.sanitizeErrorMessage(err, "Network error")}"
                 )
             }
 
@@ -427,7 +427,7 @@ class CatalogRepository(private val context: Context) {
 
             // Step 3: Download fresh Collections JSON (bypassing GitHub Raw CDN cache)
             try {
-                val collectionsBodyResult = com.moviznow.app.data.updater.UpdateManager.fetchFreshUrlBody(client, collectionsUrl)
+                val collectionsBodyResult = RemoteCatalogTransport.fetchFreshUrlBody(client, collectionsUrl)
                 val collectionsBody = collectionsBodyResult.getOrNull()
                 if (!collectionsBody.isNullOrEmpty()) {
                     val tempCollectionsFile = java.io.File(context.filesDir, "collections_cache.tmp")
@@ -444,7 +444,7 @@ class CatalogRepository(private val context: Context) {
 
             // Step 4: Download fresh Reviews JSON (bypassing GitHub Raw CDN cache)
             try {
-                val reviewsBodyResult = com.moviznow.app.data.updater.UpdateManager.fetchFreshUrlBody(client, reviewsUrl)
+                val reviewsBodyResult = RemoteCatalogTransport.fetchFreshUrlBody(client, reviewsUrl)
                 val reviewsBody = reviewsBodyResult.getOrNull()
                 if (!reviewsBody.isNullOrEmpty()) {
                     val tempReviewsFile = java.io.File(context.filesDir, "reviews_cache.tmp")
@@ -495,7 +495,7 @@ class CatalogRepository(private val context: Context) {
             return@withContext com.moviznow.app.data.model.CatalogSyncResult(
                 false,
                 0,
-                com.moviznow.app.data.updater.UpdateManager.sanitizeErrorMessage(e, "Sync from cloud server failed")
+                RemoteCatalogTransport.sanitizeErrorMessage(e, "Sync from cloud server failed")
             )
         }
     }
@@ -506,8 +506,8 @@ class CatalogRepository(private val context: Context) {
      */
     suspend fun syncCatalogFromRemote(remoteUrl: String? = null): com.moviznow.app.data.model.CatalogSyncResult = withContext(Dispatchers.IO) {
         if (!remoteUrl.isNullOrBlank()) {
-            val updateManager = com.moviznow.app.data.updater.UpdateManager(context)
-            updateManager.setCatalogUrl(remoteUrl)
+            val remoteTransport = RemoteCatalogTransport(context)
+            remoteTransport.setCatalogUrl(remoteUrl)
         }
         checkAndSyncCatalog(force = true)
     }

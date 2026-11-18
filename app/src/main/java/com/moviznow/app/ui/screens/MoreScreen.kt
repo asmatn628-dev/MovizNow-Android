@@ -46,9 +46,7 @@ fun MoreScreen(
     onNavigate: (String) -> Unit,
     onSignOut: () -> Unit,
     onLoginClick: () -> Unit,
-    onCheckAppUpdate: () -> Unit,
     onSyncCatalog: () -> Unit,
-    isCheckingUpdate: Boolean,
     isSyncingCatalog: Boolean,
     catalogItemCount: Int,
     lastExportedAtPkt: String = "",
@@ -283,25 +281,10 @@ fun MoreScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Build ${BuildConfig.VERSION_CODE} · Sideloaded APK",
+                                        text = "Build ${BuildConfig.VERSION_CODE}",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                            }
-
-                            Button(
-                                onClick = onCheckAppUpdate,
-                                enabled = !isCheckingUpdate,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                if (isCheckingUpdate) {
-                                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Text("Check", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
