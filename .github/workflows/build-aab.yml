@@ -1,0 +1,163 @@
+name: Build Signed Play Store AAB & APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-release:
+    name: Build Play Store AAB & APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 36 & Build-Tools 36.0.0
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Prepare Debug Keystore for Initial Gradle Build
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Release AAB and APK
+        run: |
+          gradle :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Sign AAB with Google Play Upload Keystore
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-aab dist-keystore
+
+          AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+          cp "$AAB_SOURCE" dist-aab/MovizNow-release.aab
+
+          KEYSTORE_FILE="dist-keystore/moviznow-upload.jks"
+          STORE_PASS="${UPLOAD_STORE_PASSWORD:-MovizNowPlay2026!}"
+          KEY_ALIAS="${UPLOAD_KEY_ALIAS:-upload}"
+          KEY_PASS="${UPLOAD_KEY_PASSWORD:-MovizNowPlay2026!}"
+
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ]; then
+            echo "Using existing UPLOAD_KEYSTORE_BASE64 from GitHub Secrets..."
+            echo "$UPLOAD_KEYSTORE_BASE64" | tr -d ' \n\r' | base64 -d > "$KEYSTORE_FILE"
+          else
+            echo "Generating new Google Play Upload Keystore (moviznow-upload.jks)..."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$STORE_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keypass "$KEY_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=MovizNow, OU=Mobile, O=MovizNow, L=Lahore, ST=Punjab, C=PK"
+          fi
+
+          # Strip the temporary debug signature from the AAB
+          zip -d dist-aab/MovizNow-release.aab "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" || true
+
+          # Sign the AAB with the Google Play Upload Keystore
+          jarsigner -verbose \
+            -sigalg SHA256withRSA \
+            -digestalg SHA-256 \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass "$STORE_PASS" \
+            -keypass "$KEY_PASS" \
+            dist-aab/MovizNow-release.aab \
+            "$KEY_ALIAS"
+
+          # Verify the signature
+          jarsigner -verify -verbose -certs dist-aab/MovizNow-release.aab
+
+          # Export PEM certificate and SHA fingerprints for Play Console & Firebase
+          keytool -export -rfc \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass "$STORE_PASS" \
+            -alias "$KEY_ALIAS" \
+            -file dist-keystore/upload_certificate.pem
+
+          KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_FILE")
+          CERT_INFO=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS")
+
+          cat <<EOF > dist-keystore/KEYSTORE_INSTRUCTIONS.txt
+          ============================================================
+          MOVIZNOW GOOGLE PLAY UPLOAD KEYSTORE DETAILS
+          ============================================================
+          Keystore File : moviznow-upload.jks
+          Key Alias     : $KEY_ALIAS
+          Store Password: $STORE_PASS
+          Key Password  : $KEY_PASS
+
+          IMPORTANT — SAVE THIS KEYSTORE FOR FUTURE UPDATES:
+          To make sure all future GitHub Actions runs sign with this exact same key:
+          1. In your GitHub repo, go to: Settings -> Secrets and variables -> Actions
+          2. Tap "New repository secret"
+          3. Name : UPLOAD_KEYSTORE_BASE64
+          4. Value: (copy the single-line base64 string below)
+
+          $KEYSTORE_B64
+
+          ------------------------------------------------------------
+          CERTIFICATE FINGERPRINTS (Add SHA-1 & SHA-256 to Firebase):
+          ------------------------------------------------------------
+          $CERT_INFO
+          EOF
+
+      - name: Upload Play Store Signed AAB (Download this for Play Console)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-PlayStore-AAB
+          path: dist-aab/MovizNow-release.aab
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Upload Play Keystore & Certificate Backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-Play-Keystore-Backup
+          path: dist-keystore/*
+          if-no-files-found: error
+          retention-days: 90
