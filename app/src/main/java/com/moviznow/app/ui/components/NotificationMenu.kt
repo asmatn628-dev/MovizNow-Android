@@ -98,7 +98,16 @@ fun NotificationMenu(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
             modifier = Modifier.size(36.dp)
         ) {
-            IconButton(onClick = { handleOpen() }) {
+            IconButton(
+                onClick = { handleOpen() },
+                modifier = Modifier.tvFocusTarget(
+                    label = if (unreadCount > 0) "${t("Notifications")} ($unreadCount unread)" else t("Notifications"),
+                    category = "HEADER",
+                    actionHint = "OK • Open",
+                    shape = CircleShape,
+                    scaleOnFocus = 1.12f
+                )
+            ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Notifications,

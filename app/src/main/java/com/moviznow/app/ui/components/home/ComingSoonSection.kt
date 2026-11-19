@@ -58,6 +58,7 @@ import com.moviznow.app.ui.components.details.OttBadge
 import com.moviznow.app.ui.components.details.PosterLightboxModal
 import com.moviznow.app.ui.components.details.TrailerVideoPopupModal
 import com.moviznow.app.ui.components.getQualityPillColors
+import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -487,7 +488,15 @@ fun ComingSoonSection(
                         }
                         context.startActivity(Intent.createChooser(shareIntent, "Share Coming Soon"))
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier
+                        .size(28.dp)
+                        .tvFocusTarget(
+                            label = "Share Coming Soon",
+                            category = "BUTTON",
+                            actionHint = "OK • Share",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.15f
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Default.Share,
@@ -504,7 +513,15 @@ fun ComingSoonSection(
                             onRefreshTmdb()
                         }
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier
+                        .size(28.dp)
+                        .tvFocusTarget(
+                            label = "Refresh Coming Soon",
+                            category = "ACTION",
+                            actionHint = "OK • Refresh",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.15f
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -524,6 +541,13 @@ fun ComingSoonSection(
                     Box(
                         modifier = Modifier
                             .wrapContentSize()
+                            .tvFocusTarget(
+                                label = "View All Coming Soon ($totalCount)",
+                                category = "COLLECTION",
+                                actionHint = "OK • View All",
+                                shape = pillShape,
+                                scaleOnFocus = 1.08f
+                            )
                             .clip(pillShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant, pillShape)
                             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), pillShape)
@@ -546,6 +570,13 @@ fun ComingSoonSection(
                     onClick = onToggleVisibility,
                     modifier = Modifier
                         .size(28.dp)
+                        .tvFocusTarget(
+                            label = if (isVisible) "Collapse Coming Soon" else "Expand Coming Soon",
+                            category = "BUTTON",
+                            actionHint = if (isVisible) "OK • Hide" else "OK • Show",
+                            shape = RoundedCornerShape(8.dp),
+                            scaleOnFocus = 1.12f
+                        )
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
@@ -576,6 +607,13 @@ fun ComingSoonSection(
                 Box(
                     modifier = Modifier
                         .wrapContentSize()
+                        .tvFocusTarget(
+                            label = "Coming Soon • $label",
+                            category = "TAB",
+                            actionHint = if (selected) "SELECTED" else "OK • Filter",
+                            shape = pillShape,
+                            scaleOnFocus = 1.08f
+                        )
                         .clip(pillShape)
                         .background(
                             if (selected) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant,
@@ -1357,6 +1395,13 @@ private fun TmdbComingSoonCard(
                 }
             }
             .padding(2.dp)
+            .tvFocusTarget(
+                label = item.title,
+                category = if (item.mediaType == "movie") "UPCOMING MOVIE" else "UPCOMING SERIES",
+                actionHint = "OK • Details",
+                shape = ComingSoonInnerShape,
+                scaleOnFocus = 1.04f
+            )
             .clip(ComingSoonInnerShape)
             .clickable { onClick() }
     ) {
@@ -1479,6 +1524,13 @@ private fun TmdbComingSoonCard(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .size(28.dp)
+                        .tvFocusTarget(
+                            label = "Watch Trailer • ${item.title}",
+                            category = "ACTION",
+                            actionHint = "OK • Play",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.18f
+                        )
                         .clip(CircleShape)
                         .background(Color(0xFF10B981).copy(alpha = 0.92f))
                         .clickable { onPlayTrailer() },
@@ -1565,6 +1617,13 @@ private fun ComingSoonViewAllCard(
         modifier = Modifier
             .width(136.dp)
             .height(248.dp)
+            .tvFocusTarget(
+                label = "View All Upcoming ($totalCount)",
+                category = "COLLECTION",
+                actionHint = "OK • View All",
+                shape = RoundedCornerShape(16.dp),
+                scaleOnFocus = 1.04f
+            )
             .clickable { onClick() },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),

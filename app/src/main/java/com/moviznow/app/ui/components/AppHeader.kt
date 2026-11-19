@@ -80,6 +80,13 @@ fun AppHeader(
                         modifier = Modifier
                             .size(36.dp)
                             .padding(end = 4.dp)
+                            .tvFocusTarget(
+                                label = t("Back"),
+                                category = "HEADER",
+                                actionHint = "OK • Back",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -94,6 +101,13 @@ fun AppHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
+                        .tvFocusTarget(
+                            label = "$headerText Home",
+                            category = "HEADER",
+                            actionHint = "OK • Home",
+                            shape = RoundedCornerShape(12.dp),
+                            scaleOnFocus = 1.05f
+                        )
                         .clickable { onNavigate("home") }
                         .padding(vertical = 2.dp, horizontal = 2.dp)
                 ) {
@@ -136,7 +150,16 @@ fun AppHeader(
                     border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
                     modifier = Modifier.size(36.dp)
                 ) {
-                    IconButton(onClick = onSearchClick) {
+                    IconButton(
+                        onClick = onSearchClick,
+                        modifier = Modifier.tvFocusTarget(
+                            label = t("Search and Filters"),
+                            category = "HEADER",
+                            actionHint = "OK • Search",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.12f
+                        )
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = t("Search and Filters"),
@@ -154,7 +177,16 @@ fun AppHeader(
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
                         modifier = Modifier.size(36.dp)
                     ) {
-                        IconButton(onClick = onClearFilters) {
+                        IconButton(
+                            onClick = onClearFilters,
+                            modifier = Modifier.tvFocusTarget(
+                                label = t("Clear Filters"),
+                                category = "HEADER",
+                                actionHint = "OK • Reset",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = t("Clear Filters"),
@@ -186,7 +218,16 @@ fun AppHeader(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
                     modifier = Modifier.size(36.dp)
                 ) {
-                    IconButton(onClick = onCartClick) {
+                    IconButton(
+                        onClick = onCartClick,
+                        modifier = Modifier.tvFocusTarget(
+                            label = if (cartItemCount > 0) "${t("Cart")} ($cartItemCount)" else t("Cart"),
+                            category = "HEADER",
+                            actionHint = "OK • Open",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.12f
+                        )
+                    ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.ShoppingBag,
@@ -224,6 +265,13 @@ fun AppHeader(
                         color = Emerald500,
                         modifier = Modifier
                             .clip(CircleShape)
+                            .tvFocusTarget(
+                                label = t("Login"),
+                                category = "HEADER",
+                                actionHint = "OK • Sign In",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.08f
+                            )
                             .clickable { onLoginClick() }
                     ) {
                         Row(
@@ -248,13 +296,27 @@ fun AppHeader(
                 }
 
                 // User Profile Avatar Menu
+                val profileFocusLabel = if (!isGuest && !userProfile?.displayName.isNullOrBlank()) {
+                    "Profile • ${userProfile?.displayName}"
+                } else {
+                    "Profile & Account Menu"
+                }
                 Surface(
                     shape = CircleShape,
                     color = if (!isGuest) Emerald500.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
                     border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500) else null,
                     modifier = Modifier.size(36.dp)
                 ) {
-                    IconButton(onClick = onProfileClick) {
+                    IconButton(
+                        onClick = onProfileClick,
+                        modifier = Modifier.tvFocusTarget(
+                            label = profileFocusLabel,
+                            category = "HEADER",
+                            actionHint = "OK • Menu",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.12f
+                        )
+                    ) {
                         if (userProfile != null && userProfile.photoUrl.isNotEmpty()) {
                             AsyncImage(
                                 model = userProfile.photoUrl,

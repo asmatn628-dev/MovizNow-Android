@@ -31,6 +31,7 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
 @Composable
@@ -77,7 +78,15 @@ fun WatchLaterScreen(
                 ) {
                     IconButton(
                         onClick = onBackClick,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier
+                            .size(36.dp)
+                            .tvFocusTarget(
+                                label = "Back",
+                                category = "BUTTON",
+                                actionHint = "OK • Back",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -225,7 +234,14 @@ fun WatchLaterScreen(
                                 onClick = onExploreClick,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Browse Catalog",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Browse",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Explore,

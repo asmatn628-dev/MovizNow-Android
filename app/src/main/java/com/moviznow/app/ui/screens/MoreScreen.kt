@@ -30,6 +30,7 @@ import com.moviznow.app.data.context.AppThemeMode
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.util.RoleUtils
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,13 @@ fun MoreScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvFocusTarget(
+                        label = "Account Settings",
+                        category = "MENU",
+                        actionHint = "OK • Open",
+                        shape = RoundedCornerShape(24.dp),
+                        scaleOnFocus = 1.02f
+                    )
                     .clip(RoundedCornerShape(24.dp))
                     .clickable(onClick = onOpenAccountSettings)
             ) {
@@ -337,7 +345,15 @@ fun MoreScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.height(32.dp)
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .tvFocusTarget(
+                                        label = "Sync Movie Catalog",
+                                        category = "ACTION",
+                                        actionHint = "OK • Sync",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.06f
+                                    )
                             ) {
                                 if (isSyncingCatalog) {
                                     CircularProgressIndicator(color = Color.White, modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
@@ -430,6 +446,13 @@ fun MoreScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .tvFocusTarget(
+                            label = "Sign Out",
+                            category = "ACTION",
+                            actionHint = "OK • Sign Out",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.03f
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Default.Logout,
@@ -452,6 +475,13 @@ fun MoreScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .tvFocusTarget(
+                            label = "Sign In / Register",
+                            category = "ACTION",
+                            actionHint = "OK • Sign In",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.03f
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Default.Login,
@@ -676,6 +706,13 @@ private fun HubMenuItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = title,
+                category = "MENU",
+                actionHint = "OK • Open",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),

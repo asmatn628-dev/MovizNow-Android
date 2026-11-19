@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.util.RoleUtils
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -296,6 +297,13 @@ fun UserWelcomeBanner(
                     .align(Alignment.CenterVertically)
                     .size(26.dp)
                     .clip(CircleShape)
+                    .tvFocusTarget(
+                        label = if (isRefreshing) "Refreshing App Data..." else "Refresh App Data",
+                        category = "ACTION",
+                        actionHint = "OK • Sync",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.18f
+                    )
                     .clickable(enabled = !isRefreshing) { onRefresh() }
                     .testTag("welcome_banner_refresh_button")
             ) {

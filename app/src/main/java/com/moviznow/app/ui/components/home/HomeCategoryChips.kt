@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
 
@@ -102,6 +103,13 @@ fun HomeCategoryChips(
                         else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                         RoundedCornerShape(12.dp)
                     )
+                    .tvFocusTarget(
+                        label = if (showCatalogFilters) "Hide Catalog Filters" else "Catalog Filters",
+                        category = "FILTER",
+                        actionHint = if (showCatalogFilters) "OK • Hide" else "OK • Open",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.06f
+                    )
                     .clickable(onClick = onToggleFilters)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
@@ -159,6 +167,13 @@ private fun CategoryPill(
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                         RoundedCornerShape(12.dp)
                     )
+            )
+            .tvFocusTarget(
+                label = if (isSelected) "$label (Active)" else label,
+                category = "TAB",
+                actionHint = if (isSelected) "ACTIVE" else "OK • Select",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.06f
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),

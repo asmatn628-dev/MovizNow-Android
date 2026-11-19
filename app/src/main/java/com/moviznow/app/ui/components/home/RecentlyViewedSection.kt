@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.tvFocusTarget
 
 @Composable
 fun RecentlyViewedSection(
@@ -105,7 +106,15 @@ fun RecentlyViewedSection(
 
             IconButton(
                 onClick = onToggleVisibility,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier
+                    .size(32.dp)
+                    .tvFocusTarget(
+                        label = if (isVisible) "Collapse Recently Viewed" else "Expand Recently Viewed",
+                        category = "ACTION",
+                        actionHint = if (isVisible) "OK • Hide" else "OK • Show",
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        scaleOnFocus = 1.14f
+                    )
             ) {
                 Icon(
                     imageVector = if (isVisible) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,

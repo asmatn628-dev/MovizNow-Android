@@ -21,6 +21,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -61,6 +62,21 @@ data class PendingDeepLinkEvent(
 class MainActivity : AppCompatActivity() {
 
     private val pendingDeepLinkFlow = kotlinx.coroutines.flow.MutableStateFlow<PendingDeepLinkEvent?>(null)
+    private var tvFocusController: TvFocusController? = null
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            tvFocusController?.onDpadKeyEvent(event.keyCode)
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.action == android.view.MotionEvent.ACTION_DOWN) {
+            tvFocusController?.onTouchInteraction()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     private fun dispatchIntentDeepLink(intent: android.content.Intent?) {
         val destination = com.moviznow.app.util.DeepLinkManager.resolveDestinationFromIntent(intent)
@@ -145,6 +161,18 @@ class MainActivity : AppCompatActivity() {
             }
 
             MovizNowTheme(darkTheme = effectiveDark) {
+                val focusController = remember {
+                    TvFocusController(isAndroidTvDevice(this@MainActivity)).also {
+                        tvFocusController = it
+                    }
+                }
+                val tvIndication = remember(focusController) {
+                    TvFocusIndication(focusController)
+                }
+                CompositionLocalProvider(
+                    LocalTvFocusController provides focusController,
+                    LocalIndication provides tvIndication
+                ) {
                 val coroutineScope = rememberCoroutineScope()
                 val credentialManager = remember { CredentialManager.create(this@MainActivity) }
 
@@ -1518,6 +1546,12 @@ class MainActivity : AppCompatActivity() {
                                 languageManager = languageManager
                             )
                         }
+
+                        // Live Android TV / Remote Focus Label HUD (updates on Up/Down/Left/Right across all buttons, cards & tabs)
+                        TvFocusLabelHud(
+                            controller = focusController,
+                            modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                        )
                     }
                     }
 
@@ -1537,6 +1571,7 @@ class MainActivity : AppCompatActivity() {
                         title = playerFuTitle,
                         onClose = { showPlayerFu = false }
                     )
+                }
                 }
             }
         }

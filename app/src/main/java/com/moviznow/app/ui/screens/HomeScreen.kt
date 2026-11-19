@@ -58,6 +58,7 @@ import coil.imageLoader
 import com.moviznow.app.data.repository.TmdbRepository
 import com.moviznow.app.data.repository.TmdbUpcomingItem
 import com.moviznow.app.ui.components.buildPosterImageRequest
+import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1239,7 +1240,15 @@ fun HomeScreen(
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp)
+                            modifier = Modifier
+                                .height(34.dp)
+                                .tvFocusTarget(
+                                    label = "Go to Home (Page 1)",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Go Home",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.06f
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ChevronLeft,
@@ -1256,7 +1265,16 @@ fun HomeScreen(
                     }
 
                     if (hasActiveFilters) {
-                        TextButton(onClick = { clearAllFilters() }) {
+                        TextButton(
+                            onClick = { clearAllFilters() },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Reset Filters",
+                                category = "FILTER",
+                                actionHint = "OK • Reset",
+                                shape = RoundedCornerShape(10.dp),
+                                scaleOnFocus = 1.06f
+                            )
+                        ) {
                             Text("Reset Filters", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
                         }
                     }
@@ -1281,7 +1299,14 @@ fun HomeScreen(
                         Text("Try adjusting your search query or removing filters.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center)
                         Button(
                             onClick = { clearAllFilters() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black)
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Clear All Filters",
+                                category = "FILTER",
+                                actionHint = "OK • Clear",
+                                shape = RoundedCornerShape(20.dp),
+                                scaleOnFocus = 1.06f
+                            )
                         ) {
                             Text("Clear All Filters")
                         }
@@ -1354,7 +1379,14 @@ fun HomeScreen(
                         },
                         enabled = currentPage > 1,
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.tvFocusTarget(
+                            label = "Previous Page (${(currentPage - 1).coerceAtLeast(1)}/$totalPages)",
+                            category = "PAGE",
+                            actionHint = "OK • Prev",
+                            shape = RoundedCornerShape(10.dp),
+                            scaleOnFocus = 1.07f
+                        )
                     ) {
                         Icon(Icons.Default.ChevronLeft, contentDescription = "Previous", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1386,7 +1418,14 @@ fun HomeScreen(
                         enabled = currentPage < totalPages,
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.tvFocusTarget(
+                            label = "Next Page (${(currentPage + 1).coerceAtMost(totalPages)}/$totalPages)",
+                            category = "PAGE",
+                            actionHint = "OK • Next",
+                            shape = RoundedCornerShape(10.dp),
+                            scaleOnFocus = 1.07f
+                        )
                     ) {
                         Text("Next", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1431,15 +1470,25 @@ fun HomeScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Emerald500,
-                    modifier = Modifier.clickable {
-                        val userDetails = if (userProfile != null && !userProfile.isGuest) {
-                            "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
-                        } else ""
-                        val msg = Uri.encode("Hi, I need help with MovizNow.$userDetails")
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")))
-                        } catch (_: Exception) {}
-                    }
+                    modifier = Modifier
+                        .tvFocusTarget(
+                            label = "WhatsApp Support",
+                            category = "LINK",
+                            actionHint = "OK • Open",
+                            shape = RoundedCornerShape(8.dp),
+                            scaleOnFocus = 1.06f
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            val userDetails = if (userProfile != null && !userProfile.isGuest) {
+                                "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
+                            } else ""
+                            val msg = Uri.encode("Hi, I need help with MovizNow.$userDetails")
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")))
+                            } catch (_: Exception) {}
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
 
                 // 2. Join our WhatsApp Channel button + For Updates / For Clips pills
@@ -1447,11 +1496,19 @@ fun HomeScreen(
                     color = Color(0xFF25D366),
                     shape = RoundedCornerShape(50),
                     shadowElevation = 4.dp,
-                    modifier = Modifier.clickable {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")))
-                        } catch (_: Exception) {}
-                    }
+                    modifier = Modifier
+                        .tvFocusTarget(
+                            label = "Join our WhatsApp Channel",
+                            category = "LINK",
+                            actionHint = "OK • Open",
+                            shape = RoundedCornerShape(50),
+                            scaleOnFocus = 1.05f
+                        )
+                        .clickable {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")))
+                            } catch (_: Exception) {}
+                        }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -1481,11 +1538,19 @@ fun HomeScreen(
                         color = Emerald500.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(50),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
-                        modifier = Modifier.clickable {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")))
-                            } catch (_: Exception) {}
-                        }
+                        modifier = Modifier
+                            .tvFocusTarget(
+                                label = "For Updates",
+                                category = "LINK",
+                                actionHint = "OK • Open",
+                                shape = RoundedCornerShape(50),
+                                scaleOnFocus = 1.06f
+                            )
+                            .clickable {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")))
+                                } catch (_: Exception) {}
+                            }
                     ) {
                         Text(
                             text = "For Updates",
@@ -1500,11 +1565,19 @@ fun HomeScreen(
                         color = Color(0xFFA855F7).copy(alpha = 0.14f),
                         shape = RoundedCornerShape(50),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA855F7).copy(alpha = 0.35f)),
-                        modifier = Modifier.clickable {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")))
-                            } catch (_: Exception) {}
-                        }
+                        modifier = Modifier
+                            .tvFocusTarget(
+                                label = "For Clips",
+                                category = "LINK",
+                                actionHint = "OK • Open",
+                                shape = RoundedCornerShape(50),
+                                scaleOnFocus = 1.06f
+                            )
+                            .clickable {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")))
+                                } catch (_: Exception) {}
+                            }
                     ) {
                         Text(
                             text = "For Clips",
@@ -1520,6 +1593,13 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .padding(top = 6.dp)
+                        .tvFocusTarget(
+                            label = "User Reviews ($avgRating ★)",
+                            category = "BUTTON",
+                            actionHint = "OK • Open",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.05f
+                        )
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onNavigateToReviews() }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1583,7 +1663,17 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.clickable { onNavigate(route) }
+                            modifier = Modifier
+                                .tvFocusTarget(
+                                    label = label,
+                                    category = "LINK",
+                                    actionHint = "OK • Open",
+                                    shape = RoundedCornerShape(6.dp),
+                                    scaleOnFocus = 1.08f
+                                )
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onNavigate(route) }
+                                .padding(horizontal = 3.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -1598,7 +1688,15 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.clickable { homeUiState.isVersionModalOpen = true }
+                        modifier = Modifier
+                            .tvFocusTarget(
+                                label = "App Version v${com.moviznow.app.BuildConfig.VERSION_NAME}",
+                                category = "BUTTON",
+                                actionHint = "OK • Info",
+                                shape = RoundedCornerShape(8.dp),
+                                scaleOnFocus = 1.06f
+                            )
+                            .clickable { homeUiState.isVersionModalOpen = true }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),

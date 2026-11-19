@@ -42,7 +42,16 @@ fun AdminButtons(
                 color = Color(0xFFA855F7).copy(alpha = 0.15f),
                 modifier = Modifier.size(36.dp)
             ) {
-                IconButton(onClick = { onNavigate("admin") }) {
+                IconButton(
+                    onClick = { onNavigate("admin") },
+                    modifier = Modifier.tvFocusTarget(
+                        label = "Admin Dashboard",
+                        category = "HEADER",
+                        actionHint = "OK • Open",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.12f
+                    )
+                ) {
                     Icon(
                         imageVector = Icons.Default.Dashboard,
                         contentDescription = "Admin Dashboard",
@@ -59,7 +68,16 @@ fun AdminButtons(
                 color = Color(0xFF3B82F6).copy(alpha = 0.15f),
                 modifier = Modifier.size(36.dp)
             ) {
-                IconButton(onClick = { onNavigate("admin_content") }) {
+                IconButton(
+                    onClick = { onNavigate("admin_content") },
+                    modifier = Modifier.tvFocusTarget(
+                        label = "Content Management",
+                        category = "HEADER",
+                        actionHint = "OK • Open",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.12f
+                    )
+                ) {
                     Icon(
                         imageVector = Icons.Default.Movie,
                         contentDescription = "Content Management",
@@ -76,7 +94,16 @@ fun AdminButtons(
                 color = Color(0xFF0EA5E9).copy(alpha = 0.15f),
                 modifier = Modifier.size(36.dp)
             ) {
-                IconButton(onClick = { onNavigate("admin_users") }) {
+                IconButton(
+                    onClick = { onNavigate("admin_users") },
+                    modifier = Modifier.tvFocusTarget(
+                        label = "User Management",
+                        category = "HEADER",
+                        actionHint = "OK • Open",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.12f
+                    )
+                ) {
                     Icon(
                         imageVector = Icons.Default.People,
                         contentDescription = "User Management",

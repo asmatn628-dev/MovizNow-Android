@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.delay
 
 @Composable
@@ -159,7 +160,15 @@ fun CollectionRow(
                             context.startActivity(Intent.createChooser(sendIntent, "Share $title"))
                         } catch (_: Exception) {}
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier
+                        .size(32.dp)
+                        .tvFocusTarget(
+                            label = "Share $title",
+                            category = "ACTION",
+                            actionHint = "OK • Share",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.14f
+                        )
                 ) {
                     if (isCopied) {
                         Icon(
@@ -180,7 +189,14 @@ fun CollectionRow(
 
                 TextButton(
                     onClick = onViewAllClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.tvFocusTarget(
+                        label = "View All • $title",
+                        category = "BUTTON",
+                        actionHint = "OK • View All",
+                        shape = RoundedCornerShape(10.dp),
+                        scaleOnFocus = 1.06f
+                    )
                 ) {
                     Text(
                         text = "View All",
@@ -199,7 +215,15 @@ fun CollectionRow(
 
                 IconButton(
                     onClick = onToggleVisibility,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier
+                        .size(32.dp)
+                        .tvFocusTarget(
+                            label = if (isVisible) "Collapse $title" else "Expand $title",
+                            category = "ACTION",
+                            actionHint = if (isVisible) "OK • Hide" else "OK • Show",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.14f
+                        )
                 ) {
                     Icon(
                         imageVector = if (isVisible) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -255,6 +279,13 @@ fun CollectionRow(
                                     1.dp,
                                     iconTint.copy(alpha = 0.4f),
                                     RoundedCornerShape(14.dp)
+                                )
+                                .tvFocusTarget(
+                                    label = "View All • $title (${items.size})",
+                                    category = "COLLECTION",
+                                    actionHint = "OK • View All",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.04f
                                 )
                                 .clickable(onClick = onViewAllClick),
                             contentAlignment = Alignment.Center

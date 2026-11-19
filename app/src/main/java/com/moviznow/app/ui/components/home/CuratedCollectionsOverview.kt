@@ -39,6 +39,7 @@ import coil.compose.AsyncImage
 import com.moviznow.app.data.model.CollectionItem
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.ui.components.buildPosterImageRequest
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Zinc800
 
 private val CuratedCardShape = RoundedCornerShape(16.dp)
@@ -111,7 +112,15 @@ fun CuratedCollectionsOverview(
 
             IconButton(
                 onClick = onToggleVisibility,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier
+                    .size(32.dp)
+                    .tvFocusTarget(
+                        label = if (isVisible) "Collapse Curated Collections" else "Expand Curated Collections",
+                        category = "ACTION",
+                        actionHint = if (isVisible) "OK • Hide" else "OK • Show",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.14f
+                    )
             ) {
                 Icon(
                     imageVector = if (isVisible) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -152,6 +161,13 @@ fun CuratedCollectionsOverview(
                             .clip(CuratedCardShape)
                             .background(Zinc800)
                             .border(1.dp, CuratedBorderColor, CuratedCardShape)
+                            .tvFocusTarget(
+                                label = collection.title,
+                                category = "COLLECTION",
+                                actionHint = "OK • Explore",
+                                shape = CuratedCardShape,
+                                scaleOnFocus = 1.04f
+                            )
                             .clickable(onClick = onCardClick)
                     ) {
                         if (posterUrl.isNotEmpty()) {
@@ -223,6 +239,13 @@ fun CuratedCollectionsOverview(
                             modifier = Modifier
                                 .width(100.dp)
                                 .height(220.dp)
+                                .tvFocusTarget(
+                                    label = "All Curated Collections (${collections.size})",
+                                    category = "COLLECTION",
+                                    actionHint = "OK • View All",
+                                    shape = CuratedCardShape,
+                                    scaleOnFocus = 1.04f
+                                )
                                 .clip(CuratedCardShape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                                 .border(1.dp, CuratedBorderColor, CuratedCardShape)
