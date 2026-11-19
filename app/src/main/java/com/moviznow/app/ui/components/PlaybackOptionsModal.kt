@@ -99,39 +99,38 @@ fun PlaybackOptionsModal(
         runCatching { primaryActionFocusRequester.requestFocus() }
     }
 
-    ModalBottomSheet(
+    AnimatedModalDialog(
+        visible = true,
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141418),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) }
-    ) {
-        Column(
+        style = ModalAnimationStyle.CONTAINER,
+        contentAlignment = Alignment.Center
+    ) { animateAndDismiss ->
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF141418),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            tonalElevation = 8.dp,
+            shadowElevation = 20.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .onPreviewKeyEvent { keyEvent ->
-                    val native = keyEvent.nativeKeyEvent
-                    if (native.action == android.view.KeyEvent.ACTION_DOWN) {
-                        tvFocusController.onRemoteKeyEvent(native.keyCode)
-                        if (isKeyboardBackKeyEvent(native) && native.repeatCount == 0) {
-                            onDismiss()
-                            return@onPreviewKeyEvent true
-                        }
-                    } else if (native.action == android.view.KeyEvent.ACTION_UP && isKeyboardBackKeyEvent(native)) {
-                        return@onPreviewKeyEvent true
-                    }
-                    false
-                }
-                .remoteStepScroll(scrollState = sheetScrollState, stepDp = 160.dp)
-                .verticalScroll(sheetScrollState)
-                .padding(horizontal = 20.dp, vertical = 6.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .widthIn(max = 520.dp)
         ) {
-            // Header Row matching web MovieDetails.tsx lines 5147-5166
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .remoteStepScroll(scrollState = sheetScrollState, stepDp = 160.dp)
+                    .verticalScroll(sheetScrollState)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Header Row matching web MovieDetails.tsx lines 5147-5166
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isZip) "Download Season Pack" else "Play Content",
@@ -591,7 +590,8 @@ fun PlaybackOptionsModal(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(4.dp))
+            }
         }
     }
 }

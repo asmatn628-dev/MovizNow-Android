@@ -20,6 +20,7 @@ import com.moviznow.app.data.model.UserProfile
 fun AdminButtons(
     userProfile: UserProfile?,
     onNavigate: (String) -> Unit,
+    isVertical: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (userProfile == null || userProfile.isGuest) return
@@ -31,11 +32,7 @@ fun AdminButtons(
 
     if (!canAccessDashboard && !canAccessContent && !canAccessUsers) return
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier
-    ) {
+    val buttonsContent: @Composable () -> Unit = {
         if (canAccessDashboard) {
             Surface(
                 shape = CircleShape,
@@ -112,6 +109,24 @@ fun AdminButtons(
                     )
                 }
             }
+        }
+    }
+
+    if (isVertical) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = modifier
+        ) {
+            buttonsContent()
+        }
+    } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = modifier
+        ) {
+            buttonsContent()
         }
     }
 }

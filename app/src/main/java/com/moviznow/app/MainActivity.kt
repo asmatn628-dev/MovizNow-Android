@@ -922,101 +922,118 @@ class MainActivity : AppCompatActivity() {
                 val activeSearchState = if (currentRoute == "home") homeUiState else globalSearchUiState
                 val focusManager = LocalFocusManager.current
                 val isOverlayBlockingMain = isSearchActive || showInAppPlayer || showPlayerFu || showUserProfileMenu || showPlaybackOptions
+                val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+                val renderAppHeader: @Composable (Boolean) -> Unit = { verticalHeader ->
+                    if (isUserLoggedIn && currentRoute != "login") {
+                        Box(
+                            modifier = Modifier.focusProperties {
+                                if (isOverlayBlockingMain) {
+                                    canFocus = false
+                                }
+                            }
+                        ) {
+                            AppHeader(
+                                userProfile = userProfile,
+                                notifications = notifications,
+                                onMarkNotificationsRead = {
+                                    coroutineScope.launch { firestoreRepo.markNotificationsAsRead() }
+                                },
+                                onNotificationClick = { notif ->
+                                    coroutineScope.launch {
+                                        when {
+                                            !notif.contentId.isNullOrBlank() -> {
+                                                executeDeepLink(
+                                                    com.moviznow.app.util.DeepLinkDestination.Content(
+                                                        id = notif.contentId,
+                                                        contentType = notif.type
+                                                    )
+                                                )
+                                            }
+                                            !notif.buttonUrl.isNullOrBlank() -> {
+                                                val parsed = com.moviznow.app.util.DeepLinkManager.parseLink(notif.buttonUrl)
+                                                if (parsed != com.moviznow.app.util.DeepLinkDestination.None) {
+                                                    executeDeepLink(parsed)
+                                                }
+                                            }
+                                            notif.type.equals("membership", ignoreCase = true) ||
+                                            notif.type.equals("plans", ignoreCase = true) ||
+                                            notif.type.equals("vip", ignoreCase = true) -> {
+                                                executeDeepLink(com.moviznow.app.util.DeepLinkDestination.Screen("membership"))
+                                            }
+                                            notif.type.equals("trending", ignoreCase = true) ||
+                                            notif.type.equals("newly_added", ignoreCase = true) ||
+                                            notif.type.equals("collections", ignoreCase = true) -> {
+                                                executeDeepLink(com.moviznow.app.util.DeepLinkManager.parseLink(notif.type))
+                                            }
+                                        }
+                                    }
+                                },
+                                onSearchClick = { isSearchActive = !isSearchActive },
+                                isSearchActive = isSearchActive,
+                                hasActiveFilter = activeSearchState.hasActiveFilters,
+                                onClearFilters = {
+                                    activeSearchState.clearAll()
+                                    searchQuery = ""
+                                },
+                                onProfileClick = { showUserProfileMenu = true },
+                                onNavigate = { route ->
+                                    isSearchActive = false
+                                    navigateTo(route)
+                                },
+                                onLoginClick = {
+                                    isSearchActive = false
+                                    navigateTo("login")
+                                },
+                                cartItemCount = 0,
+                                onCartClick = {
+                                    isSearchActive = false
+                                    navigateTo("cart")
+                                },
+                                showBackButton = navigationBackStack.size > 1 || (currentRoute == "details" && detailsContentStack.size > 1),
+                                onBackClick = {
+                                    if (isSearchActive) {
+                                        isSearchActive = false
+                                    } else {
+                                        navigateBack()
+                                    }
+                                },
+                                isDarkTheme = effectiveDark,
+                                onToggleTheme = {
+                                    val nextMode = if (effectiveDark) com.moviznow.app.data.context.AppThemeMode.LIGHT else com.moviznow.app.data.context.AppThemeMode.DARK
+                                    themeManager.setThemeMode(nextMode)
+                                },
+                                languageManager = languageManager,
+                                headerText = appSettings.headerText.ifEmpty { "MovizNow" },
+                                isVertical = verticalHeader
+                            )
+                        }
+                    }
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
                     topBar = {
-                        if (isUserLoggedIn && currentRoute != "login") {
-                            Column(
-                                modifier = Modifier.focusProperties {
-                                    if (isOverlayBlockingMain) {
-                                        canFocus = false
-                                    }
-                                }
-                            ) {
-                                AppHeader(
-                                    userProfile = userProfile,
-                                    notifications = notifications,
-                                    onMarkNotificationsRead = {
-                                        coroutineScope.launch { firestoreRepo.markNotificationsAsRead() }
-                                    },
-                                    onNotificationClick = { notif ->
-                                        coroutineScope.launch {
-                                            when {
-                                                !notif.contentId.isNullOrBlank() -> {
-                                                    executeDeepLink(
-                                                        com.moviznow.app.util.DeepLinkDestination.Content(
-                                                            id = notif.contentId,
-                                                            contentType = notif.type
-                                                        )
-                                                    )
-                                                }
-                                                !notif.buttonUrl.isNullOrBlank() -> {
-                                                    val parsed = com.moviznow.app.util.DeepLinkManager.parseLink(notif.buttonUrl)
-                                                    if (parsed != com.moviznow.app.util.DeepLinkDestination.None) {
-                                                        executeDeepLink(parsed)
-                                                    }
-                                                }
-                                                notif.type.equals("membership", ignoreCase = true) ||
-                                                notif.type.equals("plans", ignoreCase = true) ||
-                                                notif.type.equals("vip", ignoreCase = true) -> {
-                                                    executeDeepLink(com.moviznow.app.util.DeepLinkDestination.Screen("membership"))
-                                                }
-                                                notif.type.equals("trending", ignoreCase = true) ||
-                                                notif.type.equals("newly_added", ignoreCase = true) ||
-                                                notif.type.equals("collections", ignoreCase = true) -> {
-                                                    executeDeepLink(com.moviznow.app.util.DeepLinkManager.parseLink(notif.type))
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onSearchClick = { isSearchActive = !isSearchActive },
-                                    isSearchActive = isSearchActive,
-                                    hasActiveFilter = activeSearchState.hasActiveFilters,
-                                    onClearFilters = {
-                                        activeSearchState.clearAll()
-                                        searchQuery = ""
-                                    },
-                                    onProfileClick = { showUserProfileMenu = true },
-                                    onNavigate = { route ->
-                                        isSearchActive = false
-                                        navigateTo(route)
-                                    },
-                                    onLoginClick = {
-                                        isSearchActive = false
-                                        navigateTo("login")
-                                    },
-                                    cartItemCount = 0,
-                                    onCartClick = {
-                                        isSearchActive = false
-                                        navigateTo("cart")
-                                    },
-                                    showBackButton = navigationBackStack.size > 1 || (currentRoute == "details" && detailsContentStack.size > 1),
-                                    onBackClick = {
-                                        if (isSearchActive) {
-                                            isSearchActive = false
-                                        } else {
-                                            navigateBack()
-                                        }
-                                    },
-                                    isDarkTheme = effectiveDark,
-                                    onToggleTheme = {
-                                        val nextMode = if (effectiveDark) com.moviznow.app.data.context.AppThemeMode.LIGHT else com.moviznow.app.data.context.AppThemeMode.DARK
-                                        themeManager.setThemeMode(nextMode)
-                                    },
-                                    languageManager = languageManager,
-                                    headerText = appSettings.headerText.ifEmpty { "MovizNow" }
-                                )
-                            }
+                        if (!isLandscape) {
+                            renderAppHeader(false)
                         }
                     },
                     containerColor = MaterialTheme.colorScheme.background
                 ) { innerPadding ->
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = innerPadding.calculateTopPadding())
+                            .padding(top = if (isLandscape) 0.dp else innerPadding.calculateTopPadding())
                     ) {
+                        if (isLandscape) {
+                            renderAppHeader(true)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
                         val isShowingDetails = isUserLoggedIn &&
                             isCatalogLoaded &&
                             currentRoute == "details" &&
@@ -1070,24 +1087,22 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         // Layer 1: Base Screen + BottomNavBar (stays mounted underneath MovieDetailsScreen for 0-jank Back transition)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .focusProperties {
-                                    if (isShowingDetails || isOverlayBlockingMain) {
-                                        canFocus = false
-                                    }
+                        val layer1Modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties {
+                                if (isShowingDetails || isOverlayBlockingMain) {
+                                    canFocus = false
                                 }
-                                .graphicsLayer {
-                                    if (detailsParallaxProgress > 0f) {
-                                        translationX = -size.width * 0.14f * detailsParallaxProgress
-                                    }
+                            }
+                            .graphicsLayer {
+                                if (detailsParallaxProgress > 0f) {
+                                    translationX = -size.width * 0.14f * detailsParallaxProgress
                                 }
-                        ) {
+                            }
+
+                        val renderBaseScreenBox: @Composable (Modifier) -> Unit = { boxMod ->
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
+                                modifier = boxMod
                                     .focusRequester(baseContentFocusRequester)
                                     .focusGroup()
                             ) {
@@ -1445,18 +1460,38 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                             }
+                        }
 
-                            val showBaseBottomBar = isUserLoggedIn && baseRoute in listOf("home", "favorites", "watch_later", "more", "profile")
-                            if (showBaseBottomBar) {
-                                BottomNavBar(
-                                    currentRoute = baseRoute,
-                                    onNavigate = { route ->
-                                        isSearchActive = false
-                                        navigateTo(route)
-                                    }
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                        val showBaseBottomBar = isUserLoggedIn && baseRoute in listOf("home", "favorites", "watch_later", "more", "profile")
+                        if (isLandscape) {
+                            Row(modifier = layer1Modifier) {
+                                renderBaseScreenBox(Modifier.weight(1f).fillMaxHeight())
+                                if (showBaseBottomBar) {
+                                    BottomNavBar(
+                                        currentRoute = baseRoute,
+                                        isVertical = true,
+                                        onNavigate = { route ->
+                                            isSearchActive = false
+                                            navigateTo(route)
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(modifier = layer1Modifier) {
+                                renderBaseScreenBox(Modifier.weight(1f).fillMaxWidth())
+                                if (showBaseBottomBar) {
+                                    BottomNavBar(
+                                        currentRoute = baseRoute,
+                                        isVertical = false,
+                                        onNavigate = { route ->
+                                            isSearchActive = false
+                                            navigateTo(route)
+                                        }
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                                }
                             }
                         }
 
@@ -1478,7 +1513,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isShowingDetails,
                             enter = slideInHorizontally(
                                 animationSpec = tween(durationMillis = 320, easing = smoothMotionEasing),
@@ -1739,7 +1774,8 @@ class MainActivity : AppCompatActivity() {
                             onDismiss = { isSearchActive = false }
                         )
 
-                        val hasVisibleBottomNavBar = isUserLoggedIn &&
+                        val hasVisibleBottomNavBar = !isLandscape &&
+                            isUserLoggedIn &&
                             isCatalogLoaded &&
                             baseRoute in listOf("home", "favorites", "watch_later", "more", "profile") &&
                             !isShowingDetails &&
@@ -1814,6 +1850,7 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
+                        }
                     }
                     }
 

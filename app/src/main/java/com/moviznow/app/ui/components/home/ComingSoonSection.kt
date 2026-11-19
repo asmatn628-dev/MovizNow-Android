@@ -891,13 +891,14 @@ fun ComingSoonSection(
                             )
                         }
                     } else {
+                        val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 145.dp),
+                            columns = GridCells.Fixed(responsiveLayout.columnsPerRow),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .weight(1f),
                             contentPadding = PaddingValues(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(
@@ -1418,9 +1419,11 @@ private fun TmdbComingSoonCard(
     }
     val surfaceColor = MaterialTheme.colorScheme.surface
 
+    val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
     Box(
-        modifier = modifier
-            .width(142.dp)
+        modifier = Modifier
+            .width(responsiveLayout.normalCardWidth)
+            .then(modifier)
             .drawWithCache {
                 val outerCorner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
                 val rainbowCorner = CornerRadius(15.5.dp.toPx(), 15.5.dp.toPx())

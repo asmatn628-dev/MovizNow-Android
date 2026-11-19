@@ -29,6 +29,9 @@ import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.theme.Emerald500
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 @Composable
 fun AppHeader(
     userProfile: UserProfile?,
@@ -50,10 +53,297 @@ fun AppHeader(
     onToggleTheme: (() -> Unit)? = null,
     languageManager: LanguageManager,
     headerText: String = "MovizNow",
+    isVertical: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val currentLang by languageManager.currentLanguage.collectAsState()
     fun t(key: String): String = languageManager.getString(key)
+    val isGuest = userProfile == null || userProfile.isGuest
+    val profileFocusLabel = if (!isGuest && !userProfile?.displayName.isNullOrBlank()) {
+        "Profile • ${userProfile?.displayName}"
+    } else {
+        "Profile & Account Menu"
+    }
+
+    if (isVertical) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            tonalElevation = 6.dp,
+            shadowElevation = 4.dp,
+            modifier = modifier.fillMaxHeight()
+        ) {
+            Row(modifier = Modifier.fillMaxHeight()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Vertical + WindowInsetsSides.Start
+                            )
+                        )
+                        .width(58.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 10.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Top group: Back Button + Logo
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showBackButton) {
+                            IconButton(
+                                onClick = onBackClick,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .tvFocusTarget(
+                                        label = t("Back"),
+                                        category = "HEADER",
+                                        actionHint = "OK • Back",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.12f
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = t("Back"),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isDarkTheme) Color(0xFF09090B) else Color.White,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .tvFocusTarget(
+                                    label = "$headerText Home",
+                                    category = "HEADER",
+                                    actionHint = "OK • Home",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.1f
+                                )
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onNavigate("home") }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_moviznow_logo),
+                                    contentDescription = "MovizNow Logo",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Bottom/Action group: Search, Clear Filter, Admin, Notifications, Cart, Login, Profile
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Search Toggle Button
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hasActiveFilter || isSearchActive) Emerald500.copy(alpha = 0.15f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                            border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            IconButton(
+                                onClick = onSearchClick,
+                                modifier = Modifier.tvFocusTarget(
+                                    label = t("Search and Filters"),
+                                    category = "HEADER",
+                                    actionHint = "OK • Search",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = t("Search and Filters"),
+                                    tint = if (hasActiveFilter || isSearchActive) Emerald500 else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (hasActiveFilter && onClearFilters != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFEF4444).copy(alpha = 0.15f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onClearFilters,
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = t("Clear Filters"),
+                                        category = "HEADER",
+                                        actionHint = "OK • Reset",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.12f
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = t("Clear Filters"),
+                                        tint = Color(0xFFEF4444),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        AdminButtons(
+                            userProfile = userProfile,
+                            onNavigate = onNavigate,
+                            isVertical = true
+                        )
+
+                        NotificationMenu(
+                            userProfile = userProfile,
+                            notifications = notifications,
+                            onMarkRead = onMarkNotificationsRead,
+                            onNotificationClick = onNotificationClick,
+                            languageManager = languageManager
+                        )
+
+                        // Cart Button
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            IconButton(
+                                onClick = onCartClick,
+                                modifier = Modifier.tvFocusTarget(
+                                    label = if (cartItemCount > 0) "${t("Cart")} ($cartItemCount)" else t("Cart"),
+                                    category = "HEADER",
+                                    actionHint = "OK • Open",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.ShoppingBag,
+                                        contentDescription = t("Cart"),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (cartItemCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 5.dp, y = (-5).dp)
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .background(Emerald500),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = cartItemCount.toString(),
+                                                color = Color.Black,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isGuest) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Emerald500,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onLoginClick,
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = t("Login"),
+                                        category = "HEADER",
+                                        actionHint = "OK • Sign In",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.12f
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Login,
+                                        contentDescription = t("Login"),
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // User Profile Avatar Menu
+                        Surface(
+                            shape = CircleShape,
+                            color = if (!isGuest) Emerald500.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                            border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500) else null,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            IconButton(
+                                onClick = onProfileClick,
+                                modifier = Modifier.tvFocusTarget(
+                                    label = profileFocusLabel,
+                                    category = "HEADER",
+                                    actionHint = "OK • Menu",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
+                            ) {
+                                if (userProfile != null && userProfile.photoUrl.isNotEmpty()) {
+                                    AsyncImage(
+                                        model = userProfile.photoUrl,
+                                        contentDescription = "User Avatar",
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                    )
+                                } else if (!isGuest) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 13.sp,
+                                            color = Emerald500
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountCircle,
+                                        contentDescription = "Account",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalDivider(
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.fillMaxHeight()
+                )
+            }
+        }
+        return
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
@@ -257,8 +547,6 @@ fun AppHeader(
                     }
                 }
 
-                // Login Button for Guests / Unauthenticated
-                val isGuest = userProfile == null || userProfile.isGuest
                 if (isGuest) {
                     Surface(
                         shape = CircleShape,
@@ -296,11 +584,6 @@ fun AppHeader(
                 }
 
                 // User Profile Avatar Menu
-                val profileFocusLabel = if (!isGuest && !userProfile?.displayName.isNullOrBlank()) {
-                    "Profile • ${userProfile?.displayName}"
-                } else {
-                    "Profile & Account Menu"
-                }
                 Surface(
                     shape = CircleShape,
                     color = if (!isGuest) Emerald500.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),

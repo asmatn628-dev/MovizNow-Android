@@ -303,13 +303,11 @@ fun FreeMoviesScreen(
                             contentPadding = PaddingValues(vertical = 4.dp)
                         ) {
                             items(sortedFreeMovies, key = { it.id }) { movie ->
-                                Box(modifier = Modifier.width(140.dp)) {
-                                    ContentCard(
-                                        content = movie,
-                                        userProfile = userProfile,
-                                        onClick = { onContentClick(movie.id) }
-                                    )
-                                }
+                                ContentCard(
+                                    content = movie,
+                                    userProfile = userProfile,
+                                    onClick = { onContentClick(movie.id) }
+                                )
                             }
                         }
                     }

@@ -307,11 +307,12 @@ fun CollectionModal(
                         }
                     }
                 } else {
+                    val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Adaptive(minSize = 130.dp),
+                        columns = GridCells.Fixed(responsiveLayout.columnsPerRow),
                         contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxSize()

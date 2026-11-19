@@ -153,6 +153,68 @@ fun getQualityPillColors(qualityLabel: String, qualityColorHex: String): Pair<Co
     return bgColor to textColor
 }
 
+@androidx.compose.runtime.Stable
+data class ResponsiveCardLayout(
+    val isLandscape: Boolean,
+    val isCompactHeightLandscape: Boolean,
+    val columnsPerRow: Int,
+    val normalCardWidth: Dp,
+    val smallCardWidth: Dp,
+    val gridMinCardWidth: Dp
+)
+
+@Composable
+fun rememberResponsiveCardLayout(): ResponsiveCardLayout {
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val screenW = config.screenWidthDp.coerceAtLeast(320)
+    val screenH = config.screenHeightDp.coerceAtLeast(280)
+    return remember(isLandscape, screenW, screenH) {
+        if (!isLandscape) {
+            val cols = when {
+                screenW >= 840 -> 4
+                screenW >= 600 -> 3
+                else -> 2
+            }
+            ResponsiveCardLayout(
+                isLandscape = false,
+                isCompactHeightLandscape = false,
+                columnsPerRow = cols,
+                normalCardWidth = 142.dp,
+                smallCardWidth = 118.dp,
+                gridMinCardWidth = 150.dp
+            )
+        } else {
+            val isCompactH = screenH < 480
+            // Available horizontal width between Left Header rail (58dp) and Right Footer rail (68dp) + horizontal padding (32dp)
+            val availWidthDp = (screenW - 158).coerceAtLeast(320)
+            // Target maximum poster height so the FULL ContentCard (2:3 poster + ~72dp footer + section header/margins) fits inside screenH
+            val footerAndMarginsDp = if (isCompactH) 144 else 160
+            val maxPosterHeightDp = (screenH - footerAndMarginsDp).coerceIn(135, 235)
+            // 2:3 poster aspect ratio => maxCardWidth = maxPosterHeight * 2 / 3
+            val maxCardWidthForHeightDp = ((maxPosterHeightDp * 2f) / 3f).toInt().coerceIn(96, 156)
+            // Compute how many cards fit in a row so each card's width is <= maxCardWidthForHeightDp
+            val spacingDp = 10
+            val rawCols = kotlin.math.ceil(
+                (availWidthDp + spacingDp).toFloat() / (maxCardWidthForHeightDp + spacingDp).toFloat()
+            ).toInt()
+            val cols = rawCols.coerceIn(3, 8)
+            val resolvedCardWidthDp = ((availWidthDp - (cols - 1) * spacingDp) / cols)
+                .coerceIn(96, maxCardWidthForHeightDp)
+            val resolvedSmallWidthDp = (resolvedCardWidthDp * 0.88f).toInt().coerceIn(88, 130)
+
+            ResponsiveCardLayout(
+                isLandscape = true,
+                isCompactHeightLandscape = isCompactH,
+                columnsPerRow = cols,
+                normalCardWidth = resolvedCardWidthDp.dp,
+                smallCardWidth = resolvedSmallWidthDp.dp,
+                gridMinCardWidth = (resolvedCardWidthDp - 8).coerceAtLeast(92).dp
+            )
+        }
+    }
+}
+
 @Composable
 fun ContentCard(
     content: ContentItem,
@@ -171,7 +233,14 @@ fun ContentCard(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val cardWidth: Dp = if (fillWidth) Dp.Unspecified else if (isSmall) 118.dp else 142.dp
+    val responsiveLayout = rememberResponsiveCardLayout()
+    val cardWidth: Dp = if (fillWidth) {
+        Dp.Unspecified
+    } else if (isSmall) {
+        responsiveLayout.smallCardWidth
+    } else {
+        responsiveLayout.normalCardWidth
+    }
 
     // O(1) preloaded RAM lookup for cached IMDb rating & OTT platform ONLY when missing from content
     val cachedImdb = remember(content.id, content.rating, content.ottPlatform) {
@@ -680,21 +749,23 @@ fun ContentCard(
                 }
             }
 
-            // Card Footer matching web ContentCard.tsx
+            // Card Footer matching web ContentCard.tsx (compact padding in landscape so full card fits vertically)
+            val useCompactFooter = isSmall || responsiveLayout.isCompactHeightLandscape
+            val showFullDetails = !isSmall || responsiveLayout.isLandscape
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(if (isSmall) 7.dp else 10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .padding(if (useCompactFooter) 7.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (useCompactFooter) 2.dp else 3.dp)
             ) {
-                // Title: up to 3 lines on normal cards, 2 lines on small cards
+                // Title: up to 3 lines on normal portrait cards, 2 lines on small/landscape cards so full card fits vertically
                 Text(
                     text = formattedTitle,
-                    fontSize = if (isSmall) 11.sp else 13.5.sp,
-                    lineHeight = if (isSmall) 14.sp else 17.5.sp,
+                    fontSize = if (useCompactFooter) 11.5.sp else 13.5.sp,
+                    lineHeight = if (useCompactFooter) 14.5.sp else 17.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (isSmall) 2 else 3,
+                    maxLines = if (useCompactFooter) 2 else 3,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -708,7 +779,7 @@ fun ContentCard(
                         if (content.year > 0) {
                             Text(
                                 text = content.year.toString(),
-                                fontSize = if (isSmall) 9.sp else 11.sp,
+                                fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -726,7 +797,7 @@ fun ContentCard(
                         if (formattedRuntime.isNotBlank()) {
                             Text(
                                 text = formattedRuntime,
-                                fontSize = if (isSmall) 9.sp else 11.sp,
+                                fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -736,18 +807,18 @@ fun ContentCard(
                     }
                 }
 
-                // Genres & Languages section (hidden when isSmall, separated by top border matching web)
-                if (!isSmall && (genresText.isNotEmpty() || languagesText.isNotEmpty())) {
+                // Genres & Languages section (always shown on full cards and in landscape mode)
+                if (showFullDetails && (genresText.isNotEmpty() || languagesText.isNotEmpty())) {
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
                         thickness = 1.dp,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                        modifier = Modifier.padding(top = if (useCompactFooter) 2.dp else 4.dp, bottom = 1.dp)
                     )
 
                     if (genresText.isNotEmpty()) {
                         Text(
                             text = genresText,
-                            fontSize = 10.5.sp,
+                            fontSize = if (useCompactFooter) 9.5.sp else 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -758,7 +829,7 @@ fun ContentCard(
                     if (languagesText.isNotEmpty()) {
                         Text(
                             text = languagesText,
-                            fontSize = 11.sp,
+                            fontSize = if (useCompactFooter) 10.sp else 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF10B981),
                             maxLines = 1,

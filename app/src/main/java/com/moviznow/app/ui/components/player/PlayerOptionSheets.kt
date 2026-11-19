@@ -304,8 +304,8 @@ fun PlayerPopupOverlay(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = if (isWideSheet) 540.dp else 420.dp)
-                    .heightIn(max = if (isWideSheet) 480.dp else 360.dp)
+                    .widthIn(max = if (isWideSheet) 560.dp else 460.dp)
+                    .heightIn(max = 680.dp)
                     .pointerInput(Unit) {
                         detectTapGestures { /* consume background taps inside sheet without stealing D-pad focus */ }
                     },

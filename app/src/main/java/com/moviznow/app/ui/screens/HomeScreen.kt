@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.*
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.rememberResponsiveCardLayout
 import com.moviznow.app.ui.components.home.*
 import com.moviznow.app.ui.theme.BadgeImdb
 import com.moviznow.app.ui.theme.Emerald400
@@ -211,7 +212,17 @@ fun HomeScreen(
     val selectedOttPlatform = homeUiState.selectedOttPlatform
     val selectedResolution = homeUiState.selectedResolution
     val currentPage = homeUiState.currentPage
-    val itemsPerPage = 18
+    val responsiveCardLayout = rememberResponsiveCardLayout()
+    val columnsPerRow = responsiveCardLayout.columnsPerRow
+    val itemsPerPage = remember(columnsPerRow, responsiveCardLayout.isLandscape) {
+        if (responsiveCardLayout.isLandscape) {
+            (columnsPerRow * 4).coerceAtLeast(16)
+        } else if (columnsPerRow > 2) {
+            columnsPerRow * 6
+        } else {
+            18
+        }
+    }
 
     val handleContentOpen = remember(onContentClick, homeUiState) {
         { id: String ->
@@ -674,13 +685,13 @@ fun HomeScreen(
 
     // Paginated sublist
     val totalPages = maxOf(1, (filteredContent.size + itemsPerPage - 1) / itemsPerPage)
-    val paginatedItems = remember(filteredContent, currentPage) {
+    val paginatedItems = remember(filteredContent, currentPage, itemsPerPage) {
         val start = (currentPage - 1) * itemsPerPage
         filteredContent.drop(start).take(itemsPerPage)
     }
 
-    val gridRows = remember(paginatedItems) {
-        paginatedItems.chunked(2)
+    val gridRows = remember(paginatedItems, columnsPerRow) {
+        paginatedItems.chunked(columnsPerRow)
     }
 
     val rowKeyToIndex = remember(gridRows) {
@@ -1363,8 +1374,10 @@ fun HomeScreen(
                             }
                         }
                     }
-                    if (row.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
+                    if (row.size < columnsPerRow) {
+                        repeat(columnsPerRow - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }

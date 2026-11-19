@@ -49,16 +49,17 @@ fun FavoritesScreen(
     val sortedFavorites = remember(favoriteItems, userProfile) {
         RoleUtils.sortAccessibleFirst(favoriteItems, userProfile)
     }
+    val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Adaptive(minSize = 150.dp),
+        columns = GridCells.Fixed(responsiveLayout.columnsPerRow),
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .remoteStepScroll(gridState = gridState, stepDp = 180.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Scrollable Title Row (zero gap below AppHeader)

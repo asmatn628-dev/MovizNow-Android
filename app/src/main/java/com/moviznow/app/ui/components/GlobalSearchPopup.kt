@@ -177,8 +177,10 @@ fun GlobalSearchPopup(
         if (hasActiveFilters) filteredResults.take(80) else filteredResults.take(30)
     }
 
-    val homeCardRows = remember(displayedResults, isHomeScreen) {
-        if (isHomeScreen) displayedResults.chunked(2) else emptyList()
+    val responsiveCardLayout = rememberResponsiveCardLayout()
+    val columnsPerRow = responsiveCardLayout.columnsPerRow
+    val homeCardRows = remember(displayedResults, isHomeScreen, columnsPerRow) {
+        if (isHomeScreen) displayedResults.chunked(columnsPerRow) else emptyList()
     }
 
     AnimatedModalOverlay(
@@ -426,8 +428,10 @@ fun GlobalSearchPopup(
                                         )
                                     }
                                 }
-                                if (row.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                                if (row.size < columnsPerRow) {
+                                    repeat(columnsPerRow - row.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }

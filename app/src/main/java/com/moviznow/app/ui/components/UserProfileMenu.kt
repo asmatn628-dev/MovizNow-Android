@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -82,44 +84,87 @@ fun UserProfileMenu(
         else -> Color(0xFF71717A)
     }
 
-    val tvFocusController = LocalTvFocusController.current
+    val profileListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val closeFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
 
-    ModalBottomSheet(
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(90L)
+        runCatching { closeFocusRequester.requestFocus() }
+    }
+
+    AnimatedModalDialog(
+        visible = true,
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = {
-            Surface(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(40.dp)
-                    .height(4.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-            ) {}
-        },
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        modifier = modifier
-    ) {
-        LazyColumn(
-            modifier = Modifier
+        style = ModalAnimationStyle.CONTAINER,
+        contentAlignment = Alignment.Center
+    ) { animateAndDismiss ->
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            ),
+            tonalElevation = 6.dp,
+            shadowElevation = 20.dp,
+            modifier = modifier
                 .fillMaxWidth()
-                .onPreviewKeyEvent { keyEvent ->
-                    val native = keyEvent.nativeKeyEvent
-                    if (native.action == android.view.KeyEvent.ACTION_DOWN) {
-                        tvFocusController.onRemoteKeyEvent(native.keyCode)
-                        if (isKeyboardBackKeyEvent(native) && native.repeatCount == 0) {
-                            onDismiss()
-                            return@onPreviewKeyEvent true
-                        }
-                    } else if (native.action == android.view.KeyEvent.ACTION_UP && isKeyboardBackKeyEvent(native)) {
-                        return@onPreviewKeyEvent true
-                    }
-                    false
-                }
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .safeDrawingPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .widthIn(max = 520.dp)
+                .fillMaxHeight(0.95f)
         ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Profile & Quick Menu",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = animateAndDismiss,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .focusRequester(closeFocusRequester)
+                            .tvFocusTarget(
+                                label = "Close",
+                                category = "BUTTON",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                    thickness = 0.5.dp
+                )
+
+                LazyColumn(
+                    state = profileListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .remoteStepScroll(listState = profileListState, stepDp = 220.dp)
+                        .padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
             // Profile Header Summary Banner
             item {
                 Card(
@@ -648,6 +693,12 @@ fun UserProfileMenu(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
+                            .tvFocusTarget(
+                                label = "Refresh App Data & Sync",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
                     ) {
                         if (isRefreshingData) {
                             CircularProgressIndicator(
@@ -680,6 +731,12 @@ fun UserProfileMenu(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp)
+                                .tvFocusTarget(
+                                    label = "Sign Out",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
@@ -696,6 +753,12 @@ fun UserProfileMenu(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp)
+                                .tvFocusTarget(
+                                    label = "Sign In / Register",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
@@ -703,6 +766,8 @@ fun UserProfileMenu(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -906,6 +971,12 @@ private fun MenuLinkItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = title,
+                category = "BUTTON",
+                shape = RoundedCornerShape(10.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -934,6 +1005,12 @@ private fun ThemeButton(
         color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
         modifier = Modifier
             .size(32.dp)
+            .tvFocusTarget(
+                label = "Theme Option",
+                category = "TAB",
+                shape = RoundedCornerShape(8.dp),
+                scaleOnFocus = 1.1f
+            )
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
@@ -958,6 +1035,12 @@ private fun LangButton(
         shape = RoundedCornerShape(8.dp),
         color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
         modifier = Modifier
+            .tvFocusTarget(
+                label = "Language $text",
+                category = "TAB",
+                shape = RoundedCornerShape(8.dp),
+                scaleOnFocus = 1.1f
+            )
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp)
