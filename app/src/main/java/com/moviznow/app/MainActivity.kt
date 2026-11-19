@@ -66,14 +66,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-            tvFocusController?.onDpadKeyEvent(event.keyCode)
+            tvFocusController?.onRemoteKeyEvent(event.keyCode)
         }
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (ev.action == android.view.MotionEvent.ACTION_DOWN) {
-            tvFocusController?.onTouchInteraction()
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            val toolType = if (ev.pointerCount > 0) ev.getToolType(0) else android.view.MotionEvent.TOOL_TYPE_UNKNOWN
+            if (toolType != android.view.MotionEvent.TOOL_TYPE_MOUSE) {
+                tvFocusController?.onTouchInteraction()
+            }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -164,6 +167,18 @@ class MainActivity : AppCompatActivity() {
                 val focusController = remember {
                     TvFocusController(isAndroidTvDevice(this@MainActivity)).also {
                         tvFocusController = it
+                    }
+                }
+                val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
+                var previousInputMode by remember { mutableStateOf(inputModeManager.inputMode) }
+                LaunchedEffect(inputModeManager.inputMode) {
+                    val currentMode = inputModeManager.inputMode
+                    if (currentMode != previousInputMode) {
+                        previousInputMode = currentMode
+                        when (currentMode) {
+                            androidx.compose.ui.input.InputMode.Keyboard -> focusController.enableRemoteMode()
+                            androidx.compose.ui.input.InputMode.Touch -> focusController.onTouchInteraction()
+                        }
                     }
                 }
                 val tvIndication = remember(focusController) {
@@ -1547,11 +1562,6 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // Live Android TV / Remote Focus Label HUD (updates on Up/Down/Left/Right across all buttons, cards & tabs)
-                        TvFocusLabelHud(
-                            controller = focusController,
-                            modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
-                        )
                     }
                     }
 

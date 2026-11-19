@@ -66,7 +66,7 @@ fun BottomNavBar(
                 },
                 label = {
                     Text(
-                        text = if (showTvFocus && !isSelected) "▶ ${screen.title}" else screen.title,
+                        text = screen.title,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (showTvFocus || isSelected) FontWeight.ExtraBold else FontWeight.Medium,
                         color = if (showTvFocus) Emerald400 else androidx.compose.ui.graphics.Color.Unspecified
