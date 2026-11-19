@@ -81,7 +81,9 @@ class FirestoreRepository(private val context: Context) {
                         uid = user.uid,
                         email = user.email.orEmpty(),
                         displayName = user.displayName ?: user.email?.substringBefore("@") ?: "Member",
-                        photoUrl = user.photoUrl?.toString().orEmpty(),
+                        photoUrl = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(user.photoUrl?.toString()),
+                        isGoogleUser = user.providerData.any { it.providerId == "google.com" },
+                        provider = if (user.providerData.any { it.providerId == "google.com" }) "google.com" else "",
                         role = "user",
                         status = "active"
                     )
@@ -282,21 +284,49 @@ class FirestoreRepository(private val context: Context) {
                 } else {
                     safeStorage.setItem("android_flag_synced_$resolvedDocId", "true")
                 }
-                val profile = parseUserProfileFromData(resolvedDocId, resolvedData)
+                val parsed = parseUserProfileFromData(resolvedDocId, resolvedData)
+                val authPhoto = if (currentUser?.uid == uid) {
+                    com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(currentUser.photoUrl?.toString())
+                } else ""
+                val mergedPhoto = parsed.photoUrl.ifBlank { authPhoto }
+                val profile = if (mergedPhoto != parsed.photoUrl) {
+                    parsed.copy(photoUrl = mergedPhoto)
+                } else {
+                    parsed
+                }
                 val normalized = UsersUtils.normalizeUserStatusAndExpiry(profile)
 
                 _currentUserProfile.value = normalized
                 safeStorage.setCachedProfile(normalized)
                 applyProfileToLocalState(normalized)
+
+                // Backfill Google photoURL into Firestore if missing in existing doc
+                if (parsed.photoUrl.isBlank() && authPhoto.isNotBlank() && resolvedDocId == uid) {
+                    try {
+                        firestore.collection("users").document(uid).set(
+                            mapOf(
+                                "photoURL" to authPhoto,
+                                "photoUrl" to authPhoto,
+                                "android" to true
+                            ),
+                            com.google.firebase.firestore.SetOptions.merge()
+                        ).await()
+                    } catch (_: Exception) {}
+                }
                 true
             } else {
-                // If doc doesn't exist anywhere, create minimal initial profile
+                // If doc doesn't exist anywhere, create initial profile including Google photo & provider
                 val fallbackEmail = currentUser?.email.orEmpty()
                 val fallbackName = currentUser?.displayName.orEmpty().ifBlank { fallbackEmail.substringBefore("@") }
+                val fallbackPhoto = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(currentUser?.photoUrl?.toString())
+                val isGoogleProvider = currentUser?.providerData?.any { it.providerId == "google.com" } == true
                 val initialProfile = UserProfile(
                     uid = uid,
                     email = fallbackEmail,
                     displayName = fallbackName,
+                    photoUrl = fallbackPhoto,
+                    isGoogleUser = isGoogleProvider,
+                    provider = if (isGoogleProvider) "google.com" else "",
                     role = "user",
                     status = "active",
                     android = true
@@ -306,17 +336,24 @@ class FirestoreRepository(private val context: Context) {
                 safeStorage.setCachedProfile(normalized)
 
                 val isoNow = ChunkMetaUtils.getUtcVersion()
+                val initialMap = mutableMapOf<String, Any>(
+                    "uid" to uid,
+                    "email" to fallbackEmail,
+                    "displayName" to fallbackName,
+                    "role" to normalized.role,
+                    "status" to normalized.status,
+                    "isGoogleUser" to isGoogleProvider,
+                    "provider" to if (isGoogleProvider) "google.com" else "password",
+                    "conshare" to false,
+                    "android" to true,
+                    "createdAt" to isoNow
+                )
+                if (fallbackPhoto.isNotBlank()) {
+                    initialMap["photoURL"] = fallbackPhoto
+                    initialMap["photoUrl"] = fallbackPhoto
+                }
                 firestore.collection("users").document(uid).set(
-                    mapOf(
-                        "uid" to uid,
-                        "email" to fallbackEmail,
-                        "displayName" to fallbackName,
-                        "role" to normalized.role,
-                        "status" to normalized.status,
-                        "conshare" to false,
-                        "android" to true,
-                        "createdAt" to isoNow
-                    ),
+                    initialMap,
                     com.google.firebase.firestore.SetOptions.merge()
                 ).await()
                 safeStorage.setItem("android_flag_synced_$uid", "true")
@@ -529,9 +566,14 @@ class FirestoreRepository(private val context: Context) {
             uid = uid,
             email = (data["email"] as? String).orEmpty(),
             displayName = (data["displayName"] as? String).orEmpty(),
-            photoUrl = (data["photoURL"] as? String) ?: (data["photoUrl"] as? String).orEmpty(),
+            photoUrl = ((data["photoURL"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (data["photoUrl"] as? String).orEmpty()),
             phone = (data["phone"] as? String).orEmpty(),
             city = (data["city"] as? String).orEmpty(),
+            dateOfBirth = ((data["dateOfBirth"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (data["dob"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (data["birthday"] as? String).orEmpty()),
+            gender = (data["gender"] as? String).orEmpty(),
             hasPassword = (data["hasPassword"] as? Boolean) ?: false,
             requirePasswordReset = (data["requirePasswordReset"] as? Boolean) ?: false,
             isGoogleUser = (data["isGoogleUser"] as? Boolean) ?: false,
@@ -589,8 +631,11 @@ class FirestoreRepository(private val context: Context) {
             _currentUserProfile.value?.let { current ->
                 val updated = current.copy(
                     displayName = (dataMap["displayName"] as? String) ?: current.displayName,
+                    photoUrl = (dataMap["photoURL"] as? String) ?: (dataMap["photoUrl"] as? String) ?: current.photoUrl,
                     phone = (dataMap["phone"] as? String) ?: current.phone,
                     city = (dataMap["city"] as? String) ?: current.city,
+                    dateOfBirth = (dataMap["dateOfBirth"] as? String) ?: current.dateOfBirth,
+                    gender = (dataMap["gender"] as? String) ?: current.gender,
                     lastNotificationCheck = (dataMap["lastNotificationCheck"] as? String) ?: current.lastNotificationCheck,
                     android = true
                 )
@@ -969,12 +1014,114 @@ class FirestoreRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Merges Google profile attributes (photoUrl, dateOfBirth, gender, displayName) into
+     * Firestore users/{uid} and local cache without overwriting existing role/status/membership.
+     */
+    suspend fun syncGoogleProfileFields(
+        uid: String,
+        email: String? = null,
+        displayName: String? = null,
+        photoUrl: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null
+    ) = withContext(Dispatchers.IO) {
+        if (uid.isBlank()) return@withContext
+        val cleanPhoto = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(photoUrl)
+        val cleanDob = dateOfBirth?.trim().orEmpty()
+        val cleanGender = gender?.trim().orEmpty()
+        val cleanName = displayName?.trim().orEmpty()
+        val cleanEmail = email?.trim().orEmpty()
+
+        // Immediate optimistic UI update so avatar, DOB, and gender appear right away
+        _currentUserProfile.value?.let { current ->
+            if (current.uid == uid || current.uid.isBlank()) {
+                val updated = current.copy(
+                    uid = uid,
+                    email = current.email.ifBlank { cleanEmail },
+                    displayName = current.displayName.ifBlank { cleanName },
+                    photoUrl = cleanPhoto.ifBlank { current.photoUrl },
+                    dateOfBirth = cleanDob.ifBlank { current.dateOfBirth },
+                    gender = cleanGender.ifBlank { current.gender },
+                    isGoogleUser = true,
+                    provider = "google.com",
+                    android = true
+                )
+                _currentUserProfile.value = updated
+                safeStorage.setCachedProfile(updated)
+            }
+        }
+
+        try {
+            val docRef = firestore.collection("users").document(uid)
+            val existingSnap = docRef.get().await()
+            val existingData = if (existingSnap.exists()) existingSnap.data ?: emptyMap() else emptyMap()
+            val nowUtc = ChunkMetaUtils.getUtcVersion()
+
+            val updates = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "isGoogleUser" to true,
+                "provider" to "google.com",
+                "android" to true,
+                "updatedAt" to nowUtc
+            )
+
+            if (!existingSnap.exists()) {
+                val resolvedName = cleanName.ifBlank { cleanEmail.substringBefore("@").ifBlank { "Member" } }
+                updates["email"] = cleanEmail
+                updates["displayName"] = resolvedName
+                updates["role"] = "user"
+                updates["status"] = "active"
+                updates["conshare"] = false
+                updates["createdAt"] = nowUtc
+            } else {
+                val existingEmail = (existingData["email"] as? String).orEmpty()
+                if (existingEmail.isBlank() && cleanEmail.isNotBlank()) {
+                    updates["email"] = cleanEmail
+                }
+                val existingName = (existingData["displayName"] as? String).orEmpty()
+                if (existingName.isBlank() && cleanName.isNotBlank()) {
+                    updates["displayName"] = cleanName
+                }
+            }
+
+            if (cleanPhoto.isNotBlank()) {
+                updates["photoURL"] = cleanPhoto
+                updates["photoUrl"] = cleanPhoto
+            }
+            if (cleanDob.isNotBlank()) {
+                updates["dateOfBirth"] = cleanDob
+                updates["dob"] = cleanDob
+            }
+            if (cleanGender.isNotBlank()) {
+                updates["gender"] = cleanGender
+            }
+
+            val batch = firestore.batch()
+            batch.set(docRef, updates, com.google.firebase.firestore.SetOptions.merge())
+            batch.set(
+                firestore.collection("chunk_meta").document("versions"),
+                mapOf("users" to mapOf(uid to nowUtc)),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+            batch.commit().await()
+
+            safeStorage.setUserProfileVersion(uid, nowUtc)
+            safeStorage.setItem("android_flag_synced_$uid", "true")
+            ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     fun updateUserProfile(
         displayName: String,
         phone: String,
         city: String?,
         notificationPreferences: Map<String, Any>?,
         newPassword: String? = null,
+        dateOfBirth: String? = null,
+        gender: String? = null,
         onResult: (Boolean, String?) -> Unit
     ) {
         val uid = auth.currentUser?.uid ?: return onResult(false, "No active user session")
@@ -985,6 +1132,8 @@ class FirestoreRepository(private val context: Context) {
                 displayName = displayName,
                 phone = phone,
                 city = city ?: current.city,
+                dateOfBirth = dateOfBirth?.trim() ?: current.dateOfBirth,
+                gender = gender?.trim() ?: current.gender,
                 notificationPreferences = notificationPreferences ?: current.notificationPreferences
             )
             _currentUserProfile.value = updated
@@ -1002,6 +1151,14 @@ class FirestoreRepository(private val context: Context) {
                 )
                 if (!city.isNullOrBlank()) {
                     updates["city"] = city
+                }
+                if (dateOfBirth != null) {
+                    val cleanDob = dateOfBirth.trim()
+                    updates["dateOfBirth"] = cleanDob
+                    updates["dob"] = cleanDob
+                }
+                if (gender != null) {
+                    updates["gender"] = gender.trim()
                 }
                 if (notificationPreferences != null) {
                     updates["notificationPreferences"] = notificationPreferences

@@ -154,6 +154,8 @@ data class UserProfile(
     val trialActivated: Boolean = false,
     val phone: String = "",
     val city: String = "",
+    val dateOfBirth: String = "",
+    val gender: String = "",
     val hasPassword: Boolean = false,
     val requirePasswordReset: Boolean = false,
     val isGoogleUser: Boolean = false,

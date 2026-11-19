@@ -1,0 +1,38 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Dark Cinema Slate Background -->
+    <path
+        android:fillColor="#0B1120"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle Ambient Top Glow -->
+    <path
+        android:fillColor="#132238"
+        android:pathData="M0,0h320v90h-320z" />
+
+    <!-- Bottom Emerald Brand Accent Bar -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M0,174h320v6h-320z" />
+
+    <!-- Rounded Emblem Container -->
+    <path
+        android:fillColor="#111827"
+        android:strokeColor="#10B981"
+        android:strokeWidth="2"
+        android:pathData="M116,38h88a16,16 0 0,1 16,16v72a16,16 0 0,1 -16,16h-88a16,16 0 0,1 -16,-16v-72a16,16 0 0,1 16,-16z" />
+
+    <!-- Crisp White M Monogram -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M120,126V54h13l27,36l27,-36h13v72h-13V76l-27,34l-27,-34v50H120z" />
+
+    <!-- Emerald Play Accent Center -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M153,108L153,126L170,117Z" />
+</vector>

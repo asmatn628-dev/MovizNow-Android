@@ -1,20 +1,20 @@
-name: Build Signed Play Store AAB & APK
+name: Build Universal Play Store AAB & APK (Mobile + TV)
 
 on:
   workflow_dispatch:
     inputs:
       version_code_override:
-        description: 'Optional Mobile versionCode override (leave empty for auto 10000 + run number)'
+        description: 'Optional versionCode override (leave empty for auto 10000 + run number)'
         required: false
         default: ''
       version_name_override:
-        description: 'Optional Mobile versionName override (leave empty for auto 1.0.<10 + run number>)'
+        description: 'Optional versionName override (leave empty for auto 1.0.<10 + run number>)'
         required: false
         default: ''
 
 jobs:
   build-release:
-    name: Build Mobile Play Store AAB & APK
+    name: Build Universal Mobile & TV AAB & APK
     runs-on: ubuntu-latest
 
     steps:
@@ -64,7 +64,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Set Mobile Version Code & Version Name
+      - name: Set Universal Version Code & Version Name
         env:
           OVERRIDE_CODE: ${{ github.event.inputs.version_code_override }}
           OVERRIDE_NAME: ${{ github.event.inputs.version_name_override }}
@@ -80,26 +80,28 @@ jobs:
             NEW_PATCH=$((10 + GITHUB_RUN_NUMBER))
             NEW_VERSION_NAME="1.0.${NEW_PATCH}"
           fi
-          echo "Setting Mobile versionCode=$NEW_VERSION_CODE and versionName=$NEW_VERSION_NAME"
+          echo "Setting Universal versionCode=$NEW_VERSION_CODE and versionName=$NEW_VERSION_NAME"
           sed -i "s/versionCode = [0-9]\+/versionCode = ${NEW_VERSION_CODE}/" app/build.gradle.kts
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NEW_VERSION_NAME}\"/" app/build.gradle.kts
           grep -E "versionCode|versionName" app/build.gradle.kts
 
-      - name: Build Mobile Release AAB and APK
+      - name: Build Universal Release AAB and APK
         run: |
           gradle :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Sign AAB with Google Play Upload Keystore
+      - name: Sign Universal AAB & APK with Google Play Upload Keystore
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
           UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
           UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
         run: |
-          mkdir -p dist-aab dist-keystore
+          mkdir -p dist-aab dist-apk dist-keystore
 
           AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+          APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
           cp "$AAB_SOURCE" dist-aab/MovizNow-release.aab
+          cp "$APK_SOURCE" dist-apk/MovizNow-unsigned.apk
 
           KEYSTORE_FILE="dist-keystore/moviznow-upload.jks"
           STORE_PASS="${UPLOAD_STORE_PASSWORD:-MovizNowPlay2026!}"
@@ -135,8 +137,19 @@ jobs:
             dist-aab/MovizNow-release.aab \
             "$KEY_ALIAS"
 
-          # Verify the signature
+          # Verify the AAB signature
           jarsigner -verify -verbose -certs dist-aab/MovizNow-release.aab
+
+          # Sign the universal APK for direct install on Mobile or Android TV
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_FILE" \
+            --ks-pass "pass:$STORE_PASS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out dist-apk/MovizNow-release-signed.apk \
+            dist-apk/MovizNow-unsigned.apk
+          "$APKSIGNER" verify dist-apk/MovizNow-release-signed.apk
 
           # Export PEM certificate and SHA fingerprints for Play Console & Firebase
           keytool -export -rfc \
@@ -172,7 +185,7 @@ jobs:
             echo "$CERT_INFO"
           } > dist-keystore/KEYSTORE_INSTRUCTIONS.txt
 
-      - name: Upload Play Store Signed AAB (Download this for Play Console)
+      - name: Upload Universal Signed AAB (Mobile + Android TV)
         uses: actions/upload-artifact@v4
         with:
           name: MovizNow-PlayStore-AAB
@@ -180,11 +193,11 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload Release APK
+      - name: Upload Universal Signed APK (Mobile + Android TV)
         uses: actions/upload-artifact@v4
         with:
           name: MovizNow-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          path: dist-apk/MovizNow-release-signed.apk
           if-no-files-found: warn
           retention-days: 90
 

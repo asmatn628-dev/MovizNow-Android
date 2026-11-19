@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.border
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.moviznow.app.data.context.AppLanguage
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.context.AppThemeMode
@@ -57,7 +59,8 @@ fun SettingsScreen(
     lastExportedAtPkt: String = "",
     lastExportedAt: String = "",
     catalogItemCount: Int = 0,
-    onUpdateProfile: ((String, String, String?, Map<String, Any>?, String?, (Boolean, String?) -> Unit) -> Unit)? = null,
+    onUpdateProfile: ((String, String, String?, Map<String, Any>?, String?, String?, String?, (Boolean, String?) -> Unit) -> Unit)? = null,
+    onSyncGoogleProfile: (() -> Unit)? = null,
     onBackClick: () -> Unit = { onNavigate("more") },
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     modifier: Modifier = Modifier
@@ -70,6 +73,8 @@ fun SettingsScreen(
     var name by remember(userProfile?.displayName) { mutableStateOf(userProfile?.displayName.orEmpty()) }
     var phone by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone.orEmpty()) }
     var city by remember(userProfile?.city) { mutableStateOf(userProfile?.city.orEmpty()) }
+    var dateOfBirth by remember(userProfile?.dateOfBirth) { mutableStateOf(userProfile?.dateOfBirth.orEmpty()) }
+    var gender by remember(userProfile?.gender) { mutableStateOf(userProfile?.gender.orEmpty()) }
     val email = userProfile?.email.orEmpty()
     val isCityLocked = userProfile?.city?.isNotBlank() == true
 
@@ -126,7 +131,9 @@ fun SettingsScreen(
                     phone.trim(),
                     if (!isCityLocked && city.isNotBlank()) city.trim() else null,
                     notifMap,
-                    if (newPassword.isNotBlank()) newPassword else null
+                    if (newPassword.isNotBlank()) newPassword else null,
+                    dateOfBirth.trim(),
+                    gender.trim()
                 ) { success, err ->
                     isSaving = false
                     if (success) {
@@ -142,11 +149,13 @@ fun SettingsScreen(
                 try {
                     val repo = com.moviznow.app.data.repository.FirestoreRepository(context)
                     repo.updateUserProfile(
-                        name.trim(),
-                        phone.trim(),
-                        if (!isCityLocked && city.isNotBlank()) city.trim() else null,
-                        notifMap,
-                        if (newPassword.isNotBlank()) newPassword else null
+                        displayName = name.trim(),
+                        phone = phone.trim(),
+                        city = if (!isCityLocked && city.isNotBlank()) city.trim() else null,
+                        notificationPreferences = notifMap,
+                        newPassword = if (newPassword.isNotBlank()) newPassword else null,
+                        dateOfBirth = dateOfBirth.trim(),
+                        gender = gender.trim()
                     ) { success, err ->
                         isSaving = false
                         if (success) {
@@ -263,12 +272,23 @@ fun SettingsScreen(
                                     .background(MaterialTheme.colorScheme.surface),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Emerald500
-                                )
+                                if (!userProfile?.photoUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = userProfile?.photoUrl,
+                                        contentDescription = "Profile Photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(18.dp))
+                                    )
+                                } else {
+                                    Text(
+                                        text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Emerald500
+                                    )
+                                }
                             }
                         }
 
@@ -412,6 +432,79 @@ fun SettingsScreen(
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        // Date of Birth (synced from Google People API or editable)
+                        OutlinedTextField(
+                            value = dateOfBirth,
+                            onValueChange = { dateOfBirth = it },
+                            label = { Text("Date of Birth") },
+                            leadingIcon = { Icon(Icons.Default.Cake, contentDescription = null) },
+                            placeholder = { Text("YYYY-MM-DD (e.g. 1998-05-14)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // Gender Selection (synced from Google People API or selectable)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Gender",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("Male", "Female", "Other").forEach { option ->
+                                    val isSelected = gender.equals(option, ignoreCase = true)
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSelected) Emerald500 else MaterialTheme.colorScheme.surface,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (isSelected) Emerald500 else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { gender = option }
+                                    ) {
+                                        Text(
+                                            text = option,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (onSyncGoogleProfile != null && userProfile != null && !userProfile.isGuest) {
+                            OutlinedButton(
+                                onClick = onSyncGoogleProfile,
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald500),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Sync,
+                                    contentDescription = "Sync from Google",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Sync Photo, DOB & Gender from Google",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }

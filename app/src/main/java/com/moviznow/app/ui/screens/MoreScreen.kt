@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import coil.Coil
+import coil.compose.AsyncImage
 import com.moviznow.app.BuildConfig
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.context.AppThemeMode
@@ -122,12 +124,23 @@ fun MoreScreen(
                                 .background(Color(0xFF1E293B)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Emerald500
-                            )
+                            if (!userProfile?.photoUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = userProfile?.photoUrl,
+                                    contentDescription = "Profile Photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Text(
+                                    text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Emerald500
+                                )
+                            }
                         }
                     }
 

@@ -455,6 +455,8 @@ class SafeStorage private constructor(context: Context) {
         if (p.expiryDate != null) json.put("expiryDate", p.expiryDate)
         json.put("phone", p.phone)
         json.put("city", p.city)
+        json.put("dateOfBirth", p.dateOfBirth)
+        json.put("gender", p.gender)
         json.put("hasPassword", p.hasPassword)
         json.put("requirePasswordReset", p.requirePasswordReset)
         json.put("isGoogleUser", p.isGoogleUser)
@@ -675,6 +677,8 @@ class SafeStorage private constructor(context: Context) {
             trialActivated = obj.optBoolean("trialActivated", false),
             phone = obj.optString("phone", ""),
             city = obj.optString("city", ""),
+            dateOfBirth = obj.optString("dateOfBirth", obj.optString("dob", obj.optString("birthday", ""))),
+            gender = obj.optString("gender", ""),
             hasPassword = obj.optBoolean("hasPassword", false),
             requirePasswordReset = obj.optBoolean("requirePasswordReset", false),
             isGoogleUser = obj.optBoolean("isGoogleUser", false),
