@@ -92,6 +92,13 @@ fun HomeCategoryChips(
             val isFilterActiveOrOpen = hasActiveFilters || showCatalogFilters
             Box(
                 modifier = Modifier
+                    .tvFocusTarget(
+                        label = if (showCatalogFilters) "Hide Catalog Filters" else "Catalog Filters",
+                        category = "FILTER",
+                        actionHint = if (showCatalogFilters) "OK • Hide" else "OK • Open",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.06f
+                    )
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         if (isFilterActiveOrOpen) Color(0xFFF59E0B).copy(alpha = 0.15f)
@@ -102,13 +109,6 @@ fun HomeCategoryChips(
                         if (isFilterActiveOrOpen) Color(0xFFF59E0B).copy(alpha = 0.5f)
                         else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                         RoundedCornerShape(12.dp)
-                    )
-                    .tvFocusTarget(
-                        label = if (showCatalogFilters) "Hide Catalog Filters" else "Catalog Filters",
-                        category = "FILTER",
-                        actionHint = if (showCatalogFilters) "OK • Hide" else "OK • Open",
-                        shape = RoundedCornerShape(12.dp),
-                        scaleOnFocus = 1.06f
                     )
                     .clickable(onClick = onToggleFilters)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -157,6 +157,13 @@ private fun CategoryPill(
 
     Box(
         modifier = Modifier
+            .tvFocusTarget(
+                label = if (isSelected) "$label (Active)" else label,
+                category = "TAB",
+                actionHint = if (isSelected) "ACTIVE" else "OK • Select",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.06f
+            )
             .clip(RoundedCornerShape(12.dp))
             .then(
                 if (isSelected) Modifier.background(activeBrush)
@@ -167,13 +174,6 @@ private fun CategoryPill(
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                         RoundedCornerShape(12.dp)
                     )
-            )
-            .tvFocusTarget(
-                label = if (isSelected) "$label (Active)" else label,
-                category = "TAB",
-                actionHint = if (isSelected) "ACTIVE" else "OK • Select",
-                shape = RoundedCornerShape(12.dp),
-                scaleOnFocus = 1.06f
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),

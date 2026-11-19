@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +82,8 @@ fun UserProfileMenu(
         else -> Color(0xFF71717A)
     }
 
+    val tvFocusController = LocalTvFocusController.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -100,6 +103,19 @@ fun UserProfileMenu(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    if (native.action == android.view.KeyEvent.ACTION_DOWN) {
+                        tvFocusController.onRemoteKeyEvent(native.keyCode)
+                        if (isKeyboardBackKeyEvent(native) && native.repeatCount == 0) {
+                            onDismiss()
+                            return@onPreviewKeyEvent true
+                        }
+                    } else if (native.action == android.view.KeyEvent.ACTION_UP && isKeyboardBackKeyEvent(native)) {
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                }
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)

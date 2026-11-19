@@ -7,8 +7,7 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -267,11 +267,9 @@ fun AnimatedModalDialog(
                 .background(backdropColor)
                 .then(
                     if (dismissOnBackdropClick) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = triggerDismiss
-                        )
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures { triggerDismiss() }
+                        }
                     } else {
                         Modifier
                     }
@@ -423,11 +421,9 @@ fun AnimatedModalOverlay(
             .fillMaxSize()
             .graphicsLayer { alpha = backdropAlpha.value }
             .background(backdropColor)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = triggerDismiss
-            ),
+            .pointerInput(Unit) {
+                detectTapGestures { triggerDismiss() }
+            },
         contentAlignment = contentAlignment
     ) {
         Box(

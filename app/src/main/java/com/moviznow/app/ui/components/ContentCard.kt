@@ -308,7 +308,6 @@ fun ContentCard(
                 }
             }
             .padding(2.dp)
-            .clip(innerShape)
             .tvFocusTarget(
                 label = cardFocusLabel,
                 category = cardCategory,
@@ -316,6 +315,7 @@ fun ContentCard(
                 shape = innerShape,
                 scaleOnFocus = 1.035f
             )
+            .clip(innerShape)
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -625,8 +625,6 @@ fun ContentCard(
                             Box(
                                 modifier = Modifier
                                     .size(if (isSmall) 24.dp else 28.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isFavorite) SeasonBadgeBg else surfaceColor.copy(alpha = 0.88f))
                                     .tvFocusTarget(
                                         label = if (isFavorite) "Remove Favorite • $formattedTitle" else "Add to Favorites • $formattedTitle",
                                         category = "ACTION",
@@ -634,6 +632,8 @@ fun ContentCard(
                                         shape = CircleShape,
                                         scaleOnFocus = 1.18f
                                     )
+                                    .clip(CircleShape)
+                                    .background(if (isFavorite) SeasonBadgeBg else surfaceColor.copy(alpha = 0.88f))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onToggleFavorite()
@@ -653,8 +653,6 @@ fun ContentCard(
                             Box(
                                 modifier = Modifier
                                     .size(if (isSmall) 24.dp else 28.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isWatchLater) SeasonBadgeBg else surfaceColor.copy(alpha = 0.88f))
                                     .tvFocusTarget(
                                         label = if (isWatchLater) "Remove Watchlist • $formattedTitle" else "Add to Watchlist • $formattedTitle",
                                         category = "ACTION",
@@ -662,6 +660,8 @@ fun ContentCard(
                                         shape = CircleShape,
                                         scaleOnFocus = 1.18f
                                     )
+                                    .clip(CircleShape)
+                                    .background(if (isWatchLater) SeasonBadgeBg else surfaceColor.copy(alpha = 0.88f))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onToggleWatchLater()

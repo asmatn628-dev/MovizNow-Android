@@ -926,7 +926,9 @@ class MainActivity : AppCompatActivity() {
                         if (isUserLoggedIn && currentRoute != "login") {
                             Column(
                                 modifier = Modifier.focusProperties {
-                                    canFocus = !isOverlayBlockingMain
+                                    if (isOverlayBlockingMain) {
+                                        canFocus = false
+                                    }
                                 }
                             ) {
                                 AppHeader(
@@ -1055,7 +1057,9 @@ class MainActivity : AppCompatActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusProperties {
-                                    canFocus = !isShowingDetails && !isOverlayBlockingMain
+                                    if (isShowingDetails || isOverlayBlockingMain) {
+                                        canFocus = false
+                                    }
                                 }
                                 .graphicsLayer {
                                     if (detailsParallaxProgress > 0f) {
@@ -1475,7 +1479,9 @@ class MainActivity : AppCompatActivity() {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .focusProperties {
-                                        canFocus = isShowingDetails && !isOverlayBlockingMain
+                                        if (!isShowingDetails || isOverlayBlockingMain) {
+                                            canFocus = false
+                                        }
                                     }
                                     .background(MaterialTheme.colorScheme.background)
                                     .navigationBarsPadding()

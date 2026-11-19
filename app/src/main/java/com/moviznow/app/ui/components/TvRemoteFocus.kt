@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -54,7 +55,6 @@ import com.moviznow.app.ui.theme.Emerald400
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 
 fun isAndroidTvDevice(context: Context): Boolean {
     val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
@@ -80,6 +80,12 @@ fun isKeyboardBackKeyEvent(event: KeyEvent): Boolean {
     }
 }
 
+enum class TvHighlightMode {
+    NONE,
+    FOCUS,
+    HOVER
+}
+
 @Stable
 class TvFocusController(
     val isTvDevice: Boolean
@@ -95,21 +101,27 @@ class TvFocusController(
         private set
 
     /**
-     * Single-owner highlight tokens guarantee at most ONE card/button can display
-     * a hover/focus highlight at any moment across the entire window — eliminating
-     * dual-card hover artifacts caused by stale pointer hover or recycled Lazy items.
+     * Deterministic single-owner highlight state separating remote/keyboard focus from
+     * pointer hover. Eliminates both timing races between tvFocusTarget & TvFocusIndication
+     * and dual-card hover artifacts.
      */
-    var activeTargetId by mutableLongStateOf(0L)
+    var highlightMode by mutableStateOf(TvHighlightMode.NONE)
         private set
 
-    var activeTargetDrawsBorder by mutableStateOf(false)
+    var activeFocusTargetId by mutableLongStateOf(0L)
         private set
 
-    var activeIndicationId by mutableLongStateOf(0L)
+    var activeFocusTargetDrawsBorder by mutableStateOf(false)
         private set
 
-    private var lastTargetClaimMs = 0L
-    private var lastIndicationClaimMs = 0L
+    var activeFocusIndicationId by mutableLongStateOf(0L)
+        private set
+
+    var activeHoverId by mutableLongStateOf(0L)
+        private set
+
+    var activeHoverIsTarget by mutableStateOf(false)
+        private set
 
     /**
      * Optional window-level hardware key interceptor used by fullscreen video players
@@ -120,54 +132,67 @@ class TvFocusController(
 
     fun nextHighlightId(): Long = idGenerator.getAndIncrement()
 
-    fun claimTarget(id: Long, drawsBorder: Boolean) {
-        val now = SystemClock.uptimeMillis()
-        activeTargetId = id
-        activeTargetDrawsBorder = drawsBorder
-        lastTargetClaimMs = now
-        if (now - lastIndicationClaimMs > 40L) {
-            activeIndicationId = 0L
+    fun claimFocusTarget(id: Long, drawsBorder: Boolean) {
+        activeFocusTargetId = id
+        activeFocusTargetDrawsBorder = drawsBorder
+        activeHoverId = 0L
+        activeHoverIsTarget = false
+        highlightMode = TvHighlightMode.FOCUS
+    }
+
+    fun releaseFocusTarget(id: Long) {
+        if (activeFocusTargetId == id) {
+            activeFocusTargetId = 0L
+            activeFocusTargetDrawsBorder = false
+            if (highlightMode == TvHighlightMode.FOCUS && activeFocusIndicationId == 0L) {
+                highlightMode = TvHighlightMode.NONE
+            }
         }
     }
 
-    fun releaseTarget(id: Long) {
-        if (activeTargetId == id) {
-            activeTargetId = 0L
-            activeTargetDrawsBorder = false
+    fun claimFocusIndication(id: Long) {
+        activeFocusIndicationId = id
+        activeHoverId = 0L
+        activeHoverIsTarget = false
+        highlightMode = TvHighlightMode.FOCUS
+    }
+
+    fun releaseFocusIndication(id: Long) {
+        if (activeFocusIndicationId == id) {
+            activeFocusIndicationId = 0L
+            if (highlightMode == TvHighlightMode.FOCUS && activeFocusTargetId == 0L) {
+                highlightMode = TvHighlightMode.NONE
+            }
         }
     }
 
-    fun claimIndication(id: Long) {
-        val now = SystemClock.uptimeMillis()
-        activeIndicationId = id
-        lastIndicationClaimMs = now
-        if (now - lastTargetClaimMs > 40L) {
-            activeTargetId = 0L
-            activeTargetDrawsBorder = false
-        }
+    fun claimHover(id: Long, isTarget: Boolean) {
+        activeHoverId = id
+        activeHoverIsTarget = isTarget
+        highlightMode = TvHighlightMode.HOVER
     }
 
-    fun releaseIndication(id: Long) {
-        if (activeIndicationId == id) {
-            activeIndicationId = 0L
+    fun releaseHover(id: Long) {
+        if (activeHoverId == id) {
+            activeHoverId = 0L
+            activeHoverIsTarget = false
+            if (highlightMode == TvHighlightMode.HOVER) {
+                highlightMode = if (isRemoteMode && (activeFocusTargetId != 0L || activeFocusIndicationId != 0L)) {
+                    TvHighlightMode.FOCUS
+                } else {
+                    TvHighlightMode.NONE
+                }
+            }
         }
-    }
-
-    /**
-     * When a composable uses BOTH `tvFocusTarget(showBorder = true)` and `.clickable(...)`,
-     * both claim focus within a few milliseconds. Suppress the generic indication box so
-     * `tvFocusTarget` renders the single exact-shape highlight cleanly without double borders.
-     */
-    fun shouldSuppressIndication(): Boolean {
-        return activeTargetId != 0L &&
-            activeTargetDrawsBorder &&
-            abs(lastTargetClaimMs - lastIndicationClaimMs) <= 40L
     }
 
     fun clearActiveHighlight() {
-        activeTargetId = 0L
-        activeTargetDrawsBorder = false
-        activeIndicationId = 0L
+        activeFocusTargetId = 0L
+        activeFocusTargetDrawsBorder = false
+        activeFocusIndicationId = 0L
+        activeHoverId = 0L
+        activeHoverIsTarget = false
+        highlightMode = TvHighlightMode.NONE
     }
 
     fun onRemoteKeyEvent(keyCode: Int): Boolean {
@@ -212,7 +237,7 @@ class TvFocusController(
     }
 
     fun onTouchInteraction() {
-        if (isRemoteMode || activeTargetId != 0L || activeIndicationId != 0L) {
+        if (isRemoteMode || highlightMode != TvHighlightMode.NONE || activeFocusTargetId != 0L || activeFocusIndicationId != 0L || activeHoverId != 0L) {
             isRemoteMode = false
             clearActiveHighlight()
         }
@@ -284,25 +309,30 @@ private class TvFocusIndicationNode(
                     is FocusInteraction.Focus -> {
                         focusCount++
                         if (controller.isRemoteMode) {
-                            controller.claimIndication(nodeId)
+                            controller.claimFocusIndication(nodeId)
                         }
                     }
                     is FocusInteraction.Unfocus -> {
                         focusCount = (focusCount - 1).coerceAtLeast(0)
+                        if (focusCount == 0) {
+                            controller.releaseFocusIndication(nodeId)
+                        }
                     }
                     is HoverInteraction.Enter -> {
                         hoverCount++
-                        controller.claimIndication(nodeId)
+                        if (!controller.activeHoverIsTarget || controller.activeHoverId == 0L) {
+                            controller.claimHover(nodeId, isTarget = false)
+                        }
                     }
                     is HoverInteraction.Exit -> {
                         hoverCount = (hoverCount - 1).coerceAtLeast(0)
+                        if (hoverCount == 0) {
+                            controller.releaseHover(nodeId)
+                        }
                     }
                 }
                 val nowFocused = focusCount > 0
                 val nowHovered = hoverCount > 0
-                if (!nowFocused && !nowHovered) {
-                    controller.releaseIndication(nodeId)
-                }
                 if (nowFocused != isFocused || nowHovered != isHovered) {
                     isFocused = nowFocused
                     isHovered = nowHovered
@@ -315,15 +345,24 @@ private class TvFocusIndicationNode(
         coroutineScope.launch {
             var prevRemoteMode = controller.isRemoteMode
             snapshotFlow {
-                Triple(controller.isRemoteMode, controller.activeIndicationId, controller.activeTargetId)
+                val remote = controller.isRemoteMode
+                val mode = controller.highlightMode
+                val focusTargetOwnsBorder =
+                    controller.activeFocusTargetId != 0L && controller.activeFocusTargetDrawsBorder
+                val ownsFocus = mode == TvHighlightMode.FOCUS &&
+                    remote &&
+                    controller.activeFocusIndicationId == nodeId &&
+                    !focusTargetOwnsBorder
+                val ownsHover = mode == TvHighlightMode.HOVER &&
+                    !controller.activeHoverIsTarget &&
+                    controller.activeHoverId == nodeId
+                Triple(remote, ownsFocus, ownsHover)
             }.collect { (remoteMode, _, _) ->
                 if (remoteMode && !prevRemoteMode && isFocused) {
-                    controller.claimIndication(nodeId)
+                    controller.claimFocusIndication(nodeId)
                 }
                 prevRemoteMode = remoteMode
-                if (isFocused || isHovered || controller.activeIndicationId == nodeId) {
-                    invalidateDraw()
-                }
+                invalidateDraw()
             }
         }
     }
@@ -332,20 +371,32 @@ private class TvFocusIndicationNode(
         super.onReset()
         isFocused = false
         isHovered = false
-        controller.releaseIndication(nodeId)
+        controller.releaseFocusIndication(nodeId)
+        controller.releaseHover(nodeId)
     }
 
     override fun onDetach() {
         super.onDetach()
         isFocused = false
         isHovered = false
-        controller.releaseIndication(nodeId)
+        controller.releaseFocusIndication(nodeId)
+        controller.releaseHover(nodeId)
     }
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        val isOwner = controller.activeIndicationId == nodeId && !controller.shouldSuppressIndication()
-        val showHighlight = isOwner && (isHovered || (isFocused && controller.isRemoteMode))
+        val focusTargetOwnsBorder =
+            controller.activeFocusTargetId != 0L && controller.activeFocusTargetDrawsBorder
+        val showFocus = controller.highlightMode == TvHighlightMode.FOCUS &&
+            controller.isRemoteMode &&
+            isFocused &&
+            controller.activeFocusIndicationId == nodeId &&
+            !focusTargetOwnsBorder
+        val showHover = controller.highlightMode == TvHighlightMode.HOVER &&
+            isHovered &&
+            !controller.activeHoverIsTarget &&
+            controller.activeHoverId == nodeId
+        val showHighlight = showFocus || showHover
         if (showHighlight && size.width > 0f && size.height > 0f) {
             val minDim = minOf(size.width, size.height)
             val maxDim = maxOf(size.width, size.height)
@@ -423,20 +474,20 @@ fun Modifier.tvFocusTarget(
 
     // Track fresh pointer Enter/Exit interactions so a stationary pointer never steals
     // highlight back from keyboard/remote focus on another card.
-    LaunchedEffect(hoverInteractionSource, controller, targetId, showBorder) {
+    LaunchedEffect(hoverInteractionSource, controller, targetId) {
         var hoverCount = 0
         hoverInteractionSource.interactions.collect { interaction ->
             when (interaction) {
                 is HoverInteraction.Enter -> {
                     hoverCount++
                     isHovered = true
-                    controller.claimTarget(targetId, showBorder)
+                    controller.claimHover(targetId, isTarget = true)
                 }
                 is HoverInteraction.Exit -> {
                     hoverCount = (hoverCount - 1).coerceAtLeast(0)
                     isHovered = hoverCount > 0
-                    if (!isHovered && !(isFocused && controller.isRemoteMode)) {
-                        controller.releaseTarget(targetId)
+                    if (!isHovered) {
+                        controller.releaseHover(targetId)
                     }
                 }
             }
@@ -446,18 +497,26 @@ fun Modifier.tvFocusTarget(
     // If user focuses an element and then switches into remote mode, claim highlight immediately.
     LaunchedEffect(controller.isRemoteMode) {
         if (controller.isRemoteMode && isFocused) {
-            controller.claimTarget(targetId, showBorder)
+            controller.claimFocusTarget(targetId, showBorder)
         }
     }
 
     DisposableEffect(controller, targetId) {
         onDispose {
-            controller.releaseTarget(targetId)
+            controller.releaseFocusTarget(targetId)
+            controller.releaseHover(targetId)
         }
     }
 
-    val isOwner = controller.activeTargetId == targetId
-    val showHighlight = isOwner && (isHovered || (isFocused && controller.isRemoteMode))
+    val showFocusHighlight = controller.highlightMode == TvHighlightMode.FOCUS &&
+        controller.isRemoteMode &&
+        isFocused &&
+        controller.activeFocusTargetId == targetId
+    val showHoverHighlight = controller.highlightMode == TvHighlightMode.HOVER &&
+        isHovered &&
+        controller.activeHoverIsTarget &&
+        controller.activeHoverId == targetId
+    val showHighlight = showFocusHighlight || showHoverHighlight
     val scale by animateFloatAsState(
         targetValue = if (showHighlight) scaleOnFocus else 1f,
         animationSpec = spring(stiffness = 520f),
@@ -477,29 +536,48 @@ fun Modifier.tvFocusTarget(
             val nowFocused = state.isFocused
             isFocused = nowFocused
             if (nowFocused && controller.isRemoteMode) {
-                controller.claimTarget(targetId, showBorder)
-            } else if (!nowFocused && !isHovered) {
-                controller.releaseTarget(targetId)
+                controller.claimFocusTarget(targetId, showBorder)
+            } else if (!nowFocused) {
+                controller.releaseFocusTarget(targetId)
             }
         }
         .drawWithContent {
             drawContent()
             if (showHighlight && showBorder && size.width > 0f && size.height > 0f) {
-                val outline = shape.createOutline(size, layoutDirection, this)
+                // Soft luminous tint across the focused surface
+                val fillOutline = shape.createOutline(size, layoutDirection, this)
                 drawOutline(
-                    outline = outline,
-                    color = highlightColor.copy(alpha = 0.14f)
+                    outline = fillOutline,
+                    color = highlightColor.copy(alpha = 0.16f)
                 )
-                drawOutline(
-                    outline = outline,
-                    color = highlightColor,
-                    style = Stroke(width = 2.5.dp.toPx())
-                )
-                drawOutline(
-                    outline = outline,
-                    color = Color.White.copy(alpha = 0.8f),
-                    style = Stroke(width = 1.dp.toPx())
-                )
+
+                // Crisp outer Emerald stroke inset cleanly inside bounds so parent clips never slice it
+                val outerStrokePx = 3.dp.toPx()
+                val outerInset = outerStrokePx / 2f
+                if (size.width > outerStrokePx && size.height > outerStrokePx) {
+                    inset(horizontal = outerInset, vertical = outerInset) {
+                        val outerOutline = shape.createOutline(size, layoutDirection, this)
+                        drawOutline(
+                            outline = outerOutline,
+                            color = highlightColor,
+                            style = Stroke(width = outerStrokePx)
+                        )
+                    }
+                }
+
+                // Crisp inner white rim so highlight pops on both dark & bright posters
+                val innerStrokePx = 1.dp.toPx()
+                val innerInset = outerStrokePx + innerStrokePx / 2f
+                if (size.width > innerInset * 2f && size.height > innerInset * 2f) {
+                    inset(horizontal = innerInset, vertical = innerInset) {
+                        val innerOutline = shape.createOutline(size, layoutDirection, this)
+                        drawOutline(
+                            outline = innerOutline,
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = Stroke(width = innerStrokePx)
+                        )
+                    }
+                }
             }
         }
 }

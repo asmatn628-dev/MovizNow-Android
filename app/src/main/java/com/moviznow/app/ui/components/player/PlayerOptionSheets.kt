@@ -11,7 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -30,12 +31,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Tracks
@@ -265,6 +270,20 @@ fun PlayerPopupOverlay(
 ) {
     val context = LocalContext.current
     val isWideSheet = mode == PlayerPopupMode.EPISODES || mode == PlayerPopupMode.SHORTCUTS
+    val popupCloseFocusRequester = remember { FocusRequester() }
+    val popupShortcutsListFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(mode) {
+        if (mode != PlayerPopupMode.NONE) {
+            delay(90L)
+            if (mode == PlayerPopupMode.SHORTCUTS) {
+                runCatching { popupShortcutsListFocusRequester.requestFocus() }
+                    .onFailure { runCatching { popupCloseFocusRequester.requestFocus() } }
+            } else {
+                runCatching { popupCloseFocusRequester.requestFocus() }
+            }
+        }
+    }
 
     AnimatedVisibility(
         visible = mode != PlayerPopupMode.NONE,
@@ -275,11 +294,9 @@ fun PlayerPopupOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.6f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
+                .pointerInput(Unit) {
+                    detectTapGestures { onDismiss() }
+                }
                 .safeDrawingPadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
@@ -289,11 +306,9 @@ fun PlayerPopupOverlay(
                     .fillMaxWidth()
                     .widthIn(max = if (isWideSheet) 540.dp else 420.dp)
                     .heightIn(max = if (isWideSheet) 480.dp else 360.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* consume background taps inside sheet without stealing D-pad focus */ }
+                    },
                 shape = RoundedCornerShape(20.dp),
                 color = Color(0xFF14151A),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
@@ -347,6 +362,7 @@ fun PlayerPopupOverlay(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .size(36.dp)
+                                .focusRequester(popupCloseFocusRequester)
                                 .tvFocusTarget(
                                     label = "Close",
                                     category = "BUTTON",
@@ -395,7 +411,8 @@ fun PlayerPopupOverlay(
                             .remoteStepScroll(
                                 listState = popupListState,
                                 stepDp = 160.dp,
-                                isReadingPage = mode == PlayerPopupMode.SHORTCUTS
+                                isReadingPage = mode == PlayerPopupMode.SHORTCUTS,
+                                focusRequester = if (mode == PlayerPopupMode.SHORTCUTS) popupShortcutsListFocusRequester else null
                             ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -640,7 +657,13 @@ fun PlayerPopupOverlay(
                                                         chosen -> Emerald500
                                                         else -> Color.White.copy(alpha = 0.07f)
                                                     },
-                                                    border = if (chosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                                                    border = if (chosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                                    modifier = Modifier.tvFocusTarget(
+                                                        label = "Season ${s.seasonNumber}",
+                                                        category = "TAB",
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        scaleOnFocus = 1.06f
+                                                    )
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),

@@ -100,7 +100,6 @@ fun AppHeader(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
                         .tvFocusTarget(
                             label = "$headerText Home",
                             category = "HEADER",
@@ -108,6 +107,7 @@ fun AppHeader(
                             shape = RoundedCornerShape(12.dp),
                             scaleOnFocus = 1.05f
                         )
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onNavigate("home") }
                         .padding(vertical = 2.dp, horizontal = 2.dp)
                 ) {
@@ -264,7 +264,6 @@ fun AppHeader(
                         shape = CircleShape,
                         color = Emerald500,
                         modifier = Modifier
-                            .clip(CircleShape)
                             .tvFocusTarget(
                                 label = t("Login"),
                                 category = "HEADER",
@@ -272,6 +271,7 @@ fun AppHeader(
                                 shape = CircleShape,
                                 scaleOnFocus = 1.08f
                             )
+                            .clip(CircleShape)
                             .clickable { onLoginClick() }
                     ) {
                         Row(

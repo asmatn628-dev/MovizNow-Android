@@ -33,7 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -237,6 +240,16 @@ fun CollectionRow(
         // Horizontal LazyRow: takes first 5 items matching web
         if (isVisible) {
             val previewItems = remember(items) { items.take(5) }
+            val density = LocalDensity.current
+            val cardHeightsPx = remember(previewItems) { mutableStateMapOf<String, Int>() }
+            val maxCardHeightPx = cardHeightsPx.values.maxOrNull() ?: 0
+            val viewAllContainerHeight = remember(maxCardHeightPx, density) {
+                if (maxCardHeightPx > 0) {
+                    with(density) { maxCardHeightPx.toDp() }.coerceAtLeast(180.dp)
+                } else {
+                    340.dp
+                }
+            }
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
@@ -262,58 +275,69 @@ fun CollectionRow(
                         isWatched = if (watchedSet.isNotEmpty()) watchedSet.contains(item.id) else watched.contains(item.id),
                         isRecentlyOpened = lastOpenedContentId == item.id,
                         onToggleFavorite = onItemFav,
-                        onToggleWatchLater = onItemWatchLater
+                        onToggleWatchLater = onItemWatchLater,
+                        modifier = Modifier.onSizeChanged { size ->
+                            if (size.height > 0 && cardHeightsPx[item.id] != size.height) {
+                                cardHeightsPx[item.id] = size.height
+                            }
+                        }
                     )
                 }
 
-                // Trailing "View All" Card when more than 5 items
+                // Trailing "View All" Card when more than 5 items (vertically centered against content cards)
                 if (items.size > 5) {
                     item(key = "collection_view_all_card", contentType = "view_all_card") {
                         Box(
-                            modifier = Modifier
-                                .width(100.dp)
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                .border(
-                                    1.dp,
-                                    iconTint.copy(alpha = 0.4f),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .tvFocusTarget(
-                                    label = "View All • $title (${items.size})",
-                                    category = "COLLECTION",
-                                    actionHint = "OK • View All",
-                                    shape = RoundedCornerShape(14.dp),
-                                    scaleOnFocus = 1.04f
-                                )
-                                .clickable(onClick = onViewAllClick),
+                            modifier = Modifier.height(viewAllContainerHeight),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .width(100.dp)
+                                    .height(180.dp)
+                                    .tvFocusTarget(
+                                        label = "View All • $title (${items.size})",
+                                        category = "COLLECTION",
+                                        actionHint = "OK • View All",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.04f
+                                    )
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                    .border(
+                                        1.dp,
+                                        iconTint.copy(alpha = 0.4f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable(onClick = onViewAllClick)
+                                    .testTag("collection_view_all_card"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(iconTint.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowForward,
-                                        contentDescription = "View All",
-                                        tint = iconTint,
-                                        modifier = Modifier.size(18.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(iconTint.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowForward,
+                                            contentDescription = "View All",
+                                            tint = iconTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "View All",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = iconTint
                                     )
                                 }
-                                Text(
-                                    text = "View All",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = iconTint
-                                )
                             }
                         }
                     }

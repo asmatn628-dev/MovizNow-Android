@@ -26,8 +26,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +40,7 @@ import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.TelegramBlue
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +89,15 @@ fun PlaybackOptionsModal(
     }
     var copied by remember { mutableStateOf(false) }
     var reportedLocal by remember(isLinkReported) { mutableStateOf(isLinkReported) }
+    val tvFocusController = LocalTvFocusController.current
+    val primaryActionFocusRequester = remember { FocusRequester() }
+    val sheetScrollState = rememberScrollState()
+
+    // Request focus onto the primary player action as soon as the sheet opens so remote Up/Down works immediately
+    LaunchedEffect(Unit) {
+        delay(120L)
+        runCatching { primaryActionFocusRequester.requestFocus() }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -94,7 +107,21 @@ fun PlaybackOptionsModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    if (native.action == android.view.KeyEvent.ACTION_DOWN) {
+                        tvFocusController.onRemoteKeyEvent(native.keyCode)
+                        if (isKeyboardBackKeyEvent(native) && native.repeatCount == 0) {
+                            onDismiss()
+                            return@onPreviewKeyEvent true
+                        }
+                    } else if (native.action == android.view.KeyEvent.ACTION_UP && isKeyboardBackKeyEvent(native)) {
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                }
+                .remoteStepScroll(scrollState = sheetScrollState, stepDp = 160.dp)
+                .verticalScroll(sheetScrollState)
                 .padding(horizontal = 20.dp, vertical = 6.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -153,7 +180,13 @@ fun PlaybackOptionsModal(
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
+                        .tvFocusTarget(
+                            label = "Close",
+                            category = "BUTTON",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.12f
+                        )
                         .clip(CircleShape)
                         .background(Color(0xFF27272A))
                 ) {
@@ -193,7 +226,13 @@ fun PlaybackOptionsModal(
                                 onClick = { selectedUrl = cand.url },
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (isChosen) Emerald500 else Color(0xFF18181B),
-                                border = if (isChosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                                border = if (isChosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.tvFocusTarget(
+                                    label = label,
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                             ) {
                                 Text(
                                     text = label,
@@ -214,6 +253,17 @@ fun PlaybackOptionsModal(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .focusRequester(primaryActionFocusRequester)
+                        .tvFocusTarget(
+                            label = when {
+                                isMkv -> "Play Full Season"
+                                isSeries -> "Play Episode"
+                                else -> "Play Movie"
+                            },
+                            category = "BUTTON",
+                            shape = RoundedCornerShape(12.dp),
+                            scaleOnFocus = 1.03f
+                        )
                         .clip(RoundedCornerShape(12.dp))
                         .background(Emerald500)
                         .clickable {
@@ -248,6 +298,12 @@ fun PlaybackOptionsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(46.dp)
+                    .tvFocusTarget(
+                        label = "Play in Video Player",
+                        category = "BUTTON",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.03f
+                    )
                     .clip(RoundedCornerShape(12.dp))
                     .background(Emerald500.copy(alpha = 0.14f))
                     .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
@@ -284,6 +340,12 @@ fun PlaybackOptionsModal(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
+                        .tvFocusTarget(
+                            label = "MX Player",
+                            category = "BUTTON",
+                            shape = RoundedCornerShape(12.dp),
+                            scaleOnFocus = 1.04f
+                        )
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF3B82F6).copy(alpha = 0.16f))
                         .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
@@ -315,6 +377,12 @@ fun PlaybackOptionsModal(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
+                            .tvFocusTarget(
+                                label = "VLC Player",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.04f
+                            )
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFFF97316).copy(alpha = 0.16f))
                             .border(1.dp, Color(0xFFF97316).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
@@ -353,6 +421,16 @@ fun PlaybackOptionsModal(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .then(
+                            if (!reportedLocal) {
+                                Modifier.tvFocusTarget(
+                                    label = "Report Link",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.04f
+                                )
+                            } else Modifier
+                        )
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.16f)
@@ -401,6 +479,12 @@ fun PlaybackOptionsModal(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusTarget(
+                            label = "Copy Link",
+                            category = "BUTTON",
+                            shape = RoundedCornerShape(12.dp),
+                            scaleOnFocus = 1.04f
+                        )
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF27272A))
                         .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
@@ -438,6 +522,13 @@ fun PlaybackOptionsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
+                    .then(if (isZip) Modifier.focusRequester(primaryActionFocusRequester) else Modifier)
+                    .tvFocusTarget(
+                        label = if (isZip) "Download Zip" else "Download",
+                        category = "BUTTON",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.03f
+                    )
                     .clip(RoundedCornerShape(12.dp))
                     .background(downloadGradient)
                     .clickable {
@@ -468,6 +559,12 @@ fun PlaybackOptionsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(42.dp)
+                    .tvFocusTarget(
+                        label = "Share / Open in Telegram",
+                        category = "BUTTON",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.03f
+                    )
                     .clip(RoundedCornerShape(12.dp))
                     .background(TelegramBlue.copy(alpha = 0.15f))
                     .border(1.dp, TelegramBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))

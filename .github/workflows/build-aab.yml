@@ -125,7 +125,7 @@ jobs:
           fi
 
           # Strip the temporary debug signature from the AAB
-          zip -d dist-aab/MovizNow-release.aab "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" || true
+          zip -d dist-aab/MovizNow-release.aab "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
 
           # Sign the AAB with the Google Play Upload Keystore
           jarsigner -verbose \
@@ -140,16 +140,45 @@ jobs:
           # Verify the AAB signature
           jarsigner -verify -verbose -certs dist-aab/MovizNow-release.aab
 
-          # Sign the universal APK for direct install on Mobile or Android TV
+          # Strip the temporary debug signature from the APK, re-align, and sign with the exact same Upload Keystore
+          ZIPALIGN=$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
+            echo "ERROR: zipalign or apksigner not found in $ANDROID_SDK_ROOT/build-tools"
+            exit 1
+          fi
+
+          zip -d dist-apk/MovizNow-unsigned.apk "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+          "$ZIPALIGN" -P 16 -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk \
+            || "$ZIPALIGN" -p -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
+
           "$APKSIGNER" sign \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
             --ks "$KEYSTORE_FILE" \
             --ks-pass "pass:$STORE_PASS" \
             --ks-key-alias "$KEY_ALIAS" \
             --key-pass "pass:$KEY_PASS" \
             --out dist-apk/MovizNow-release-signed.apk \
-            dist-apk/MovizNow-unsigned.apk
-          "$APKSIGNER" verify dist-apk/MovizNow-release-signed.apk
+            dist-apk/MovizNow-aligned.apk
+
+          "$APKSIGNER" verify --verbose --print-certs dist-apk/MovizNow-release-signed.apk
+          rm -f dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
+
+          # Verify both AAB and APK are signed with the exact same certificate SHA-256
+          EXPECTED_SHA256=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS" \
+            | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')
+          APK_SHA256=$("$APKSIGNER" verify --print-certs dist-apk/MovizNow-release-signed.apk \
+            | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')
+
+          echo "Keystore / AAB SHA-256: $EXPECTED_SHA256"
+          echo "Signed APK     SHA-256: $APK_SHA256"
+          if [ -z "$EXPECTED_SHA256" ] || [ "$EXPECTED_SHA256" != "$APK_SHA256" ]; then
+            echo "ERROR: APK certificate SHA-256 does not match the AAB upload keystore!"
+            exit 1
+          fi
+          echo "Verified: AAB and APK are signed with the exact same keystore certificate."
 
           # Export PEM certificate and SHA fingerprints for Play Console & Firebase
           keytool -export -rfc \
@@ -159,11 +188,11 @@ jobs:
             -file dist-keystore/upload_certificate.pem
 
           KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_FILE")
-          CERT_INFO=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS")
+          CERT_INFO=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS")
 
           {
             echo "============================================================"
-            echo "MOVIZNOW GOOGLE PLAY UPLOAD KEYSTORE DETAILS"
+            echo "MOVIZNOW GOOGLE PLAY UPLOAD KEYSTORE DETAILS (AAB & APK)"
             echo "============================================================"
             echo "Keystore File : moviznow-upload.jks"
             echo "Key Alias     : $KEY_ALIAS"
@@ -171,7 +200,7 @@ jobs:
             echo "Key Password  : $KEY_PASS"
             echo ""
             echo "IMPORTANT — SAVE THIS KEYSTORE FOR FUTURE UPDATES:"
-            echo "To make sure all future GitHub Actions runs sign with this exact same key:"
+            echo "To make sure all future GitHub Actions runs sign BOTH AAB and APK with this exact same key:"
             echo "1. In your GitHub repo, go to: Settings -> Secrets and variables -> Actions"
             echo "2. Tap 'New repository secret'"
             echo "3. Name : UPLOAD_KEYSTORE_BASE64"
@@ -198,7 +227,7 @@ jobs:
         with:
           name: MovizNow-Release-APK
           path: dist-apk/MovizNow-release-signed.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 90
 
       - name: Upload Play Keystore & Certificate Backup

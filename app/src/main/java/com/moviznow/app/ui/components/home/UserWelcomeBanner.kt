@@ -296,7 +296,6 @@ fun UserWelcomeBanner(
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
                     .size(26.dp)
-                    .clip(CircleShape)
                     .tvFocusTarget(
                         label = if (isRefreshing) "Refreshing App Data..." else "Refresh App Data",
                         category = "ACTION",
@@ -304,6 +303,7 @@ fun UserWelcomeBanner(
                         shape = CircleShape,
                         scaleOnFocus = 1.18f
                     )
+                    .clip(CircleShape)
                     .clickable(enabled = !isRefreshing) { onRefresh() }
                     .testTag("welcome_banner_refresh_button")
             ) {

@@ -158,9 +158,6 @@ fun CuratedCollectionsOverview(
                         modifier = Modifier
                             .width(160.dp)
                             .height(220.dp)
-                            .clip(CuratedCardShape)
-                            .background(Zinc800)
-                            .border(1.dp, CuratedBorderColor, CuratedCardShape)
                             .tvFocusTarget(
                                 label = collection.title,
                                 category = "COLLECTION",
@@ -168,6 +165,9 @@ fun CuratedCollectionsOverview(
                                 shape = CuratedCardShape,
                                 scaleOnFocus = 1.04f
                             )
+                            .clip(CuratedCardShape)
+                            .background(Zinc800)
+                            .border(1.dp, CuratedBorderColor, CuratedCardShape)
                             .clickable(onClick = onCardClick)
                     ) {
                         if (posterUrl.isNotEmpty()) {
