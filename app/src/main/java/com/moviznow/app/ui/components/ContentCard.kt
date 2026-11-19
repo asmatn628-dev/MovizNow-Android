@@ -120,7 +120,7 @@ fun buildPosterImageRequest(
         .diskCachePolicy(CachePolicy.ENABLED)
         .allowHardware(true)
         .allowRgb565(true)
-        .crossfade(120)
+        .crossfade(false)
         .build()
 }
 

@@ -133,8 +133,9 @@ class MovizNowApp : Application(), ImageLoaderFactory {
             .memoryCachePolicy(CachePolicy.ENABLED)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.28)
+                    .maxSizePercent(0.32)
                     .strongReferencesEnabled(true)
+                    .weakReferencesEnabled(true)
                     .build()
             }
             .diskCachePolicy(CachePolicy.ENABLED)
@@ -150,7 +151,7 @@ class MovizNowApp : Application(), ImageLoaderFactory {
             .allowHardware(true)
             .allowRgb565(true)
             .respectCacheHeaders(false)
-            .crossfade(120)
+            .crossfade(false)
             .build()
     }
 }

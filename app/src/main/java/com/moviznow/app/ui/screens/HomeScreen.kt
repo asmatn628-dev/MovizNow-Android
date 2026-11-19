@@ -51,13 +51,18 @@ import com.moviznow.app.ui.theme.Emerald600
 import com.moviznow.app.ui.theme.Zinc800
 import com.moviznow.app.ui.theme.Zinc900
 
+import android.widget.Toast
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import coil.imageLoader
+import com.moviznow.app.data.repository.TmdbRepository
+import com.moviznow.app.data.repository.TmdbUpcomingItem
 import com.moviznow.app.ui.components.buildPosterImageRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Stable
 class HomeUiState {
@@ -95,6 +100,15 @@ class HomeUiState {
     var currentPage by mutableIntStateOf(1)
     var lastOpenedContentId by mutableStateOf<String?>(null)
     var lastSyncedHeaderQuery by mutableStateOf("")
+
+    // Hoisted Coming Soon state so scrolling past ComingSoonSection never resets it or flashes a spinner
+    var comingSoonFilterType by mutableStateOf("all")
+    var comingSoonItems by mutableStateOf<List<TmdbUpcomingItem>>(emptyList())
+    var isComingSoonLoading by mutableStateOf(true)
+    var comingSoonError by mutableStateOf<String?>(null)
+    var comingSoonLoadedFilter by mutableStateOf<String?>(null)
+    var comingSoonLibraryIndex by mutableStateOf(ComingSoonLibraryIndex())
+    var comingSoonIndexedContent by mutableStateOf<List<ContentItem>?>(null)
 
     val hasActiveFilters: Boolean
         get() = search.isNotBlank() ||
@@ -538,42 +552,91 @@ fun HomeScreen(
         }
     }
 
-    // Pre-warm horizontal carousel lead posters so scrolling onto carousels never flickers
-    LaunchedEffect(recentlyViewedItems, trendingItems, newlyAddedItems, otherCollections, contentMap) {
+    val tmdbRepository = remember { TmdbRepository() }
+
+    // Pre-index library titles for Coming Soon off the UI thread once per catalog update
+    LaunchedEffect(allContent) {
+        if (homeUiState.comingSoonIndexedContent !== allContent) {
+            val builtIndex = withContext(Dispatchers.Default) {
+                buildComingSoonLibraryIndex(allContent)
+            }
+            homeUiState.comingSoonLibraryIndex = builtIndex
+            homeUiState.comingSoonIndexedContent = allContent
+        }
+    }
+
+    // Load TMDB Coming Soon items above LazyColumn so scrolling never triggers re-fetch or height jumps
+    LaunchedEffect(homeUiState.comingSoonFilterType) {
+        val targetFilter = homeUiState.comingSoonFilterType
+        if (homeUiState.comingSoonLoadedFilter == targetFilter &&
+            (homeUiState.comingSoonItems.isNotEmpty() || homeUiState.comingSoonError != null)
+        ) {
+            homeUiState.isComingSoonLoading = false
+            return@LaunchedEffect
+        }
+        if (homeUiState.comingSoonItems.isEmpty()) {
+            homeUiState.isComingSoonLoading = true
+        }
+        homeUiState.comingSoonError = null
+        val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
+            context = context,
+            filter = targetFilter,
+            forceRefresh = false
+        )
+        homeUiState.comingSoonItems = result.items
+        homeUiState.comingSoonError = result.error
+        homeUiState.comingSoonLoadedFilter = targetFilter
+        homeUiState.isComingSoonLoading = false
+    }
+
+    // Pre-warm horizontal carousel posters so scrolling onto/off carousels never flickers
+    LaunchedEffect(
+        recentlyViewedItems,
+        trendingItems,
+        newlyAddedItems,
+        otherCollections,
+        homeUiState.comingSoonItems,
+        contentMap
+    ) {
         val loader = context.imageLoader
         val appCtx = context.applicationContext
-        recentlyViewedItems.take(4).forEach { item ->
+        recentlyViewedItems.take(6).forEach { item ->
             if (item.posterUrl.isNotBlank()) {
                 loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = true))
             }
         }
-        trendingItems.take(4).forEach { item ->
+        trendingItems.take(5).forEach { item ->
             if (item.posterUrl.isNotBlank()) {
                 loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = false))
             }
         }
-        newlyAddedItems.take(4).forEach { item ->
+        newlyAddedItems.take(5).forEach { item ->
             if (item.posterUrl.isNotBlank()) {
                 loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = false))
             }
         }
-        otherCollections.take(4).forEach { col ->
+        otherCollections.take(6).forEach { col ->
             val url = col.contentIds.firstNotNullOfOrNull { contentMap[it]?.posterUrl?.takeIf { p -> p.isNotBlank() } }
             if (!url.isNullOrBlank()) {
                 loader.enqueue(buildPosterImageRequest(appCtx, url, isSmall = false))
             }
         }
+        homeUiState.comingSoonItems.take(5).forEach { item ->
+            if (item.posterUrl.isNotBlank()) {
+                loader.enqueue(buildPosterImageRequest(appCtx, item.posterUrl, isSmall = false))
+            }
+        }
     }
 
-    // Lookahead poster prefetching ahead of visible grid rows during fast vertical scrolling
+    // Bidirectional lookahead poster prefetching ahead of visible grid rows during vertical scrolling
     LaunchedEffect(homeUiState.listState, gridRows, rowKeyToIndex) {
         if (gridRows.isEmpty()) return@LaunchedEffect
         val loader = context.imageLoader
         val appCtx = context.applicationContext
-        val prefetchedUrls = HashSet<String>(32)
+        val prefetchedUrls = HashSet<String>(48)
 
-        // Warm first 3 rows immediately
-        for (idx in 0 until minOf(3, gridRows.size)) {
+        // Warm first 4 rows immediately
+        for (idx in 0 until minOf(4, gridRows.size)) {
             gridRows[idx].forEach { item ->
                 val url = item.posterUrl.trim()
                 if (url.isNotEmpty() && prefetchedUrls.add(url)) {
@@ -584,26 +647,40 @@ fun HomeScreen(
 
         snapshotFlow {
             val visible = homeUiState.listState.layoutInfo.visibleItemsInfo
+            var minRow = Int.MAX_VALUE
             var maxRow = -1
             for (i in visible.indices) {
                 val key = visible[i].key as? String ?: continue
                 val rowIdx = rowKeyToIndex[key]
-                if (rowIdx != null && rowIdx > maxRow) {
-                    maxRow = rowIdx
+                if (rowIdx != null) {
+                    if (rowIdx < minRow) minRow = rowIdx
+                    if (rowIdx > maxRow) maxRow = rowIdx
                 }
             }
-            maxRow
+            if (maxRow >= 0) minRow to maxRow else -1 to -1
         }
             .distinctUntilChanged()
-            .collect { lastVisibleRow ->
+            .collect { (firstVisibleRow, lastVisibleRow) ->
                 if (lastVisibleRow >= 0) {
-                    val startIdx = (lastVisibleRow + 1).coerceAtMost(gridRows.lastIndex)
-                    val endIdx = (lastVisibleRow + 6).coerceAtMost(gridRows.lastIndex)
-                    for (idx in startIdx..endIdx) {
+                    val downStart = (lastVisibleRow + 1).coerceAtMost(gridRows.lastIndex)
+                    val downEnd = (lastVisibleRow + 6).coerceAtMost(gridRows.lastIndex)
+                    for (idx in downStart..downEnd) {
                         gridRows[idx].forEach { item ->
                             val url = item.posterUrl.trim()
                             if (url.isNotEmpty() && prefetchedUrls.add(url)) {
                                 loader.enqueue(buildPosterImageRequest(appCtx, url, isSmall = false))
+                            }
+                        }
+                    }
+                    if (firstVisibleRow > 0) {
+                        val upStart = (firstVisibleRow - 4).coerceAtLeast(0)
+                        val upEnd = (firstVisibleRow - 1).coerceAtLeast(0)
+                        for (idx in upStart..upEnd) {
+                            gridRows[idx].forEach { item ->
+                                val url = item.posterUrl.trim()
+                                if (url.isNotEmpty() && prefetchedUrls.add(url)) {
+                                    loader.enqueue(buildPosterImageRequest(appCtx, url, isSmall = false))
+                                }
                             }
                         }
                     }
@@ -943,7 +1020,43 @@ fun HomeScreen(
                     isVisible = homeUiState.isComingSoonVisible,
                     onToggleVisibility = { homeUiState.isComingSoonVisible = !homeUiState.isComingSoonVisible },
                     onContentClick = handleContentOpen,
-                    listState = homeUiState.comingSoonListState
+                    listState = homeUiState.comingSoonListState,
+                    filterType = homeUiState.comingSoonFilterType,
+                    onFilterTypeChange = { nextFilter ->
+                        homeUiState.comingSoonFilterType = nextFilter
+                    },
+                    tmdbItems = homeUiState.comingSoonItems,
+                    isLoadingTmdb = homeUiState.isComingSoonLoading,
+                    tmdbError = homeUiState.comingSoonError,
+                    libraryIndex = homeUiState.comingSoonLibraryIndex,
+                    onRefreshTmdb = {
+                        if (!homeUiState.isComingSoonLoading) {
+                            coroutineScope.launch {
+                                homeUiState.isComingSoonLoading = true
+                                homeUiState.comingSoonError = null
+                                val activeFilter = homeUiState.comingSoonFilterType
+                                val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
+                                    context = context,
+                                    filter = activeFilter,
+                                    forceRefresh = true
+                                )
+                                homeUiState.comingSoonItems = result.items
+                                homeUiState.comingSoonError = result.error
+                                homeUiState.comingSoonLoadedFilter = activeFilter
+                                homeUiState.isComingSoonLoading = false
+                                if (result.error == null) {
+                                    Toast.makeText(context, "Coming Soon updated from TMDB", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                    onUpdateTmdbItemOtt = { itemId, mediaType, ottPlatform ->
+                        homeUiState.comingSoonItems = homeUiState.comingSoonItems.map { existing ->
+                            if (existing.id == itemId && existing.mediaType == mediaType) {
+                                existing.copy(ottPlatform = ottPlatform)
+                            } else existing
+                        }
+                    }
                 )
             }
         }

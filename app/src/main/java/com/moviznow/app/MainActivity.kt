@@ -891,6 +891,32 @@ class MainActivity : AppCompatActivity() {
                                     val onHomeContentClick = remember { { id: String -> openContentDetails(id) } }
                                     val onHomeToggleFav = remember { { id: String -> firestoreRepo.toggleFavorite(id) } }
                                     val onHomeToggleWatchLater = remember { { id: String -> firestoreRepo.toggleWatchLater(id) } }
+                                    val onHomeNavigateToMembership = remember { { navigateTo("membership") } }
+                                    val onHomeNavigateToReviews = remember { { navigateTo("reviews") } }
+                                    val onHomeNavigate = remember { { route: String -> navigateTo(route) } }
+                                    val onHomeClearBackStack = remember {
+                                        {
+                                            detailsContentStack.clear()
+                                            navigationBackStack.clear()
+                                            navigationBackStack.add("home")
+                                            Unit
+                                        }
+                                    }
+                                    val currentProfileState = rememberUpdatedState(userProfile)
+                                    val onHomeRefresh = remember(coroutineScope) {
+                                        {
+                                            coroutineScope.launch {
+                                                val latestProfile = currentProfileState.value
+                                                com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                                                    context = this@MainActivity,
+                                                    currentUserUid = latestProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid,
+                                                    currentProfile = latestProfile,
+                                                    reason = "manual"
+                                                )
+                                            }
+                                            Unit
+                                        }
+                                    }
                                     HomeScreen(
                                         allContent = allContent,
                                         userProfile = userProfile,
@@ -909,24 +935,11 @@ class MainActivity : AppCompatActivity() {
                                         onContentClick = onHomeContentClick,
                                         onToggleFavorite = onHomeToggleFav,
                                         onToggleWatchLater = onHomeToggleWatchLater,
-                                        onRefresh = {
-                                            coroutineScope.launch {
-                                                com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
-                                                    context = this@MainActivity,
-                                                    currentUserUid = userProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid,
-                                                    currentProfile = userProfile,
-                                                    reason = "manual"
-                                                )
-                                            }
-                                        },
-                                        onNavigateToMembership = { navigateTo("membership") },
-                                        onNavigateToReviews = { navigateTo("reviews") },
-                                        onNavigate = { route -> navigateTo(route) },
-                                        onClearBackStack = {
-                                            detailsContentStack.clear()
-                                            navigationBackStack.clear()
-                                            navigationBackStack.add("home")
-                                        },
+                                        onRefresh = onHomeRefresh,
+                                        onNavigateToMembership = onHomeNavigateToMembership,
+                                        onNavigateToReviews = onHomeNavigateToReviews,
+                                        onNavigate = onHomeNavigate,
+                                        onClearBackStack = onHomeClearBackStack,
                                         reviews = reviews,
                                         lastExportedAtPkt = lastExportedAtPkt,
                                         homeUiState = homeUiState

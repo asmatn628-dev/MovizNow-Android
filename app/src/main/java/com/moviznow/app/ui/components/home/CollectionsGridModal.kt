@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -142,11 +143,12 @@ fun CollectionsGridModal(
                                 }
                         ) {
                             if (posterUrl.isNotEmpty()) {
+                                val context = LocalContext.current
+                                val imageRequest = remember(posterUrl) {
+                                    com.moviznow.app.ui.components.buildPosterImageRequest(context, posterUrl, isSmall = false)
+                                }
                                 AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
-                                        .data(posterUrl)
-                                        .crossfade(true)
-                                        .build(),
+                                    model = imageRequest,
                                     contentDescription = collection.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

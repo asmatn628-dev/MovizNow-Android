@@ -65,10 +65,60 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 
-private data class LibraryMatchInfo(
+@Immutable
+data class ComingSoonLibraryMatchInfo(
     val year: Int,
     val sequelTag: String?
 )
+
+@Immutable
+data class ComingSoonLibraryIndex(
+    val hdLibraryMap: Map<String, List<ComingSoonLibraryMatchInfo>> = emptyMap(),
+    val catalogMatchMap: Map<String, ContentItem> = emptyMap()
+)
+
+fun buildComingSoonLibraryIndex(allContent: List<ContentItem>): ComingSoonLibraryIndex {
+    val hdMap = HashMap<String, MutableList<ComingSoonLibraryMatchInfo>>()
+    val matchMap = HashMap<String, ContentItem>()
+
+    fun addHdTitle(title: String, year: Int) {
+        val clean = normalizeClean(title)
+        if (clean.isBlank()) return
+        val info = ComingSoonLibraryMatchInfo(year = year, sequelTag = extractSequelTag(title))
+        hdMap.getOrPut(clean) { mutableListOf() }.add(info)
+    }
+
+    for (c in allContent) {
+        val hasLinks = hasContentLinks(c)
+        if (hasLinks && isContentHdPrint(c)) {
+            if (c.title.isNotBlank()) addHdTitle(c.title, c.year)
+            if (c.secondTitle.isNotBlank()) addHdTitle(c.secondTitle, c.year)
+        }
+
+        if (c.status.equals("coming_soon", ignoreCase = true) ||
+            c.status.equals("upcoming", ignoreCase = true) ||
+            c.isUpcoming
+        ) continue
+
+        if (c.title.isNotBlank()) {
+            val cleanTitle = normalizeClean(c.title)
+            if (cleanTitle.isNotBlank() && !matchMap.containsKey(cleanTitle)) {
+                matchMap[cleanTitle] = c
+            }
+        }
+        if (c.secondTitle.isNotBlank()) {
+            val cleanSecond = normalizeClean(c.secondTitle)
+            if (cleanSecond.isNotBlank() && !matchMap.containsKey(cleanSecond)) {
+                matchMap[cleanSecond] = c
+            }
+        }
+    }
+
+    return ComingSoonLibraryIndex(
+        hdLibraryMap = hdMap,
+        catalogMatchMap = matchMap
+    )
+}
 
 private val PART_ONE_REGEX = Regex("""\bpart\s*one\b""", RegexOption.IGNORE_CASE)
 private val PART_TWO_REGEX = Regex("""\bpart\s*two\b""", RegexOption.IGNORE_CASE)
@@ -237,17 +287,21 @@ fun ComingSoonSection(
     onToggleVisibility: () -> Unit = {},
     onContentClick: (String) -> Unit,
     listState: LazyListState = rememberLazyListState(),
+    filterType: String = "all",
+    onFilterTypeChange: (String) -> Unit = {},
+    tmdbItems: List<TmdbUpcomingItem> = emptyList(),
+    isLoadingTmdb: Boolean = false,
+    tmdbError: String? = null,
+    libraryIndex: ComingSoonLibraryIndex? = null,
+    onRefreshTmdb: () -> Unit = {},
+    onUpdateTmdbItemOtt: (Int, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var filterType by remember { mutableStateOf("all") } // "all", "movie", "tv"
     var isViewAllOpen by remember { mutableStateOf(false) }
 
     val tmdbRepository = remember { TmdbRepository() }
-    var tmdbItems by remember { mutableStateOf<List<TmdbUpcomingItem>>(emptyList()) }
-    var isLoadingTmdb by remember { mutableStateOf(true) }
-    var tmdbError by remember { mutableStateOf<String?>(null) }
 
     // Selected TMDB item for full-height details modal
     var selectedTmdbItem by remember { mutableStateOf<TmdbUpcomingItem?>(null) }
@@ -262,20 +316,6 @@ fun ComingSoonSection(
     var lightboxInitialIndex by remember { mutableStateOf(0) }
     var isLightboxOpen by remember { mutableStateOf(false) }
 
-    // Fetch live TMDB Coming Soon items matching active filter using src/services/tmdb.ts logic + 6h cache
-    LaunchedEffect(filterType) {
-        isLoadingTmdb = true
-        tmdbError = null
-        val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
-            context = context,
-            filter = filterType,
-            forceRefresh = false
-        )
-        tmdbItems = result.items
-        tmdbError = result.error
-        isLoadingTmdb = false
-    }
-
     // Fetch extra details (trailer, gallery, OTT platform) when a TMDB item is clicked
     LaunchedEffect(selectedTmdbItem?.id, selectedTmdbItem?.mediaType) {
         val item = selectedTmdbItem
@@ -285,11 +325,7 @@ fun ComingSoonSection(
             val extras = tmdbRepository.fetchItemExtraDetails(item.id, item.mediaType)
             selectedItemExtras = extras
             if (!extras.ottPlatform.isNullOrBlank()) {
-                tmdbItems = tmdbItems.map { existing ->
-                    if (existing.id == item.id && existing.mediaType == item.mediaType) {
-                        existing.copy(ottPlatform = extras.ottPlatform)
-                    } else existing
-                }
+                onUpdateTmdbItemOtt(item.id, item.mediaType, extras.ottPlatform)
                 selectedTmdbItem = selectedTmdbItem?.let { current ->
                     if (current.id == item.id && current.mediaType == item.mediaType) {
                         current.copy(ottPlatform = extras.ottPlatform)
@@ -322,49 +358,11 @@ fun ComingSoonSection(
         }
     }
 
-    // Pre-index HD content in library in O(N) once matching ComingSoonSection.tsx hdLibraryMap
-    val hdLibraryMap = remember(allContent) {
-        val map = HashMap<String, MutableList<LibraryMatchInfo>>()
-        fun addTitle(title: String, year: Int) {
-            val clean = normalizeClean(title)
-            if (clean.isBlank()) return
-            val info = LibraryMatchInfo(year = year, sequelTag = extractSequelTag(title))
-            map.getOrPut(clean) { mutableListOf() }.add(info)
-        }
-
-        for (c in allContent) {
-            if (!hasContentLinks(c)) continue
-            if (isContentHdPrint(c)) {
-                if (c.title.isNotBlank()) addTitle(c.title, c.year)
-                if (c.secondTitle.isNotBlank()) addTitle(c.secondTitle, c.year)
-            }
-        }
-        map
+    val effectiveIndex = libraryIndex ?: remember(allContent) {
+        buildComingSoonLibraryIndex(allContent)
     }
-
-    // Map of non-HD / existing library items by normalized title (with sequelTag + year safety)
-    val catalogMatchMap = remember(allContent) {
-        val map = HashMap<String, ContentItem>()
-        for (c in allContent) {
-            if (c.status.equals("coming_soon", ignoreCase = true) ||
-                c.status.equals("upcoming", ignoreCase = true) ||
-                c.isUpcoming
-            ) continue
-            if (c.title.isNotBlank()) {
-                val cleanTitle = normalizeClean(c.title)
-                if (cleanTitle.isNotBlank() && !map.containsKey(cleanTitle)) {
-                    map[cleanTitle] = c
-                }
-            }
-            if (c.secondTitle.isNotBlank()) {
-                val cleanSecond = normalizeClean(c.secondTitle)
-                if (cleanSecond.isNotBlank() && !map.containsKey(cleanSecond)) {
-                    map[cleanSecond] = c
-                }
-            }
-        }
-        map
-    }
+    val hdLibraryMap = effectiveIndex.hdLibraryMap
+    val catalogMatchMap = effectiveIndex.catalogMatchMap
 
     fun findCatalogMatch(item: TmdbUpcomingItem): ContentItem? {
         val titles = listOf(item.title, item.originalTitle).filter { it.isNotBlank() }
@@ -417,7 +415,6 @@ fun ComingSoonSection(
 
     val totalCount = filteredTmdbItems.size
     val displayTmdbItems = remember(filteredTmdbItems) { filteredTmdbItems.take(5) }
-    val pillShape = RoundedCornerShape(50)
 
     Column(
         modifier = modifier
@@ -504,21 +501,7 @@ fun ComingSoonSection(
                 IconButton(
                     onClick = {
                         if (!isLoadingTmdb) {
-                            coroutineScope.launch {
-                                isLoadingTmdb = true
-                                tmdbError = null
-                                val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
-                                    context = context,
-                                    filter = filterType,
-                                    forceRefresh = true
-                                )
-                                tmdbItems = result.items
-                                tmdbError = result.error
-                                isLoadingTmdb = false
-                                if (result.error == null) {
-                                    Toast.makeText(context, "Coming Soon updated from TMDB", Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                            onRefreshTmdb()
                         }
                     },
                     modifier = Modifier.size(28.dp)
@@ -599,7 +582,7 @@ fun ComingSoonSection(
                             pillShape
                         )
                         .clickable {
-                            filterType = key
+                            onFilterTypeChange(key)
                             if (!isVisible) onToggleVisibility()
                         }
                         .padding(horizontal = 13.dp, vertical = 5.dp),
@@ -625,7 +608,7 @@ fun ComingSoonSection(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp),
+                            .height(262.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(
@@ -651,18 +634,7 @@ fun ComingSoonSection(
                         OutlinedButton(
                             onClick = {
                                 if (!isLoadingTmdb) {
-                                    coroutineScope.launch {
-                                        isLoadingTmdb = true
-                                        tmdbError = null
-                                        val result = tmdbRepository.fetchUpcomingCombinedWithStatus(
-                                            context = context,
-                                            filter = filterType,
-                                            forceRefresh = true
-                                        )
-                                        tmdbItems = result.items
-                                        tmdbError = result.error
-                                        isLoadingTmdb = false
-                                    }
+                                    onRefreshTmdb()
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -687,7 +659,9 @@ fun ComingSoonSection(
                             key = { "${it.mediaType}_${it.id}" },
                             contentType = { "tmdb_upcoming_card" }
                         ) { item ->
-                            val matchedCatalog = findCatalogMatch(item)
+                            val matchedCatalog = remember(item.id, item.mediaType, catalogMatchMap) {
+                                findCatalogMatch(item)
+                            }
                             TmdbComingSoonCard(
                                 item = item,
                                 catalogPrintLabel = matchedCatalog?.quality?.takeIf { it.isNotBlank() && !isHdPrint(it) },
@@ -811,7 +785,7 @@ fun ComingSoonSection(
                                         if (selected) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant,
                                         pillShape
                                     )
-                                    .clickable { filterType = key }
+                                    .clickable { onFilterTypeChange(key) }
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -873,7 +847,9 @@ fun ComingSoonSection(
                                 key = { "${it.mediaType}_${it.id}" },
                                 contentType = { "tmdb_upcoming_grid_card" }
                             ) { item ->
-                                val matchedCatalog = findCatalogMatch(item)
+                                val matchedCatalog = remember(item.id, item.mediaType, catalogMatchMap) {
+                                    findCatalogMatch(item)
+                                }
                                 TmdbComingSoonCard(
                                     item = item,
                                     catalogPrintLabel = matchedCatalog?.quality?.takeIf { it.isNotBlank() && !isHdPrint(it) },
