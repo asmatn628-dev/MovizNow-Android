@@ -3,6 +3,7 @@ package com.moviznow.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -10,9 +11,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -22,7 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.components.LocalTvFocusController
 import com.moviznow.app.ui.components.details.ContactSupportButtons
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -34,6 +42,15 @@ fun PrivacyPolicyScreen(
     modifier: Modifier = Modifier
 ) {
     val appName = settings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
+    val listState = rememberLazyListState()
+    val listFocusRequester = remember { FocusRequester() }
+    val tvFocusController = LocalTvFocusController.current
+
+    LaunchedEffect(tvFocusController.isRemoteMode) {
+        if (tvFocusController.isRemoteMode) {
+            runCatching { listFocusRequester.requestFocus() }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -65,7 +82,12 @@ fun PrivacyPolicyScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier
+                            .focusProperties { down = listFocusRequester }
+                            .tvFocusTarget(label = "Back", shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -84,9 +106,16 @@ fun PrivacyPolicyScreen(
         modifier = modifier
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .remoteStepScroll(
+                    listState = listState,
+                    stepDp = 180.dp,
+                    isReadingPage = true,
+                    focusRequester = listFocusRequester
+                ),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -220,7 +249,8 @@ fun PrivacyPolicyScreen(
                 ContactSupportButtons(
                     content = null,
                     userProfile = userProfile,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    upFocusRequester = listFocusRequester
                 )
             }
         }

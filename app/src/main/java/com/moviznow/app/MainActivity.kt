@@ -32,8 +32,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -201,6 +203,16 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
             tvFocusController?.onRemoteKeyEvent(event.keyCode)
+            if (isKeyboardBackKeyEvent(event) && event.repeatCount == 0) {
+                tvFocusController?.enableRemoteMode()
+                onBackPressedDispatcher.onBackPressed()
+                return true
+            }
+        } else if (event.action == android.view.KeyEvent.ACTION_UP && isKeyboardBackKeyEvent(event)) {
+            return true
+        }
+        if (tvFocusController?.activeKeyInterceptor?.invoke(event) == true) {
+            return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -418,9 +430,32 @@ class MainActivity : AppCompatActivity() {
                 var searchQuery by remember { mutableStateOf("") }
                 var showUserProfileMenu by remember { mutableStateOf(false) }
 
+                var selectedTopUpPlanId by remember { mutableStateOf("1m") }
+
+                // Active Streaming & Modal state
+                var isExtracting by remember { mutableStateOf(false) }
+                var activeStreamUrl by remember { mutableStateOf<String?>(null) }
+                var activeStreamTitle by remember { mutableStateOf<String?>(null) }
+                var activeStreamCandidates by remember { mutableStateOf<List<com.moviznow.app.data.model.CandidateLink>>(emptyList()) }
+                var activePlaybackSession by remember { mutableStateOf<com.moviznow.app.data.model.InAppPlaybackSession?>(null) }
+                var showPlaybackOptions by remember { mutableStateOf(false) }
+                var showInAppPlayer by remember { mutableStateOf(false) }
+                var playerFuUrl by remember { mutableStateOf<String?>(null) }
+                var playerFuTitle by remember { mutableStateOf("") }
+                var showPlayerFu by remember { mutableStateOf(false) }
+
                 // Unified Back Handler with Double-Press Back to Exit on root screen
                 BackHandler(enabled = true) {
                     when {
+                        showPlayerFu -> {
+                            showPlayerFu = false
+                        }
+                        showInAppPlayer -> {
+                            showInAppPlayer = false
+                        }
+                        showPlaybackOptions -> {
+                            showPlaybackOptions = false
+                        }
                         isSearchActive -> {
                             isSearchActive = false
                         }
@@ -448,20 +483,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-
-                var selectedTopUpPlanId by remember { mutableStateOf("1m") }
-
-                // Active Streaming & Modal state
-                var isExtracting by remember { mutableStateOf(false) }
-                var activeStreamUrl by remember { mutableStateOf<String?>(null) }
-                var activeStreamTitle by remember { mutableStateOf<String?>(null) }
-                var activeStreamCandidates by remember { mutableStateOf<List<com.moviznow.app.data.model.CandidateLink>>(emptyList()) }
-                var activePlaybackSession by remember { mutableStateOf<com.moviznow.app.data.model.InAppPlaybackSession?>(null) }
-                var showPlaybackOptions by remember { mutableStateOf(false) }
-                var showInAppPlayer by remember { mutableStateOf(false) }
-                var playerFuUrl by remember { mutableStateOf<String?>(null) }
-                var playerFuTitle by remember { mutableStateOf("") }
-                var showPlayerFu by remember { mutableStateOf(false) }
 
                 val activeAuthUid = userProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
                 val isUserLoggedIn = !activeAuthUid.isNullOrBlank()
@@ -896,12 +917,18 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val activeSearchState = if (currentRoute == "home") homeUiState else globalSearchUiState
+                val focusManager = LocalFocusManager.current
+                val isOverlayBlockingMain = isSearchActive || showInAppPlayer || showPlayerFu || showUserProfileMenu || showPlaybackOptions
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
                     topBar = {
                         if (isUserLoggedIn && currentRoute != "login") {
-                            Column {
+                            Column(
+                                modifier = Modifier.focusProperties {
+                                    canFocus = !isOverlayBlockingMain
+                                }
+                            ) {
                                 AppHeader(
                                     userProfile = userProfile,
                                     notifications = notifications,
@@ -1016,10 +1043,20 @@ class MainActivity : AppCompatActivity() {
                             label = "DetailsParallaxProgress"
                         )
 
+                        // Clear stale focus whenever foreground layer changes so keyboard/remote
+                        // focus never stays trapped on hidden background screens
+                        LaunchedEffect(isShowingDetails, currentRoute, selectedContentId, isOverlayBlockingMain) {
+                            focusManager.clearFocus(force = true)
+                            focusController.clearActiveHighlight()
+                        }
+
                         // Layer 1: Base Screen + BottomNavBar (stays mounted underneath MovieDetailsScreen for 0-jank Back transition)
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .focusProperties {
+                                    canFocus = !isShowingDetails && !isOverlayBlockingMain
+                                }
                                 .graphicsLayer {
                                     if (detailsParallaxProgress > 0f) {
                                         translationX = -size.width * 0.14f * detailsParallaxProgress
@@ -1437,6 +1474,9 @@ class MainActivity : AppCompatActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .focusProperties {
+                                        canFocus = isShowingDetails && !isOverlayBlockingMain
+                                    }
                                     .background(MaterialTheme.colorScheme.background)
                                     .navigationBarsPadding()
                             ) {

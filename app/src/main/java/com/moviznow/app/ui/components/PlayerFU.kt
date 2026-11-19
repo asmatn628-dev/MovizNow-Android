@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -224,6 +225,75 @@ private fun PlayerFuContent(
             customViewCallback = null
         } else {
             closePlayerFu()
+        }
+    }
+
+    val tvFocusController = LocalTvFocusController.current
+    val latestFuKeyHandler by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
+        if (event.isCtrlPressed || event.isMetaPressed) return@rememberUpdatedState false
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        val isUp = event.action == KeyEvent.ACTION_UP
+        if (!isDown && !isUp) return@rememberUpdatedState false
+
+        fun evalVideoJs(js: String) {
+            webViewRef?.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(!v){var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){try{v=fs[i].contentDocument&&fs[i].contentDocument.querySelector('video');if(v)break;}catch(e){}}}if(v){$js}})();",
+                null
+            )
+        }
+
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_K,
+            KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (isDown && event.repeatCount == 0) {
+                    evalVideoJs("if(v.paused){v.play();}else{v.pause();}")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_J,
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (isDown) {
+                    evalVideoJs("v.currentTime=Math.max(0,(v.currentTime||0)-10);")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_L,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (isDown) {
+                    evalVideoJs("v.currentTime=(v.currentTime||0)+10;")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_M,
+            KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                if (isDown && event.repeatCount == 0) {
+                    evalVideoJs("v.muted=!v.muted;")
+                }
+                true
+            }
+            KeyEvent.KEYCODE_R -> {
+                if (isDown && event.repeatCount == 0) {
+                    interactionTick++
+                    activity?.requestedOrientation = if (isLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    DisposableEffect(tvFocusController) {
+        val interceptor: (KeyEvent) -> Boolean = { ev -> latestFuKeyHandler(ev) }
+        tvFocusController.activeKeyInterceptor = interceptor
+        onDispose {
+            if (tvFocusController.activeKeyInterceptor === interceptor) {
+                tvFocusController.activeKeyInterceptor = null
+            }
         }
     }
 
@@ -734,6 +804,12 @@ private fun FuGlassIconButton(
     Box(
         modifier = modifier
             .size(48.dp)
+            .tvFocusTarget(
+                label = "Player Control",
+                category = "BUTTON",
+                shape = CircleShape,
+                scaleOnFocus = 1.1f
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

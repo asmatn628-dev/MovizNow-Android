@@ -65,6 +65,7 @@ import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.UpcomingSubscriptionManager
+import com.moviznow.app.ui.components.tvFocusTarget
 
 private fun parseLinkSizeToMB(sizeStr: String, unit: String): Double {
     val value = sizeStr.trim().toDoubleOrNull() ?: 0.0
@@ -295,6 +296,7 @@ fun SeasonProgressCard(
                     val accessible = isSeasonAccessible(season)
                     Box(
                         modifier = Modifier
+                            .tvFocusTarget(label = "Season ${season.seasonNumber}", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(
                                 if (isSelected) Color(0xFF10B981)
@@ -580,6 +582,7 @@ fun SeasonProgressCard(
 
                                 Box(
                                     modifier = Modifier
+                                        .tvFocusTarget(label = "Mark Season Watched", shape = RoundedCornerShape(10.dp))
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
                                             if (isAllSeasonWatched) Color(0xFF10B981)
@@ -1168,6 +1171,7 @@ fun StreamLinkActionCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(36.dp)
+                            .tvFocusTarget(label = "Play", shape = RoundedCornerShape(9.dp))
                             .clip(RoundedCornerShape(9.dp))
                             .background(playBrush)
                             .then(
@@ -1208,6 +1212,7 @@ fun StreamLinkActionCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(36.dp)
+                        .tvFocusTarget(label = "Download", shape = RoundedCornerShape(9.dp))
                         .clip(RoundedCornerShape(9.dp))
                         .background(downloadBrush)
                         .then(
@@ -1247,6 +1252,7 @@ fun StreamLinkActionCard(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
+                            .tvFocusTarget(label = "Telegram", shape = RoundedCornerShape(9.dp))
                             .clip(RoundedCornerShape(9.dp))
                             .background(
                                 if (isLocked) surfaceVariantColor

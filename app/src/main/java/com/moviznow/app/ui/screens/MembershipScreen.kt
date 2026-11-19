@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,8 @@ import coil.compose.AsyncImage
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.*
 import com.moviznow.app.ui.components.details.ContactSupportButtons
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald700
 
@@ -65,11 +68,15 @@ fun MembershipScreen(
         context.startActivity(intent)
     }
 
+    val listState = rememberLazyListState()
+
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
         contentPadding = PaddingValues(top = 16.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
@@ -222,6 +229,7 @@ fun MembershipScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .tvFocusTarget(label = "VIP Tier", shape = RoundedCornerShape(12.dp))
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
@@ -243,6 +251,7 @@ fun MembershipScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .tvFocusTarget(label = "Basic Tier", shape = RoundedCornerShape(12.dp))
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         if (selectedTier == "basic") Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))

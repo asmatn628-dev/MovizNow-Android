@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -241,9 +242,27 @@ fun AnimatedModalDialog(
             triggerDismiss()
         }
 
+        val tvFocusController = LocalTvFocusController.current
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    if (native.action == android.view.KeyEvent.ACTION_DOWN) {
+                        tvFocusController.onRemoteKeyEvent(native.keyCode)
+                        if (properties.dismissOnBackPress && isKeyboardBackKeyEvent(native) && native.repeatCount == 0) {
+                            triggerDismiss()
+                            return@onPreviewKeyEvent true
+                        }
+                    } else if (native.action == android.view.KeyEvent.ACTION_UP &&
+                        properties.dismissOnBackPress &&
+                        isKeyboardBackKeyEvent(native)
+                    ) {
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                }
                 .graphicsLayer { alpha = backdropAlpha.value }
                 .background(backdropColor)
                 .then(

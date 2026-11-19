@@ -32,6 +32,7 @@ import com.moviznow.app.data.context.AppThemeMode
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.util.RoleUtils
@@ -69,6 +70,7 @@ fun MoreScreen(
         state = listState,
         modifier = modifier
             .fillMaxSize()
+            .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false)
             .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)

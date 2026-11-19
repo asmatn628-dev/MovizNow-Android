@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,8 @@ import com.moviznow.app.data.model.ReviewItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import java.text.SimpleDateFormat
 import java.util.*
@@ -43,6 +46,7 @@ fun ReviewsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val listState = rememberLazyListState()
     var selectedFilter by remember { mutableStateOf<String>("all") } // "all", "5", "4", "3", "mine"
     var showWriteDialog by remember { mutableStateOf(false) }
 
@@ -109,7 +113,10 @@ fun ReviewsScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier.tvFocusTarget(label = "Back", shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -125,7 +132,8 @@ fun ReviewsScreen(
                             containerColor = Emerald500.copy(alpha = 0.2f),
                             contentColor = Emerald500
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.tvFocusTarget(label = "Rate Us", shape = RoundedCornerShape(12.dp))
                     ) {
                         Icon(Icons.Default.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -143,9 +151,11 @@ fun ReviewsScreen(
         modifier = modifier
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

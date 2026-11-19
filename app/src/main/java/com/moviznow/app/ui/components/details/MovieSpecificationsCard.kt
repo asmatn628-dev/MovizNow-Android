@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.ui.components.tvFocusTarget
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -287,6 +288,11 @@ fun MovieSpecificationsCard(
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
+                                .then(
+                                    if (onFilterClick != null) {
+                                        Modifier.tvFocusTarget(shape = pillShape)
+                                    } else Modifier
+                                )
                                 .clip(pillShape)
                                 .background(qBgColor, pillShape)
                                 .border(0.5.dp, qTextColor.copy(alpha = 0.25f), pillShape)
@@ -470,6 +476,7 @@ fun MovieSpecificationsCard(
                             if (translationMode != "original") {
                                 Box(
                                     modifier = Modifier
+                                        .tvFocusTarget(shape = RoundedCornerShape(8.dp))
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(surfaceVariantColor)
                                         .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
@@ -489,6 +496,7 @@ fun MovieSpecificationsCard(
                             } else {
                                 Box(
                                     modifier = Modifier
+                                        .tvFocusTarget(shape = RoundedCornerShape(8.dp))
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0xFF10B981).copy(alpha = 0.14f))
                                         .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
@@ -525,6 +533,7 @@ fun MovieSpecificationsCard(
                                 }
                                 Box(
                                     modifier = Modifier
+                                        .tvFocusTarget(shape = RoundedCornerShape(8.dp))
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0xFF10B981).copy(alpha = 0.14f))
                                         .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
@@ -564,6 +573,7 @@ fun MovieSpecificationsCard(
                     } else if (onUpgradeForTranslate != null) {
                         Box(
                             modifier = Modifier
+                                .tvFocusTarget(shape = RoundedCornerShape(8.dp))
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
                                 .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
@@ -638,8 +648,10 @@ fun MovieSpecificationsCard(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
+                            .tvFocusTarget(shape = RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable { isExpandedSynopsis = !isExpandedSynopsis }
-                            .padding(top = 6.dp, bottom = 2.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -757,6 +769,11 @@ private fun SpecChip(
     Box(
         modifier = Modifier
             .wrapContentSize()
+            .then(
+                if (isInteractive && onClick != null) {
+                    Modifier.tvFocusTarget(shape = pillShape)
+                } else Modifier
+            )
             .clip(pillShape)
             .background(surfaceVariantColor, pillShape)
             .border(

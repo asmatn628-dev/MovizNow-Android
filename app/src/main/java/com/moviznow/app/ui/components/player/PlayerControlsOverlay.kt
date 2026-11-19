@@ -29,6 +29,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.cast.MediaRouteButton
 import androidx.media3.common.util.UnstableApi
 import com.moviznow.app.data.util.PlaybackProgressStore
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import kotlin.math.roundToInt
 
@@ -102,6 +105,9 @@ fun PlayerControlsOverlay(
     onOpenQualityPopup: () -> Unit,
     onOpenAudioPopup: () -> Unit,
     onOpenSubtitlesPopup: () -> Unit,
+    onOpenShortcutsPopup: () -> Unit = {},
+    shortcutFeedbackText: String? = null,
+    playPauseFocusRequester: FocusRequester? = null,
     onStartOver: () -> Unit,
     onRetry: () -> Unit
 ) {
@@ -181,6 +187,43 @@ fun PlayerControlsOverlay(
                         color = Color.White,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Black
+                    )
+                }
+            }
+        }
+
+        // 2b. Keyboard Shortcut Feedback Pill (Top Center)
+        AnimatedVisibility(
+            visible = !shortcutFeedbackText.isNullOrBlank() && !isHolding2x && !isSlidingGesture,
+            enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 18.dp)
+        ) {
+            Surface(
+                color = Color(0xFF0E1015).copy(alpha = 0.88f),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.65f)),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Keyboard,
+                        contentDescription = null,
+                        tint = Emerald500,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = shortcutFeedbackText.orEmpty(),
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -378,7 +421,14 @@ fun PlayerControlsOverlay(
             ) {
                 IconButton(
                     onClick = onToggleLock,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .tvFocusTarget(
+                            label = "Unlock Screen",
+                            category = "BUTTON",
+                            shape = RoundedCornerShape(16.dp),
+                            scaleOnFocus = 1.08f
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Default.LockOpen,
@@ -540,7 +590,14 @@ fun PlayerControlsOverlay(
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.55f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                            modifier = Modifier.size(52.dp)
+                            modifier = Modifier
+                                .size(52.dp)
+                                .tvFocusTarget(
+                                    label = "Rewind 10s",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -557,7 +614,19 @@ fun PlayerControlsOverlay(
                             shape = CircleShape,
                             color = Emerald500,
                             shadowElevation = 8.dp,
-                            modifier = Modifier.size(66.dp)
+                            modifier = Modifier
+                                .size(66.dp)
+                                .then(
+                                    if (playPauseFocusRequester != null) {
+                                        Modifier.focusRequester(playPauseFocusRequester)
+                                    } else Modifier
+                                )
+                                .tvFocusTarget(
+                                    label = if (isPlaying) "Pause" else "Play",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.1f
+                                )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -574,7 +643,14 @@ fun PlayerControlsOverlay(
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.55f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                            modifier = Modifier.size(52.dp)
+                            modifier = Modifier
+                                .size(52.dp)
+                                .tvFocusTarget(
+                                    label = "Forward 10s",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -754,6 +830,12 @@ fun PlayerControlsOverlay(
                             highlighted = false,
                             onClick = onCycleResizeMode
                         )
+                        PlayerActionPill(
+                            icon = Icons.Default.Keyboard,
+                            label = "Shortcuts",
+                            highlighted = false,
+                            onClick = onOpenShortcutsPopup
+                        )
                     }
                 }
             }
@@ -777,7 +859,13 @@ fun PlayerControlsOverlay(
                 color = Color(0xFF101217).copy(alpha = 0.92f),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.7f)),
-                shadowElevation = 6.dp
+                shadowElevation = 6.dp,
+                modifier = Modifier.tvFocusTarget(
+                    label = "Play Next Episode",
+                    category = "BUTTON",
+                    shape = RoundedCornerShape(14.dp),
+                    scaleOnFocus = 1.05f
+                )
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -978,7 +1066,14 @@ private fun GlassHeaderButton(
         shape = CircleShape,
         color = Color.Black.copy(alpha = 0.48f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        modifier = Modifier.size(44.dp)
+        modifier = Modifier
+            .size(44.dp)
+            .tvFocusTarget(
+                label = contentDescription,
+                category = "BUTTON",
+                shape = CircleShape,
+                scaleOnFocus = 1.12f
+            )
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1052,7 +1147,14 @@ private fun PlayerActionPill(
             width = 1.dp,
             color = if (highlighted) Emerald500.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f)
         ),
-        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+        modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .tvFocusTarget(
+                label = label,
+                category = "BUTTON",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.06f
+            )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

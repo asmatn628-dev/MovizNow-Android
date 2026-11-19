@@ -31,6 +31,7 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
@@ -54,7 +55,8 @@ fun FavoritesScreen(
         columns = GridCells.Adaptive(minSize = 150.dp),
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .remoteStepScroll(gridState = gridState, stepDp = 180.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

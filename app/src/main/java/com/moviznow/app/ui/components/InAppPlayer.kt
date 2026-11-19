@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -55,6 +56,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAndroidRectF
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -111,6 +113,7 @@ import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.player.MovizPlaybackService
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
+import com.moviznow.app.ui.components.player.PLAYER_SPEED_OPTIONS
 import com.moviznow.app.ui.components.player.PlayerControlsOverlay
 import com.moviznow.app.ui.components.player.PlayerHudType
 import com.moviznow.app.ui.components.player.PlayerPopupMode
@@ -425,6 +428,17 @@ private fun InAppPlayerContent(
     var hudHideJob by remember { mutableStateOf<Job?>(null) }
     var doubleTapResetJob by remember { mutableStateOf<Job?>(null) }
     var controlsInteractionTick by remember { mutableIntStateOf(0) }
+
+    // Universal keyboard shortcut state & feedback HUD
+    val tvFocusController = LocalTvFocusController.current
+    val playPauseFocusRequester = remember { FocusRequester() }
+    var shortcutFeedbackText by remember { mutableStateOf<String?>(null) }
+    var shortcutFeedbackJob by remember { mutableStateOf<Job?>(null) }
+    var preMuteVolumeIndex by remember(maxVolume) {
+        val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        mutableIntStateOf(if (currentVol > 0) currentVol else (maxVolume / 2).coerceAtLeast(1))
+    }
+    var lastSelectedSubtitleTrack by remember { mutableStateOf<PlayerTrackOption?>(null) }
 
     // Connect MediaController to MovizPlaybackService (hosts CastPlayer wrapping ExoPlayer)
     var activePlayer by remember { mutableStateOf<Player?>(null) }
@@ -1149,6 +1163,509 @@ private fun InAppPlayerContent(
         controlsInteractionTick++
     }
 
+    fun showShortcutFeedback(message: String) {
+        shortcutFeedbackText = message
+        shortcutFeedbackJob?.cancel()
+        shortcutFeedbackJob = scope.launch {
+            delay(1250L)
+            shortcutFeedbackText = null
+        }
+    }
+
+    fun triggerSeekByWithHud(deltaSec: Int) {
+        val player = activePlayer
+        val cur = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+        val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs)
+        val target = if (dur > 0L) {
+            (cur + deltaSec * 1000L).coerceIn(0L, dur)
+        } else {
+            (cur + deltaSec * 1000L).coerceAtLeast(0L)
+        }
+        player?.seekTo(target)
+        currentPositionMs = target
+        PlaybackProgressStore.saveProgress(context, currentContentKey, target, dur)
+        doubleTapDeltaSec = if ((deltaSec < 0 && doubleTapDeltaSec < 0) || (deltaSec > 0 && doubleTapDeltaSec > 0)) {
+            doubleTapDeltaSec + deltaSec
+        } else {
+            deltaSec
+        }
+        doubleTapResetJob?.cancel()
+        doubleTapResetJob = scope.launch {
+            delay(850L)
+            doubleTapDeltaSec = 0
+        }
+    }
+
+    fun triggerVolumeStep(stepDelta: Int) {
+        val currentIdx = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val targetIdx = (currentIdx + stepDelta).coerceIn(0, maxVolume)
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+        if (targetIdx > 0) {
+            preMuteVolumeIndex = targetIdx
+        }
+        hudVolume = targetIdx.toFloat() / maxVolume.toFloat()
+        hudType = PlayerHudType.VOLUME
+        hudHideJob?.cancel()
+        hudHideJob = scope.launch {
+            delay(900L)
+            hudType = PlayerHudType.NONE
+        }
+    }
+
+    fun triggerToggleMute() {
+        val currentIdx = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val targetIdx = if (currentIdx > 0) {
+            preMuteVolumeIndex = currentIdx
+            0
+        } else {
+            preMuteVolumeIndex.coerceIn(1, maxVolume)
+        }
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+        hudVolume = targetIdx.toFloat() / maxVolume.toFloat()
+        hudType = PlayerHudType.VOLUME
+        hudHideJob?.cancel()
+        hudHideJob = scope.launch {
+            delay(900L)
+            hudType = PlayerHudType.NONE
+        }
+        showShortcutFeedback(if (targetIdx == 0) "Muted" else "Unmuted")
+    }
+
+    fun triggerToggleSubtitlesQuick() {
+        val player = activePlayer ?: return
+        val currentlySelected = subtitleTrackOptions.firstOrNull { it.isSelected }
+        if (currentlySelected != null) {
+            lastSelectedSubtitleTrack = currentlySelected
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            showShortcutFeedback("Subtitles: Off")
+        } else {
+            val preferred = lastSelectedSubtitleTrack?.let { prev ->
+                subtitleTrackOptions.firstOrNull {
+                    it.groupIndex == prev.groupIndex && it.trackIndex == prev.trackIndex
+                }
+            } ?: subtitleTrackOptions.firstOrNull()
+            if (preferred != null) {
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+                applyTrackOverride(preferred)
+                lastSelectedSubtitleTrack = preferred
+                showShortcutFeedback("Subtitles: ${preferred.label}")
+            } else {
+                showShortcutFeedback("No subtitles available")
+            }
+        }
+    }
+
+    fun triggerStepPlaybackSpeed(direction: Int) {
+        val currentIdx = PLAYER_SPEED_OPTIONS.indexOfFirst { abs(it - playbackSpeed) < 0.01f }
+            .takeIf { it >= 0 } ?: PLAYER_SPEED_OPTIONS.indexOf(1.0f)
+        val nextIdx = (currentIdx + direction).coerceIn(0, PLAYER_SPEED_OPTIONS.lastIndex)
+        val nextSpeed = PLAYER_SPEED_OPTIONS[nextIdx]
+        playbackSpeed = nextSpeed
+        activePlayer?.setPlaybackSpeed(nextSpeed)
+        showShortcutFeedback(if (nextSpeed == 1.0f) "Speed: 1.0x (Normal)" else "Speed: ${nextSpeed}x")
+    }
+
+    fun triggerJumpPercent(digit: Int) {
+        val player = activePlayer ?: return
+        val dur = player.duration.coerceAtLeast(durationMs)
+        if (dur <= 0L) return
+        val pct = digit * 10
+        val target = ((dur * pct) / 100L).coerceIn(0L, dur)
+        player.seekTo(target)
+        currentPositionMs = target
+        PlaybackProgressStore.saveProgress(context, currentContentKey, target, dur)
+        showShortcutFeedback("Jump $pct% • ${PlaybackProgressStore.formatDurationMs(target)}")
+    }
+
+    val latestKeyHandler by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
+        if (isInPipMode) return@rememberUpdatedState false
+        if (event.isCtrlPressed || event.isMetaPressed) return@rememberUpdatedState false
+
+        val keyCode = event.keyCode
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        val isUp = event.action == KeyEvent.ACTION_UP
+        if (!isDown && !isUp) return@rememberUpdatedState false
+
+        // When screen is locked, prevent accidental playback shortcuts; U unlocks, other keys reveal Unlock pill
+        if (isLocked) {
+            if (keyCode == KeyEvent.KEYCODE_U) {
+                if (isDown && event.repeatCount == 0) {
+                    isLocked = false
+                    controlsVisible = true
+                    markControlInteraction()
+                    showShortcutFeedback("Controls Unlocked")
+                }
+                return@rememberUpdatedState true
+            }
+            if (keyCode == KeyEvent.KEYCODE_SPACE ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_K
+            ) {
+                if (isDown && event.repeatCount == 0) {
+                    controlsVisible = true
+                    markControlInteraction()
+                    showShortcutFeedback("Locked • Press U to unlock")
+                }
+                return@rememberUpdatedState true
+            }
+            return@rememberUpdatedState false
+        }
+
+        // Shortcuts sheet open: H / ? / Info / Space closes it cleanly; Up/Down scroll list
+        if (activePopup == PlayerPopupMode.SHORTCUTS) {
+            if (keyCode == KeyEvent.KEYCODE_H ||
+                keyCode == KeyEvent.KEYCODE_SLASH ||
+                keyCode == KeyEvent.KEYCODE_INFO ||
+                keyCode == KeyEvent.KEYCODE_SPACE
+            ) {
+                if (isDown && event.repeatCount == 0) {
+                    activePopup = PlayerPopupMode.NONE
+                    markControlInteraction()
+                }
+                return@rememberUpdatedState true
+            }
+        }
+
+        // Universal alphabet & media shortcuts (YouTube / Netflix / VLC / Plex standard)
+        val digitValue = when (keyCode) {
+            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> 0
+            KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> 1
+            KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> 2
+            KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> 3
+            KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> 4
+            KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> 5
+            KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> 6
+            KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> 7
+            KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> 8
+            KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> 9
+            else -> -1
+        }
+        if (digitValue >= 0 && activePopup == PlayerPopupMode.NONE) {
+            if (isDown && event.repeatCount == 0) {
+                triggerJumpPercent(digitValue)
+            }
+            return@rememberUpdatedState true
+        }
+
+        when (keyCode) {
+            KeyEvent.KEYCODE_K,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (isDown && event.repeatCount == 0) {
+                    val player = activePlayer
+                    if (player != null) {
+                        if (player.isPlaying) {
+                            player.pause()
+                            showShortcutFeedback("Paused")
+                        } else {
+                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                            player.play()
+                            showShortcutFeedback("Playing")
+                        }
+                    }
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_SPACE -> {
+                if (activePopup == PlayerPopupMode.NONE) {
+                    if (isDown && event.repeatCount == 0) {
+                        val player = activePlayer
+                        if (player != null) {
+                            if (player.isPlaying) {
+                                player.pause()
+                                showShortcutFeedback("Paused")
+                            } else {
+                                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                                player.play()
+                                showShortcutFeedback("Playing")
+                            }
+                        }
+                        markControlInteraction()
+                    }
+                    true
+                } else false
+            }
+
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (isDown && event.repeatCount == 0) {
+                    activePlayer?.let { p ->
+                        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
+                        p.play()
+                    }
+                    showShortcutFeedback("Playing")
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (isDown && event.repeatCount == 0) {
+                    activePlayer?.pause()
+                    showShortcutFeedback("Paused")
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_J,
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (isDown) {
+                    triggerSeekByWithHud(-10)
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_L,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (isDown) {
+                    triggerSeekByWithHud(10)
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_M,
+            KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                if (isDown && event.repeatCount == 0) {
+                    triggerToggleMute()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_PLUS,
+            KeyEvent.KEYCODE_EQUALS,
+            KeyEvent.KEYCODE_NUMPAD_ADD -> {
+                if (isDown) {
+                    triggerVolumeStep(1)
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_MINUS,
+            KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> {
+                if (isDown) {
+                    triggerVolumeStep(-1)
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_C -> {
+                if (isDown && event.repeatCount == 0) {
+                    if (event.isShiftPressed) {
+                        activePopup = if (activePopup == PlayerPopupMode.SUBTITLES) PlayerPopupMode.NONE else PlayerPopupMode.SUBTITLES
+                    } else {
+                        triggerToggleSubtitlesQuick()
+                    }
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_F -> {
+                if (isDown && event.repeatCount == 0) {
+                    resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                    showShortcutFeedback("Aspect: ${resizeModes[resizeModeIndex].second}")
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_R -> {
+                if (isDown && event.repeatCount == 0) {
+                    val toPortrait = isLandscape
+                    activity?.requestedOrientation = if (toPortrait) {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                    showShortcutFeedback(if (toPortrait) "Orientation: Portrait" else "Orientation: Landscape")
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_I -> {
+                if (isDown && event.repeatCount == 0) {
+                    if (isPipSupported && !isCastingRemote) {
+                        enterPipNow()
+                    } else {
+                        showShortcutFeedback("Picture-in-Picture unavailable")
+                    }
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_S -> {
+                if (isDown && event.repeatCount == 0) {
+                    activePopup = if (activePopup == PlayerPopupMode.SPEED) PlayerPopupMode.NONE else PlayerPopupMode.SPEED
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_Q -> {
+                if (isDown && event.repeatCount == 0) {
+                    activePopup = if (activePopup == PlayerPopupMode.QUALITY) PlayerPopupMode.NONE else PlayerPopupMode.QUALITY
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_A -> {
+                if (isDown && event.repeatCount == 0) {
+                    activePopup = if (activePopup == PlayerPopupMode.AUDIO) PlayerPopupMode.NONE else PlayerPopupMode.AUDIO
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_E -> {
+                if (isDown && event.repeatCount == 0) {
+                    if (hasSeriesEpisodes) {
+                        activePopup = if (activePopup == PlayerPopupMode.EPISODES) PlayerPopupMode.NONE else PlayerPopupMode.EPISODES
+                    } else {
+                        showShortcutFeedback("No episodes for this title")
+                    }
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_N,
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (isDown && event.repeatCount == 0) {
+                    val upcoming = nextEpisodePair
+                    if (upcoming != null) {
+                        showShortcutFeedback(if (nextEpisodeLabel.isNotBlank()) "Up Next: $nextEpisodeLabel" else "Next Episode")
+                        switchToEpisode(upcoming.first, upcoming.second, isAutoNext = false)
+                    } else {
+                        showShortcutFeedback("No next episode")
+                    }
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_LEFT_BRACKET,
+            KeyEvent.KEYCODE_COMMA -> {
+                if (isDown && event.repeatCount == 0) {
+                    triggerStepPlaybackSpeed(-1)
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_RIGHT_BRACKET,
+            KeyEvent.KEYCODE_PERIOD -> {
+                if (isDown && event.repeatCount == 0) {
+                    triggerStepPlaybackSpeed(1)
+                    markControlInteraction()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_MOVE_HOME -> {
+                if (isDown && event.repeatCount == 0 && activePopup == PlayerPopupMode.NONE) {
+                    resumedBannerMs = null
+                    activePlayer?.seekTo(0L)
+                    currentPositionMs = 0L
+                    showShortcutFeedback("Restarted • 0:00")
+                    markControlInteraction()
+                }
+                activePopup == PlayerPopupMode.NONE
+            }
+
+            KeyEvent.KEYCODE_H,
+            KeyEvent.KEYCODE_SLASH,
+            KeyEvent.KEYCODE_INFO -> {
+                if (isDown && event.repeatCount == 0) {
+                    activePopup = if (activePopup == PlayerPopupMode.SHORTCUTS) PlayerPopupMode.NONE else PlayerPopupMode.SHORTCUTS
+                    markControlInteraction()
+                }
+                true
+            }
+
+            // Hidden-controls D-pad shortcuts: Left/Right seek, Up/Down volume, Enter reveals controls
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (activePopup == PlayerPopupMode.NONE && !controlsVisible) {
+                    if (isDown) triggerSeekByWithHud(-10)
+                    true
+                } else {
+                    if (isDown) markControlInteraction()
+                    false
+                }
+            }
+
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (activePopup == PlayerPopupMode.NONE && !controlsVisible) {
+                    if (isDown) triggerSeekByWithHud(10)
+                    true
+                } else {
+                    if (isDown) markControlInteraction()
+                    false
+                }
+            }
+
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (activePopup == PlayerPopupMode.NONE && !controlsVisible) {
+                    if (isDown) triggerVolumeStep(1)
+                    true
+                } else {
+                    if (isDown) markControlInteraction()
+                    false
+                }
+            }
+
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (activePopup == PlayerPopupMode.NONE && !controlsVisible) {
+                    if (isDown) triggerVolumeStep(-1)
+                    true
+                } else {
+                    if (isDown) markControlInteraction()
+                    false
+                }
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (activePopup == PlayerPopupMode.NONE && !controlsVisible) {
+                    if (isDown && event.repeatCount == 0) {
+                        controlsVisible = true
+                        markControlInteraction()
+                        scope.launch {
+                            delay(80L)
+                            runCatching { playPauseFocusRequester.requestFocus() }
+                        }
+                    }
+                    true
+                } else {
+                    if (isDown) markControlInteraction()
+                    false
+                }
+            }
+
+            else -> false
+        }
+    }
+
+    DisposableEffect(tvFocusController) {
+        val interceptor: (KeyEvent) -> Boolean = { ev -> latestKeyHandler(ev) }
+        tvFocusController.activeKeyInterceptor = interceptor
+        onDispose {
+            if (tvFocusController.activeKeyInterceptor === interceptor) {
+                tvFocusController.activeKeyInterceptor = null
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1488,6 +2005,12 @@ private fun InAppPlayerContent(
                 markControlInteraction()
                 activePopup = PlayerPopupMode.SUBTITLES
             },
+            onOpenShortcutsPopup = {
+                markControlInteraction()
+                activePopup = PlayerPopupMode.SHORTCUTS
+            },
+            shortcutFeedbackText = shortcutFeedbackText,
+            playPauseFocusRequester = playPauseFocusRequester,
             onStartOver = {
                 markControlInteraction()
                 resumedBannerMs = null

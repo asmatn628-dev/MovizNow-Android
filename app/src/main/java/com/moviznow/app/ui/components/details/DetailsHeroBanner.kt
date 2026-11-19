@@ -44,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -58,6 +60,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.ui.components.tvFocusTarget
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -94,6 +97,7 @@ fun DetailsHeroBanner(
     onReviewsClick: (() -> Unit)? = null,
     onNavigateToFavorites: (() -> Unit)? = null,
     onNavigateToWatchLater: (() -> Unit)? = null,
+    initialFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -183,6 +187,12 @@ fun DetailsHeroBanner(
                 // Back Pill
                 Box(
                     modifier = Modifier
+                        .then(
+                            if (initialFocusRequester != null && !hasPlayableMovieLink) {
+                                Modifier.focusRequester(initialFocusRequester)
+                            } else Modifier
+                        )
+                        .tvFocusTarget(label = "Back", shape = RoundedCornerShape(50))
                         .clip(RoundedCornerShape(50))
                         .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                         .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
@@ -215,6 +225,7 @@ fun DetailsHeroBanner(
                     // Home Pill
                     Box(
                         modifier = Modifier
+                            .tvFocusTarget(label = "Home", shape = RoundedCornerShape(50))
                             .clip(RoundedCornerShape(50))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                             .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
@@ -245,6 +256,7 @@ fun DetailsHeroBanner(
                     if (canConShare && onConShareClick != null) {
                         Box(
                             modifier = Modifier
+                                .tvFocusTarget(label = "Share", shape = RoundedCornerShape(50))
                                 .clip(RoundedCornerShape(50))
                                 .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                                 .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
@@ -313,6 +325,7 @@ fun DetailsHeroBanner(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(2f / 3f)
+                            .tvFocusTarget(label = "Poster", shape = RoundedCornerShape(16.dp))
                             .clip(RoundedCornerShape(16.dp))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
                             .border(1.5.dp, glowBrush, RoundedCornerShape(16.dp))
@@ -332,6 +345,7 @@ fun DetailsHeroBanner(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvFocusTarget(label = "View More", shape = RoundedCornerShape(10.dp))
                             .clip(RoundedCornerShape(10.dp))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f))
                             .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
@@ -569,6 +583,7 @@ fun DetailsHeroBanner(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .tvFocusTarget(label = "Notify Me", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(notifyBrush)
                             .then(
@@ -614,6 +629,12 @@ fun DetailsHeroBanner(
                         modifier = Modifier
                             .weight(1.05f)
                             .height(48.dp)
+                            .then(
+                                if (initialFocusRequester != null) {
+                                    Modifier.focusRequester(initialFocusRequester)
+                                } else Modifier
+                            )
+                            .tvFocusTarget(label = "Play", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(playGradient)
                             .clickable(enabled = !isDirectPlaying) { onPlayClick() },
@@ -670,6 +691,7 @@ fun DetailsHeroBanner(
                         modifier = Modifier
                             .weight(0.75f)
                             .height(48.dp)
+                            .tvFocusTarget(label = "Play4u", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(play4uYellowBrush)
                             .clickable { onPlay4uClick() }
@@ -717,6 +739,7 @@ fun DetailsHeroBanner(
                         modifier = Modifier
                             .weight(1.05f)
                             .height(48.dp)
+                            .tvFocusTarget(label = "Watch Trailer", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(trailerBrush)
                             .clickable { onTrailerClick() },
@@ -763,6 +786,7 @@ fun DetailsHeroBanner(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
+                                .tvFocusTarget(label = "Sample", shape = RoundedCornerShape(12.dp))
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
                                 .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
@@ -797,6 +821,7 @@ fun DetailsHeroBanner(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
+                                .tvFocusTarget(label = "IMDb", shape = RoundedCornerShape(12.dp))
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(imdbGradient)
                                 .clickable { onImdbClick() },
@@ -825,6 +850,7 @@ fun DetailsHeroBanner(
                             modifier = Modifier
                                 .weight(1.3f)
                                 .height(38.dp)
+                                .tvFocusTarget(label = "Reviews", shape = RoundedCornerShape(12.dp))
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
                                 .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
@@ -927,6 +953,7 @@ private fun ActionPill(
     Box(
         modifier = modifier
             .height(40.dp)
+            .tvFocusTarget(label = label, shape = RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .background(
                 if (active) activeBgColor

@@ -32,6 +32,8 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,7 +106,10 @@ fun FreeMoviesScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier.tvFocusTarget(label = "Back", shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -126,7 +131,8 @@ fun FreeMoviesScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -197,6 +203,7 @@ fun FreeMoviesScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
+                                .tvFocusTarget(label = "Order Movie", shape = RoundedCornerShape(16.dp))
                         ) {
                             Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))

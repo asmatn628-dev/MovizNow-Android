@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +47,8 @@ import com.moviznow.app.data.model.PlayerQualityOption
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import java.util.Locale
 
@@ -55,7 +58,8 @@ enum class PlayerPopupMode {
     QUALITY,
     AUDIO,
     SUBTITLES,
-    EPISODES
+    EPISODES,
+    SHORTCUTS
 }
 
 data class PlayerTrackOption(
@@ -260,7 +264,7 @@ fun PlayerPopupOverlay(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val isEpisodesMode = mode == PlayerPopupMode.EPISODES
+    val isWideSheet = mode == PlayerPopupMode.EPISODES || mode == PlayerPopupMode.SHORTCUTS
 
     AnimatedVisibility(
         visible = mode != PlayerPopupMode.NONE,
@@ -283,8 +287,8 @@ fun PlayerPopupOverlay(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = if (isEpisodesMode) 540.dp else 420.dp)
-                    .heightIn(max = if (isEpisodesMode) 480.dp else 360.dp)
+                    .widthIn(max = if (isWideSheet) 540.dp else 420.dp)
+                    .heightIn(max = if (isWideSheet) 480.dp else 360.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -316,6 +320,7 @@ fun PlayerPopupOverlay(
                                     PlayerPopupMode.AUDIO -> Icons.Default.Audiotrack
                                     PlayerPopupMode.SUBTITLES -> Icons.Default.Subtitles
                                     PlayerPopupMode.EPISODES -> Icons.Default.PlaylistPlay
+                                    PlayerPopupMode.SHORTCUTS -> Icons.Default.Keyboard
                                     PlayerPopupMode.NONE -> Icons.Default.Tune
                                 },
                                 contentDescription = null,
@@ -329,6 +334,7 @@ fun PlayerPopupOverlay(
                                     PlayerPopupMode.AUDIO -> "Audio / Language"
                                     PlayerPopupMode.SUBTITLES -> "Subtitles / Captions"
                                     PlayerPopupMode.EPISODES -> "Seasons & Episodes"
+                                    PlayerPopupMode.SHORTCUTS -> "Keyboard Shortcuts"
                                     PlayerPopupMode.NONE -> ""
                                 },
                                 color = Color.White,
@@ -340,7 +346,13 @@ fun PlayerPopupOverlay(
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(36.dp)
+                                .tvFocusTarget(
+                                    label = "Close",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.08f))
                         ) {
@@ -375,8 +387,16 @@ fun PlayerPopupOverlay(
                         mutableIntStateOf(defaultSeasonForPopup)
                     }
 
+                    val popupListState = rememberLazyListState()
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
+                        state = popupListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .remoteStepScroll(
+                                listState = popupListState,
+                                stepDp = 160.dp,
+                                isReadingPage = mode == PlayerPopupMode.SHORTCUTS
+                            ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         when (mode) {
@@ -695,6 +715,36 @@ fun PlayerPopupOverlay(
                                 }
                             }
 
+                            PlayerPopupMode.SHORTCUTS -> {
+                                item { SectionHeaderLabel("PLAYBACK (UNIVERSAL STANDARD)") }
+                                item { ShortcutKeyRow(keys = listOf("K", "Space"), action = "Play / Pause") }
+                                item { ShortcutKeyRow(keys = listOf("J", "←"), action = "Rewind 10 seconds") }
+                                item { ShortcutKeyRow(keys = listOf("L", "→"), action = "Forward 10 seconds") }
+                                item { ShortcutKeyRow(keys = listOf("0 – 9"), action = "Jump to 0% – 90% of video") }
+                                item { ShortcutKeyRow(keys = listOf("Home"), action = "Start over (0:00)") }
+                                item { ShortcutKeyRow(keys = listOf("[", "]"), action = "Decrease / Increase playback speed") }
+                                item { ShortcutKeyRow(keys = listOf("N"), action = "Play next episode (series)") }
+
+                                item { Spacer(modifier = Modifier.height(4.dp)) }
+                                item { SectionHeaderLabel("AUDIO & DISPLAY") }
+                                item { ShortcutKeyRow(keys = listOf("M"), action = "Mute / Unmute audio") }
+                                item { ShortcutKeyRow(keys = listOf("↑ / ↓", "+ / -"), action = "Volume Up / Down") }
+                                item { ShortcutKeyRow(keys = listOf("C"), action = "Toggle Subtitles / Captions") }
+                                item { ShortcutKeyRow(keys = listOf("F"), action = "Cycle Aspect Ratio (Fit / Zoom / Stretch)") }
+                                item { ShortcutKeyRow(keys = listOf("I"), action = "Picture-in-Picture (Miniplayer)") }
+                                item { ShortcutKeyRow(keys = listOf("R"), action = "Rotate Screen (Portrait / Landscape)") }
+
+                                item { Spacer(modifier = Modifier.height(4.dp)) }
+                                item { SectionHeaderLabel("MENUS & NAVIGATION") }
+                                item { ShortcutKeyRow(keys = listOf("S"), action = "Playback Speed menu") }
+                                item { ShortcutKeyRow(keys = listOf("Q"), action = "Quality & Server menu") }
+                                item { ShortcutKeyRow(keys = listOf("A"), action = "Audio / Language tracks") }
+                                item { ShortcutKeyRow(keys = listOf("Shift + C"), action = "Subtitles track picker") }
+                                item { ShortcutKeyRow(keys = listOf("E"), action = "Seasons & Episodes list") }
+                                item { ShortcutKeyRow(keys = listOf("?", "H"), action = "Show / Hide keyboard shortcuts") }
+                                item { ShortcutKeyRow(keys = listOf("Esc"), action = "Close menu or exit player") }
+                            }
+
                             PlayerPopupMode.NONE -> Unit
                         }
                     }
@@ -727,6 +777,16 @@ private fun PlayerEpisodeChoiceCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (enabled) {
+                    Modifier.tvFocusTarget(
+                        label = cleanTitle,
+                        category = "BUTTON",
+                        shape = RoundedCornerShape(14.dp),
+                        scaleOnFocus = 1.02f
+                    )
+                } else Modifier
+            )
             .clip(RoundedCornerShape(14.dp))
             .background(
                 when {
@@ -881,6 +941,54 @@ private fun SectionHeaderLabel(text: String) {
 }
 
 @Composable
+private fun ShortcutKeyRow(
+    keys: List<String>,
+    action: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.045f))
+            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = action,
+            color = Color(0xFFE4E4E7),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            keys.forEach { keyLabel ->
+                Surface(
+                    color = Emerald500.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = keyLabel,
+                        color = Color(0xFF6EE7B7),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun OptionChoiceRow(
     title: String,
     subtitle: String,
@@ -891,6 +999,12 @@ private fun OptionChoiceRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
+            .tvFocusTarget(
+                label = title,
+                category = "BUTTON",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(
                 if (selected) Emerald500.copy(alpha = 0.16f)

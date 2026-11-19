@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -37,13 +39,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.components.tvFocusTarget
 import java.net.URLEncoder
 
 @Composable
 fun ContactSupportButtons(
     content: ContentItem?,
     userProfile: UserProfile?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    upFocusRequester: FocusRequester? = null
 ) {
     val context = LocalContext.current
     val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
@@ -140,6 +144,12 @@ fun ContactSupportButtons(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
+                        .then(
+                            if (upFocusRequester != null) {
+                                Modifier.focusProperties { up = upFocusRequester }
+                            } else Modifier
+                        )
+                        .tvFocusTarget(label = "Contact Admin", shape = RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp))
                         .background(adminGradient)
                         .clickable {
@@ -175,6 +185,12 @@ fun ContactSupportButtons(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
+                        .then(
+                            if (upFocusRequester != null) {
+                                Modifier.focusProperties { up = upFocusRequester }
+                            } else Modifier
+                        )
+                        .tvFocusTarget(label = "WhatsApp Channel", shape = RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp))
                         .background(channelGradient)
                         .clickable {
@@ -215,6 +231,7 @@ fun ContactSupportButtons(
                     modifier = Modifier
                         .weight(1f)
                         .height(36.dp)
+                        .tvFocusTarget(label = "For Updates", shape = RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF9333EA).copy(alpha = 0.12f))
                         .border(1.dp, Color(0xFF9333EA).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
@@ -245,6 +262,7 @@ fun ContactSupportButtons(
                     modifier = Modifier
                         .weight(1f)
                         .height(36.dp)
+                        .tvFocusTarget(label = "For Clips", shape = RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFFEC4899).copy(alpha = 0.12f))
                         .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.35f), RoundedCornerShape(12.dp))

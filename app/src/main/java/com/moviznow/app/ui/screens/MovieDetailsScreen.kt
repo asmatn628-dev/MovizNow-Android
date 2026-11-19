@@ -58,9 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.moviznow.app.ui.components.LocalTvFocusController
+import com.moviznow.app.ui.components.remoteStepScroll
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -924,14 +929,28 @@ fun MovieDetailsScreen(
         )
     }
 
+    val tvFocusController = LocalTvFocusController.current
+    val initialFocusRequester = remember(currentContent.id) { FocusRequester() }
+    var detailsHasFocus by remember(currentContent.id) { mutableStateOf(false) }
+
+    LaunchedEffect(currentContent.id, tvFocusController.isRemoteMode) {
+        if (tvFocusController.isRemoteMode && !detailsHasFocus) {
+            delay(120)
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .onFocusChanged { detailsHasFocus = it.hasFocus }
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
             contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -1074,7 +1093,8 @@ fun MovieDetailsScreen(
                     } else null,
                     onReviewsClick = onNavigateToReviews,
                     onNavigateToFavorites = onNavigateToFavorites,
-                    onNavigateToWatchLater = onNavigateToWatchLater
+                    onNavigateToWatchLater = onNavigateToWatchLater,
+                    initialFocusRequester = initialFocusRequester
                 )
             }
 

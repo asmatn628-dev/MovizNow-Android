@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,6 +40,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.R
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.model.WhitelistedPhoneRecord
@@ -350,7 +353,13 @@ fun LoginScreen(
                             LoginStep.PASSWORD, LoginStep.CREATE_PASSWORD -> currentStep = LoginStep.IDENTIFIER
                             else -> currentStep = LoginStep.SOCIAL
                         }
-                    }
+                    },
+                    modifier = Modifier.tvFocusTarget(
+                        label = "Back",
+                        category = "BUTTON",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.12f
+                    )
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
@@ -361,9 +370,12 @@ fun LoginScreen(
             }
         }
 
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false)
                 .systemBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 24.dp),
@@ -486,7 +498,14 @@ fun LoginScreen(
                                 onClick = onGoogleSignInClick,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Continue with Google",
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                             ) {
                                 Text("Continue with Google", fontWeight = FontWeight.Bold)
                             }
@@ -523,7 +542,14 @@ fun LoginScreen(
                                 onClick = onGoogleSignInClick,
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Use Google",
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                             ) {
                                 Text("Use Google (Recommended)", fontWeight = FontWeight.Bold)
                             }
@@ -541,7 +567,14 @@ fun LoginScreen(
                                         context.startActivity(intent)
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvFocusTarget(
+                                            label = "Contact Admin on WhatsApp",
+                                            category = "BUTTON",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.03f
+                                        )
                                 ) {
                                     Text("Contact Admin on WhatsApp", fontWeight = FontWeight.SemiBold)
                                 }
@@ -571,6 +604,12 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
+                                .tvFocusTarget(
+                                    label = "Continue with Google",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Icon(imageVector = Icons.Default.Login, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
@@ -589,6 +628,12 @@ fun LoginScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(50.dp)
+                                    .tvFocusTarget(
+                                        label = "Continue with WhatsApp Number",
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Phone,
@@ -657,6 +702,12 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
+                                .tvFocusTarget(
+                                    label = "Next",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
@@ -779,7 +830,13 @@ fun LoginScreen(
                         ) {
                             TextButton(
                                 onClick = { handleForgotPasswordClick() },
-                                enabled = resetCooldown == 0
+                                enabled = resetCooldown == 0,
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Forgot Password",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.04f
+                                )
                             ) {
                                 Text(
                                     text = if (resetCooldown > 0) "Send again in ${resetCooldown}s" else "Forgot Password?",
@@ -799,6 +856,12 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
+                                .tvFocusTarget(
+                                    label = "Login",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
@@ -826,7 +889,14 @@ fun LoginScreen(
                                     OutlinedButton(
                                         onClick = { handleForgotPasswordClick() },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvFocusTarget(
+                                                label = "Reset Password",
+                                                category = "BUTTON",
+                                                shape = RoundedCornerShape(10.dp),
+                                                scaleOnFocus = 1.03f
+                                            )
                                     ) {
                                         Text("Reset Password", fontSize = 12.sp)
                                     }
@@ -963,6 +1033,12 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
+                                .tvFocusTarget(
+                                    label = "Create Password",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
@@ -1034,6 +1110,12 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
+                                .tvFocusTarget(
+                                    label = "Update Password",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             if (isLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
@@ -1085,7 +1167,15 @@ fun LoginScreen(
                             fontSize = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        IconButton(onClick = { isWhatsAppResetModalOpen = false }) {
+                        IconButton(
+                            onClick = { isWhatsAppResetModalOpen = false },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Close",
+                                category = "BUTTON",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
+                        ) {
                             Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
                         }
                     }
@@ -1154,7 +1244,14 @@ fun LoginScreen(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusTarget(
+                                label = "Message Admin on WhatsApp",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
                     ) {
                         Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -1165,7 +1262,14 @@ fun LoginScreen(
                     OutlinedButton(
                         onClick = { isWhatsAppResetModalOpen = false },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusTarget(
+                                label = "I Have My Temporary Password",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
                     ) {
                         Text("I Have My Temporary Password", fontSize = 12.sp)
                     }

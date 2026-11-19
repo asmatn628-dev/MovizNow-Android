@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.details.ContactSupportButtons
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,6 +41,7 @@ fun ContactScreen(
 ) {
     val context = LocalContext.current
     val appName = settings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
+    val listState = rememberLazyListState()
 
     val whatsappGreen = Color(0xFF25D366)
     val whatsappChannelPurple = Color(0xFF9333EA)
@@ -101,7 +105,10 @@ fun ContactScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier.tvFocusTarget(label = "Back", shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -120,9 +127,11 @@ fun ContactScreen(
         modifier = modifier
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -265,6 +274,7 @@ fun ContactScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
+                                .tvFocusTarget(label = "Chat on WhatsApp", shape = RoundedCornerShape(16.dp))
                         ) {
                             Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
@@ -349,6 +359,7 @@ fun ContactScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
+                                .tvFocusTarget(label = "Join Official Channel", shape = RoundedCornerShape(16.dp))
                         ) {
                             Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
@@ -367,7 +378,9 @@ fun ContactScreen(
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, whatsappChannelPurple.copy(alpha = 0.4f)),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusTarget(label = "For Updates", shape = RoundedCornerShape(12.dp))
                             ) {
                                 Icon(Icons.Default.Send, contentDescription = null, tint = whatsappChannelPurple, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -383,7 +396,9 @@ fun ContactScreen(
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEC4899).copy(alpha = 0.4f)),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusTarget(label = "For Clips", shape = RoundedCornerShape(12.dp))
                             ) {
                                 Icon(Icons.Default.Movie, contentDescription = null, tint = Color(0xFFEC4899), modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
