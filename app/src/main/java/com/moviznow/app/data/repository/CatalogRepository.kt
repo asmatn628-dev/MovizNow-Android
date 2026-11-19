@@ -37,6 +37,12 @@ class CatalogRepository(private val context: Context) {
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    // Mirrors web ContentContext 'new_content_added_to_library' event: increments only when new IDs are added after initial load
+    private var isLibraryInitialized = false
+    private var prevLibraryIds: Set<String> = emptySet()
+    private val _newContentAddedVersion = MutableStateFlow(0L)
+    val newContentAddedVersion: StateFlow<Long> = _newContentAddedVersion.asStateFlow()
+
     private val prefs = context.getSharedPreferences("moviznow_catalog_sync_prefs", Context.MODE_PRIVATE)
 
     private val _lastSyncTime = MutableStateFlow(prefs.getLong("last_sync_timestamp", 0L))
@@ -194,10 +200,25 @@ class CatalogRepository(private val context: Context) {
                 }
             }
 
-            _contentItems.value = parsedItems.sortedByDescending { it.order }
-            val newMap = java.util.concurrent.ConcurrentHashMap<String, ContentItem>(parsedItems.size)
-            parsedItems.forEach { newMap[it.id] = it }
+            val sortedItems = parsedItems.sortedByDescending { it.order }
+            val newIds = sortedItems.mapTo(HashSet(sortedItems.size)) { it.id }
+            val hasNewlyAdded = isLibraryInitialized &&
+                    prevLibraryIds.isNotEmpty() &&
+                    sortedItems.any { it.id !in prevLibraryIds }
+
+            prevLibraryIds = newIds
+            if (sortedItems.isNotEmpty()) {
+                isLibraryInitialized = true
+            }
+
+            _contentItems.value = sortedItems
+            val newMap = java.util.concurrent.ConcurrentHashMap<String, ContentItem>(sortedItems.size)
+            sortedItems.forEach { newMap[it.id] = it }
             contentMap = newMap
+
+            if (hasNewlyAdded) {
+                _newContentAddedVersion.value = _newContentAddedVersion.value + 1L
+            }
         }
     }
 

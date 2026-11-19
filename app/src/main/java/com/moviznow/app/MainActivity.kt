@@ -164,6 +164,7 @@ class MainActivity : AppCompatActivity() {
                 val languages by catalogRepo.languages.collectAsState()
                 val qualities by catalogRepo.qualities.collectAsState()
                 val collections by catalogRepo.collections.collectAsState()
+                val newContentAddedVersion by catalogRepo.newContentAddedVersion.collectAsState()
 
                 // Persistent Screen Scroll & UI States (survives navigating to Details and back)
                 val homeUiState = remember { HomeUiState() }
@@ -942,6 +943,7 @@ class MainActivity : AppCompatActivity() {
                                         onClearBackStack = onHomeClearBackStack,
                                         reviews = reviews,
                                         lastExportedAtPkt = lastExportedAtPkt,
+                                        newContentAddedVersion = newContentAddedVersion,
                                         homeUiState = homeUiState
                                     )
                                 }

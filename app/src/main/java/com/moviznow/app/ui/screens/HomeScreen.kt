@@ -73,6 +73,16 @@ class HomeUiState {
     val curatedListState = LazyListState()
     val comingSoonListState = LazyListState()
     val collectionModalGridState = LazyGridState()
+    val collectionsGridModalState = LazyGridState()
+
+    // Change-detection baselines persisted across tab switches & Details overlays (matching web Home.tsx)
+    var isHomeContentSettled: Boolean = false
+    var prevContentIds: Set<String> = emptySet()
+    var prevCatalogOrderKey: String? = null
+    var prevTrendingKey: String? = null
+    var prevNewlyAddedKey: String? = null
+    var prevCuratedKey: String? = null
+    var lastHandledContentChangeVersion: Long = 0L
 
     var search by mutableStateOf("")
     var sort by mutableStateOf("default")
@@ -161,6 +171,7 @@ fun HomeScreen(
     onClearBackStack: () -> Unit = {},
     reviews: List<ReviewItem> = emptyList(),
     lastExportedAtPkt: String = "",
+    newContentAddedVersion: Long = 0L,
     homeUiState: HomeUiState = remember { HomeUiState() },
     modifier: Modifier = Modifier
 ) {
@@ -531,6 +542,132 @@ fun HomeScreen(
     val newlyAddedItems = remember(newlyAddedCollection, contentMap, userProfile) {
         val raw = newlyAddedCollection?.contentIds?.mapNotNull { contentMap[it] } ?: emptyList()
         RoleUtils.sortAccessibleFirst(raw, userProfile)
+    }
+
+    // -------------------------------------------------------------------------
+    // Auto-scroll on content & collection changes (unified with web Home.tsx)
+    // -------------------------------------------------------------------------
+
+    // 1. Catalog / Library content change detector (new items added or top catalog order changed)
+    val trendingKey = remember(trendingItems) { trendingItems.joinToString(",") { it.id } }
+    val newlyAddedKey = remember(newlyAddedItems) { newlyAddedItems.joinToString(",") { it.id } }
+    val curatedKey = remember(otherCollections) {
+        otherCollections.joinToString(";") { col -> "${col.id}:${col.contentIds.joinToString("-")}" }
+    }
+
+    LaunchedEffect(allContent, newContentAddedVersion) {
+        if (allContent.isEmpty()) return@LaunchedEffect
+
+        if (!homeUiState.isHomeContentSettled) {
+            homeUiState.prevContentIds = allContent.mapTo(HashSet(allContent.size)) { it.id }
+            homeUiState.prevCatalogOrderKey = allContent.take(30).joinToString(",") { it.id }
+            homeUiState.lastHandledContentChangeVersion = newContentAddedVersion
+            homeUiState.isHomeContentSettled = true
+            return@LaunchedEffect
+        }
+
+        val prevIds = homeUiState.prevContentIds
+        val addedItems = allContent.filter { it.id !in prevIds }
+        val currentCatalogOrderKey = allContent.take(30).joinToString(",") { it.id }
+        val catalogOrderChanged = homeUiState.prevCatalogOrderKey != null &&
+                homeUiState.prevCatalogOrderKey != currentCatalogOrderKey
+        val versionSignaled = newContentAddedVersion > homeUiState.lastHandledContentChangeVersion
+
+        homeUiState.prevContentIds = allContent.mapTo(HashSet(allContent.size)) { it.id }
+        homeUiState.prevCatalogOrderKey = currentCatalogOrderKey
+        homeUiState.lastHandledContentChangeVersion = newContentAddedVersion
+
+        if (addedItems.isNotEmpty() || catalogOrderChanged || versionSignaled) {
+            if (homeUiState.currentPage == 1) {
+                launch { homeUiState.listState.scrollToIndexSafely(0) }
+            }
+            // Reset horizontal rows whose own key did not separately change (avoids competing animations)
+            if (homeUiState.prevTrendingKey == null || homeUiState.prevTrendingKey == trendingKey) {
+                launch { homeUiState.trendingListState.scrollToIndexSafely(0) }
+            }
+            if (homeUiState.prevNewlyAddedKey == null || homeUiState.prevNewlyAddedKey == newlyAddedKey) {
+                launch { homeUiState.newlyAddedListState.scrollToIndexSafely(0) }
+            }
+            if (homeUiState.prevCuratedKey == null || homeUiState.prevCuratedKey == curatedKey) {
+                launch { homeUiState.curatedListState.scrollToIndexSafely(0) }
+            }
+        }
+    }
+
+    // 2. Trending row change detector (matching web Home.tsx trendingKey effect)
+    LaunchedEffect(trendingKey) {
+        if (trendingKey.isEmpty()) return@LaunchedEffect
+        if (homeUiState.prevTrendingKey == null) {
+            homeUiState.prevTrendingKey = trendingKey
+            return@LaunchedEffect
+        }
+        if (homeUiState.prevTrendingKey != trendingKey) {
+            val prevIds = homeUiState.prevTrendingKey!!.split(",").toSet()
+            val firstAddedIdx = trendingItems.indexOfFirst { it.id !in prevIds }
+            val targetIdx = if (firstAddedIdx in 0 until minOf(5, trendingItems.size)) firstAddedIdx else 0
+            homeUiState.prevTrendingKey = trendingKey
+            homeUiState.trendingListState.scrollToIndexSafely(targetIdx)
+        }
+    }
+
+    // 3. Newly Added row change detector (matching web Home.tsx newlyAddedKey effect)
+    LaunchedEffect(newlyAddedKey) {
+        if (newlyAddedKey.isEmpty()) return@LaunchedEffect
+        if (homeUiState.prevNewlyAddedKey == null) {
+            homeUiState.prevNewlyAddedKey = newlyAddedKey
+            return@LaunchedEffect
+        }
+        if (homeUiState.prevNewlyAddedKey != newlyAddedKey) {
+            val prevIds = homeUiState.prevNewlyAddedKey!!.split(",").toSet()
+            val firstAddedIdx = newlyAddedItems.indexOfFirst { it.id !in prevIds }
+            val targetIdx = if (firstAddedIdx in 0 until minOf(5, newlyAddedItems.size)) firstAddedIdx else 0
+            homeUiState.prevNewlyAddedKey = newlyAddedKey
+            homeUiState.newlyAddedListState.scrollToIndexSafely(targetIdx)
+        }
+    }
+
+    // 4. Curated Collections row change detector (matching web Home.tsx curatedKey effect)
+    LaunchedEffect(curatedKey) {
+        if (curatedKey.isEmpty()) return@LaunchedEffect
+        if (homeUiState.prevCuratedKey == null) {
+            homeUiState.prevCuratedKey = curatedKey
+            return@LaunchedEffect
+        }
+        if (homeUiState.prevCuratedKey != curatedKey) {
+            val prevColIds = homeUiState.prevCuratedKey!!
+                .split(";")
+                .mapNotNull { entry -> entry.substringBefore(':', "").takeIf { it.isNotEmpty() } }
+                .toSet()
+            val firstAddedColIdx = otherCollections.indexOfFirst { it.id !in prevColIds }
+            val targetIdx = if (firstAddedColIdx >= 0) firstAddedColIdx else 0
+            homeUiState.prevCuratedKey = curatedKey
+            launch { homeUiState.curatedListState.scrollToIndexSafely(targetIdx) }
+            if (homeUiState.isCollectionsGridModalOpen) {
+                launch { homeUiState.collectionsGridModalState.scrollToIndexSafely(targetIdx) }
+            }
+        }
+    }
+
+    // 5. Keep open CollectionModal synchronized & auto-scroll when its items change
+    LaunchedEffect(trendingCollection, newlyAddedCollection, collections, contentMap, homeUiState.activeModalCollection?.id) {
+        val currentModal = homeUiState.activeModalCollection ?: return@LaunchedEffect
+        val freshModal = when {
+            trendingCollection != null && (currentModal.id == trendingCollection.id || currentModal.id == "scroll_trending") -> trendingCollection
+            newlyAddedCollection != null && (currentModal.id == newlyAddedCollection.id || currentModal.id == "scroll_newly_added") -> newlyAddedCollection
+            else -> collections.firstOrNull { it.id == currentModal.id }
+        } ?: return@LaunchedEffect
+
+        if (freshModal.contentIds != currentModal.contentIds || freshModal.title != currentModal.title) {
+            val oldIds = currentModal.contentIds.toSet()
+            val freshVisibleItems = RoleUtils.sortAccessibleFirst(
+                freshModal.contentIds.mapNotNull { contentMap[it] },
+                userProfile
+            )
+            val firstAddedIdx = freshVisibleItems.indexOfFirst { it.id !in oldIds }
+            homeUiState.activeModalCollection = freshModal
+            val targetIdx = if (firstAddedIdx >= 0) firstAddedIdx else 0
+            homeUiState.collectionModalGridState.scrollToIndexSafely(targetIdx)
+        }
     }
 
     // Paginated sublist
@@ -1545,11 +1682,38 @@ fun HomeScreen(
                 coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
             }
             homeUiState.activeModalCollection = col
-        }
+        },
+        gridState = homeUiState.collectionsGridModalState
     )
 
     VersionInfoModal(
         isOpen = homeUiState.isVersionModalOpen,
         onClose = { homeUiState.isVersionModalOpen = false }
     )
+}
+
+private suspend fun LazyListState.scrollToIndexSafely(targetIndex: Int = 0) {
+    val safeIndex = targetIndex.coerceAtLeast(0)
+    // Yield one frame so Compose finishes key-anchored layout adjustments after list mutations
+    withFrameNanos { }
+    val total = layoutInfo.totalItemsCount
+    val clamped = if (total > 0) safeIndex.coerceAtMost(total - 1) else 0
+    if (layoutInfo.visibleItemsInfo.isNotEmpty()) {
+        animateScrollToItem(clamped, 0)
+    } else {
+        scrollToItem(clamped, 0)
+    }
+}
+
+private suspend fun LazyGridState.scrollToIndexSafely(targetIndex: Int = 0) {
+    val safeIndex = targetIndex.coerceAtLeast(0)
+    // Yield one frame so Compose finishes key-anchored layout adjustments after grid mutations
+    withFrameNanos { }
+    val total = layoutInfo.totalItemsCount
+    val clamped = if (total > 0) safeIndex.coerceAtMost(total - 1) else 0
+    if (layoutInfo.visibleItemsInfo.isNotEmpty()) {
+        animateScrollToItem(clamped, 0)
+    } else {
+        scrollToItem(clamped, 0)
+    }
 }

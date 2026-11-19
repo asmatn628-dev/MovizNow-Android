@@ -5,8 +5,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -41,7 +43,8 @@ fun CollectionsGridModal(
     onClose: () -> Unit,
     collections: List<CollectionItem>,
     contentMap: Map<String, ContentItem>,
-    onSelectCollection: (CollectionItem) -> Unit
+    onSelectCollection: (CollectionItem) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     AnimatedModalDialog(
         visible = isOpen,
@@ -119,6 +122,7 @@ fun CollectionsGridModal(
 
                 // Collections Grid
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 240.dp),
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
