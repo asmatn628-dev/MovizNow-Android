@@ -282,6 +282,13 @@ fun MembershipScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "${plan.name} - Rs. ${plan.price}",
+                                        category = "PLAN",
+                                        actionHint = "OK • Select",
+                                        shape = RoundedCornerShape(18.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(
                                         if (isSelected) {
@@ -374,6 +381,13 @@ fun MembershipScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            .tvFocusTarget(
+                                label = "Subscribe Now — Rs. ${activePlan.price}",
+                                category = "BUTTON",
+                                actionHint = "OK • Subscribe",
+                                shape = RoundedCornerShape(16.dp),
+                                scaleOnFocus = 1.02f
+                            )
                             .clip(RoundedCornerShape(16.dp))
                             .background(
                                 if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
@@ -572,7 +586,16 @@ fun MembershipScreen(
                                 onClick = { onSelectPlan(plan.id) },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .tvFocusTarget(
+                                        label = "Join ${plan.name}",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Join",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                             ) {
                                 Text("Join ${plan.name}", fontWeight = FontWeight.Black, fontSize = 13.sp)
                             }
@@ -634,7 +657,16 @@ fun MembershipScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .tvFocusTarget(
+                                        label = "Get ${itemPlan.name} on WhatsApp",
+                                        category = "BUTTON",
+                                        actionHint = "OK • WhatsApp",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Default.Chat, contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.size(16.dp))
@@ -728,7 +760,16 @@ fun MembershipScreen(
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (plan.popular) Color(0xFFF59E0B) else Emerald500
                                 ),
-                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .tvFocusTarget(
+                                        label = if (plan.id == "1y") "Join 1-Year VIP" else "Join ${plan.name}",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Join",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                             ) {
                                 Text(
                                     text = if (plan.id == "1y") "Join 1-Year VIP" else "Join VIP Now",
@@ -779,6 +820,13 @@ fun MembershipScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
+                                .tvFocusTarget(
+                                    label = "Join 2-Year VIP Pass",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Join",
+                                    shape = RoundedCornerShape(16.dp),
+                                    scaleOnFocus = 1.02f
+                                )
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Brush.horizontalGradient(listOf(Color(0xFFE11D48), Color(0xFFA855F7), Color(0xFFF59E0B))))
                         ) {
@@ -852,6 +900,13 @@ fun MembershipScreen(
                                 modifier = Modifier
                                     .width(110.dp)
                                     .aspectRatio(2f / 3f)
+                                    .tvFocusTarget(
+                                        label = movie.title,
+                                        category = "CONTENT",
+                                        actionHint = "OK • Open",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
                                     .clickable { onContentClick(movie.id) }
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {

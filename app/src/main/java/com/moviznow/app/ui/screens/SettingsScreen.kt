@@ -18,8 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -379,7 +383,15 @@ fun SettingsScreen(
                             leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Full Name",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         // City (Locked if set)
@@ -396,7 +408,19 @@ fun SettingsScreen(
                             enabled = !isCityLocked,
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (!isCityLocked) {
+                                        base.tvFocusTarget(
+                                            label = "City",
+                                            category = "INPUT",
+                                            actionHint = "OK • Edit",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.01f
+                                        )
+                                    } else base
+                                }
                         )
                         Text(
                             text = if (isCityLocked) "City cannot be changed once set." else "You can only set your city once.",
@@ -431,7 +455,15 @@ fun SettingsScreen(
                             placeholder = { Text("e.g. 03001234567") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "WhatsApp Number",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
                         Text(
                             text = "Required for order delivery and membership support.",
@@ -448,7 +480,15 @@ fun SettingsScreen(
                             placeholder = { Text("YYYY-MM-DD (e.g. 1998-05-14)") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Date of Birth",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         // Gender Selection (synced from Google People API or selectable)
@@ -474,6 +514,13 @@ fun SettingsScreen(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .tvFocusTarget(
+                                                label = "Gender: $option",
+                                                category = "OPTION",
+                                                actionHint = "OK • Select",
+                                                shape = RoundedCornerShape(10.dp),
+                                                scaleOnFocus = 1.04f
+                                            )
                                             .clip(RoundedCornerShape(10.dp))
                                             .clickable { gender = option }
                                     ) {
@@ -496,7 +543,15 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.5f)),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald500),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Sync Photo, DOB & Gender from Google",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Sync",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Sync,
@@ -559,7 +614,18 @@ fun SettingsScreen(
 
                         // FCM Push Master Switch
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Push Notifications (FCM)",
+                                    category = "SWITCH",
+                                    actionHint = "OK • Toggle",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.02f
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { fcmEnabled = !fcmEnabled }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -641,7 +707,15 @@ fun SettingsScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "New Password",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         OutlinedTextField(
@@ -652,7 +726,15 @@ fun SettingsScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Confirm New Password",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
                     }
                 }
@@ -668,6 +750,13 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
+                        .tvFocusTarget(
+                            label = "Save Profile Changes",
+                            category = "BUTTON",
+                            actionHint = "OK • Save",
+                            shape = RoundedCornerShape(16.dp),
+                            scaleOnFocus = 1.02f
+                        )
                 ) {
                     if (isSaving) {
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -752,6 +841,13 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .tvFocusTarget(
+                                label = "Sign Out of MovizNow",
+                                category = "BUTTON",
+                                actionHint = "OK • Sign Out",
+                                shape = RoundedCornerShape(14.dp),
+                                scaleOnFocus = 1.02f
+                            )
                     ) {
                         Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -765,6 +861,13 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .tvFocusTarget(
+                                label = "Sign In / Create Account",
+                                category = "BUTTON",
+                                actionHint = "OK • Sign In",
+                                shape = RoundedCornerShape(14.dp),
+                                scaleOnFocus = 1.02f
+                            )
                     ) {
                         Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -782,6 +885,11 @@ fun SettingsScreen(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val selectedThemeRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(80)
+            try { selectedThemeRequester.requestFocus() } catch (_: Exception) {}
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -796,7 +904,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 400.dp)
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(modifier = Modifier.padding(22.dp)) {
                     Text(
@@ -807,10 +915,24 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     AppThemeMode.values().forEach { mode ->
+                        val isSelected = currentThemeMode == mode
+                        val modeLabel = when (mode) {
+                            AppThemeMode.DARK -> "Dark Theme (Recommended)"
+                            AppThemeMode.LIGHT -> "Light Theme"
+                            AppThemeMode.SYSTEM -> "System Default"
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .let { if (isSelected) it.focusRequester(selectedThemeRequester) else it }
+                                .tvFocusTarget(
+                                    label = modeLabel,
+                                    category = "THEME",
+                                    actionHint = "OK • Select",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.02f
+                                )
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onChangeThemeMode(mode)
@@ -819,19 +941,12 @@ fun SettingsScreen(
                                 .padding(vertical = 10.dp, horizontal = 4.dp)
                         ) {
                             RadioButton(
-                                selected = currentThemeMode == mode,
-                                onClick = {
-                                    onChangeThemeMode(mode)
-                                    showThemeDialog = false
-                                }
+                                selected = isSelected,
+                                onClick = null
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = when (mode) {
-                                    AppThemeMode.DARK -> "Dark Theme (Recommended)"
-                                    AppThemeMode.LIGHT -> "Light Theme"
-                                    AppThemeMode.SYSTEM -> "System Default"
-                                },
+                                text = modeLabel,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -841,7 +956,16 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showThemeDialog = false }) { Text("Cancel") }
+                        TextButton(
+                            onClick = { showThemeDialog = false },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Cancel",
+                                category = "DIALOG",
+                                actionHint = "OK • Cancel",
+                                shape = RoundedCornerShape(10.dp),
+                                scaleOnFocus = 1.05f
+                            )
+                        ) { Text("Cancel") }
                     }
                 }
             }
@@ -855,6 +979,11 @@ fun SettingsScreen(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val selectedLangRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(80)
+            try { selectedLangRequester.requestFocus() } catch (_: Exception) {}
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -869,7 +998,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 400.dp)
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(modifier = Modifier.padding(22.dp)) {
                     Text(
@@ -880,10 +1009,24 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     AppLanguage.values().forEach { lang ->
+                        val isSelected = currentLanguage == lang
+                        val langLabel = when (lang) {
+                            AppLanguage.EN -> "English"
+                            AppLanguage.UR_ROMAN -> "Roman Urdu"
+                            AppLanguage.UR -> "اردو (Urdu)"
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .let { if (isSelected) it.focusRequester(selectedLangRequester) else it }
+                                .tvFocusTarget(
+                                    label = langLabel,
+                                    category = "LANGUAGE",
+                                    actionHint = "OK • Select",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.02f
+                                )
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onChangeLanguage(lang)
@@ -892,19 +1035,12 @@ fun SettingsScreen(
                                 .padding(vertical = 10.dp, horizontal = 4.dp)
                         ) {
                             RadioButton(
-                                selected = currentLanguage == lang,
-                                onClick = {
-                                    onChangeLanguage(lang)
-                                    showLanguageDialog = false
-                                }
+                                selected = isSelected,
+                                onClick = null
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = when (lang) {
-                                    AppLanguage.EN -> "English"
-                                    AppLanguage.UR_ROMAN -> "Roman Urdu"
-                                    AppLanguage.UR -> "اردو (Urdu)"
-                                },
+                                text = langLabel,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -914,7 +1050,16 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showLanguageDialog = false }) { Text("Cancel") }
+                        TextButton(
+                            onClick = { showLanguageDialog = false },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Cancel",
+                                category = "DIALOG",
+                                actionHint = "OK • Cancel",
+                                shape = RoundedCornerShape(10.dp),
+                                scaleOnFocus = 1.05f
+                            )
+                        ) { Text("Cancel") }
                     }
                 }
             }
@@ -932,8 +1077,16 @@ private fun NotificationSubTile(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = title,
+                category = "SWITCH",
+                actionHint = "OK • Toggle",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+            .clickable { onCheckedChange(!checked) }
             .padding(12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -960,9 +1113,16 @@ private fun PreferenceItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = "$title: $value",
+                category = "PREFERENCE",
+                actionHint = "OK • Open",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 8.dp, horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

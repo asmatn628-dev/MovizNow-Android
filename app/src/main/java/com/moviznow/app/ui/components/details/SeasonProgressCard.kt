@@ -361,6 +361,13 @@ fun SeasonProgressCard(
                         if (onNavigateToCart != null) {
                             Box(
                                 modifier = Modifier
+                                    .tvFocusTarget(
+                                        label = "Add to Cart (Rs 100)",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Cart",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFF10B981).copy(alpha = 0.16f))
                                     .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -388,6 +395,13 @@ fun SeasonProgressCard(
                         if (onNavigateToMembership != null) {
                             Box(
                                 modifier = Modifier
+                                    .tvFocusTarget(
+                                        label = "Get Membership",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Membership",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
                                     .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -415,6 +429,13 @@ fun SeasonProgressCard(
                         // WhatsApp Admin button
                         Box(
                             modifier = Modifier
+                                .tvFocusTarget(
+                                    label = "Contact Admin",
+                                    category = "BUTTON",
+                                    actionHint = "OK • WhatsApp",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFF25D366).copy(alpha = 0.16f))
                                 .border(1.dp, Color(0xFF25D366).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -684,6 +705,13 @@ fun SeasonProgressCard(
                         Spacer(modifier = Modifier.width(10.dp))
                         Box(
                             modifier = Modifier
+                                .tvFocusTarget(
+                                    label = if (isSeasonSubscribed) "Subscribed" else "Notify Me",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Toggle",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (isSeasonSubscribed) Color(0xFF10B981).copy(alpha = 0.2f)
@@ -858,7 +886,14 @@ fun EpisodeItemRow(
                                     contentDescription = "Toggle description",
                                     tint = onSurfaceVariantColor,
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(22.dp)
+                                        .tvFocusTarget(
+                                            label = "Episode ${episode.episodeNumber} Description",
+                                            category = "BUTTON",
+                                            actionHint = "OK • Expand",
+                                            shape = RoundedCornerShape(6.dp),
+                                            scaleOnFocus = 1.1f
+                                        )
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable { isDescriptionExpanded = !isDescriptionExpanded }
                                 )
@@ -933,6 +968,13 @@ fun EpisodeItemRow(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
+                        .tvFocusTarget(
+                            label = if (isWatched) "Mark Episode ${episode.episodeNumber} Unwatched" else "Mark Episode ${episode.episodeNumber} Watched",
+                            category = "BUTTON",
+                            actionHint = "OK • Toggle",
+                            shape = RoundedCornerShape(10.dp),
+                            scaleOnFocus = 1.08f
+                        )
                         .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (isWatched) Color(0xFF10B981)
@@ -1033,6 +1075,13 @@ fun EpisodeItemRow(
                         }
                         Box(
                             modifier = Modifier
+                                .tvFocusTarget(
+                                    label = if (isSubscribed) "Subscribed" else "Notify Me",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Toggle",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (isSubscribed) Color(0xFF10B981).copy(alpha = 0.2f)

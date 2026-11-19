@@ -14,9 +14,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -520,6 +524,11 @@ fun MoreScreen(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val selectedThemeRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(80)
+            try { selectedThemeRequester.requestFocus() } catch (_: Exception) {}
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -534,7 +543,7 @@ fun MoreScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 400.dp)
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(modifier = Modifier.padding(22.dp)) {
                     Text(
@@ -545,10 +554,24 @@ fun MoreScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     AppThemeMode.values().forEach { mode ->
+                        val isSelected = currentThemeMode == mode
+                        val modeLabel = when (mode) {
+                            AppThemeMode.DARK -> "Dark Cinema Mode (Recommended)"
+                            AppThemeMode.LIGHT -> "Light Cinema Mode"
+                            AppThemeMode.SYSTEM -> "System Default"
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .let { if (isSelected) it.focusRequester(selectedThemeRequester) else it }
+                                .tvFocusTarget(
+                                    label = modeLabel,
+                                    category = "THEME",
+                                    actionHint = "OK • Select",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.02f
+                                )
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onChangeThemeMode(mode)
@@ -557,19 +580,12 @@ fun MoreScreen(
                                 .padding(vertical = 10.dp, horizontal = 4.dp)
                         ) {
                             RadioButton(
-                                selected = currentThemeMode == mode,
-                                onClick = {
-                                    onChangeThemeMode(mode)
-                                    showThemeDialog = false
-                                }
+                                selected = isSelected,
+                                onClick = null
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = when (mode) {
-                                    AppThemeMode.DARK -> "Dark Cinema Mode (Recommended)"
-                                    AppThemeMode.LIGHT -> "Light Cinema Mode"
-                                    AppThemeMode.SYSTEM -> "System Default"
-                                },
+                                text = modeLabel,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -579,7 +595,16 @@ fun MoreScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showThemeDialog = false }) { Text("Cancel") }
+                        TextButton(
+                            onClick = { showThemeDialog = false },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Cancel",
+                                category = "DIALOG",
+                                actionHint = "OK • Cancel",
+                                shape = RoundedCornerShape(10.dp),
+                                scaleOnFocus = 1.05f
+                            )
+                        ) { Text("Cancel") }
                     }
                 }
             }
@@ -597,6 +622,11 @@ fun MoreScreen(
             dismissOnBackPress = !isClearingCache
         )
     ) {
+        val clearBtnRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(80)
+            try { clearBtnRequester.requestFocus() } catch (_: Exception) {}
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -611,7 +641,7 @@ fun MoreScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 400.dp)
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(
                     modifier = Modifier.padding(22.dp),
@@ -643,7 +673,14 @@ fun MoreScreen(
                     ) {
                         TextButton(
                             onClick = { showClearCacheDialog = false },
-                            enabled = !isClearingCache
+                            enabled = !isClearingCache,
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Cancel",
+                                category = "DIALOG",
+                                actionHint = "OK • Cancel",
+                                shape = RoundedCornerShape(10.dp),
+                                scaleOnFocus = 1.05f
+                            )
                         ) {
                             Text("Cancel")
                         }
@@ -666,7 +703,16 @@ fun MoreScreen(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .focusRequester(clearBtnRequester)
+                                .tvFocusTarget(
+                                    label = "Clear Storage",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Clear",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                         ) {
                             if (isClearingCache) {
                                 CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

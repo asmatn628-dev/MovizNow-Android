@@ -28,6 +28,7 @@ import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
 @Composable
@@ -81,6 +82,13 @@ fun PreviousOrders(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvFocusTarget(
+                                label = "Order #${order.id} - Rs. ${order.amount}",
+                                category = "ORDER",
+                                actionHint = "OK • Toggle Details",
+                                shape = RoundedCornerShape(16.dp),
+                                scaleOnFocus = 1.01f
+                            )
                             .clickable {
                                 expandedOrderId = if (isExpanded) null else order.id
                             }
@@ -125,7 +133,14 @@ fun PreviousOrders(
                                             }
                                             context.startActivity(intent)
                                         },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .tvFocusTarget(
+                                                label = "Contact Admin on WhatsApp",
+                                                category = "BUTTON",
+                                                actionHint = "OK • WhatsApp",
+                                                shape = CircleShape
+                                            )
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Send,
@@ -139,7 +154,14 @@ fun PreviousOrders(
                                 // Cancel button
                                 IconButton(
                                     onClick = { orderToCancel = order.id },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .tvFocusTarget(
+                                            label = "Cancel Order #${order.id}",
+                                            category = "BUTTON",
+                                            actionHint = "OK • Cancel",
+                                            shape = CircleShape
+                                        )
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
@@ -355,7 +377,15 @@ fun PreviousOrders(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { orderToCancel = null }) {
+                        TextButton(
+                            onClick = { orderToCancel = null },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Keep Order",
+                                category = "BUTTON",
+                                actionHint = "OK • Keep",
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                        ) {
                             Text("Keep Order")
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -364,7 +394,13 @@ fun PreviousOrders(
                                 val id = orderToCancel
                                 orderToCancel = null
                                 if (id != null) onCancelOrder(id)
-                            }
+                            },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Confirm Cancel Order",
+                                category = "BUTTON",
+                                actionHint = "OK • Cancel Order",
+                                shape = RoundedCornerShape(10.dp)
+                            )
                         ) {
                             Text("Cancel Order", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                         }

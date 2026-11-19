@@ -31,10 +31,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.compose.foundation.shape.CircleShape
 import com.moviznow.app.data.model.CollectionItem
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Zinc800
 
 @Composable
@@ -108,7 +111,14 @@ fun CollectionsGridModal(
 
                     IconButton(
                         onClick = animateAndDismiss,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier
+                            .size(36.dp)
+                            .tvFocusTarget(
+                                label = "Close All Collections",
+                                category = "BUTTON",
+                                actionHint = "OK • Close",
+                                shape = CircleShape
+                            )
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -127,7 +137,9 @@ fun CollectionsGridModal(
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .remoteStepScroll(gridState = gridState)
                 ) {
                     items(collections, key = { it.id }) { collection ->
                         val posterUrl = collection.contentIds
@@ -138,6 +150,13 @@ fun CollectionsGridModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(140.dp)
+                                .tvFocusTarget(
+                                    label = collection.title,
+                                    category = "COLLECTION",
+                                    actionHint = "OK • Open Collection",
+                                    shape = RoundedCornerShape(16.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Zinc800)
                                 .border(1.dp, Color(0xFF9333EA).copy(alpha = 0.35f), RoundedCornerShape(16.dp))

@@ -58,6 +58,7 @@ import coil.imageLoader
 import com.moviznow.app.data.repository.TmdbRepository
 import com.moviznow.app.data.repository.TmdbUpcomingItem
 import com.moviznow.app.ui.components.buildPosterImageRequest
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -842,7 +843,8 @@ fun HomeScreen(
             state = homeUiState.listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .remoteStepScroll(listState = homeUiState.listState),
             contentPadding = PaddingValues(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -921,7 +923,14 @@ fun HomeScreen(
                                 onClick = onNavigateToMembership,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Renew Subscription",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Renew",
+                                    shape = RoundedCornerShape(8.dp),
+                                    scaleOnFocus = 1.06f
+                                )
                             ) {
                                 Text("Renew", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
@@ -1020,6 +1029,13 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 2.dp)
+                            .tvFocusTarget(
+                                label = "Collection: ${matchCol.title}",
+                                category = "COLLECTION",
+                                actionHint = "OK • Open",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.02f
+                            )
                             .clickable {
                                 if (homeUiState.activeModalCollection?.id != matchCol.id) {
                                     coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }

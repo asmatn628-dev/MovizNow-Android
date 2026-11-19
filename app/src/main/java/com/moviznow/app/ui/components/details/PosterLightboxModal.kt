@@ -26,10 +26,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -73,6 +77,11 @@ fun PosterLightboxModal(
             decorFitsSystemWindows = false
         )
     ) { animateAndDismiss ->
+        val closeBtnRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -108,6 +117,14 @@ fun PosterLightboxModal(
                     onClick = animateAndDismiss,
                     modifier = Modifier
                         .size(40.dp)
+                        .focusRequester(closeBtnRequester)
+                        .tvFocusTarget(
+                            label = "Close Gallery",
+                            category = "DIALOG",
+                            actionHint = "OK • Close",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.08f
+                        )
                         .background(Color(0xFF27272A), CircleShape)
                 ) {
                     Icon(
@@ -161,6 +178,13 @@ fun PosterLightboxModal(
                                 .align(Alignment.CenterStart)
                                 .padding(start = 12.dp)
                                 .size(42.dp)
+                                .tvFocusTarget(
+                                    label = "Previous Image",
+                                    category = "GALLERY",
+                                    actionHint = "OK • Prev",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.08f
+                                )
                                 .background(Color.Black.copy(alpha = 0.65f), CircleShape)
                                 .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
                         ) {
@@ -183,6 +207,13 @@ fun PosterLightboxModal(
                                 .align(Alignment.CenterEnd)
                                 .padding(end = 12.dp)
                                 .size(42.dp)
+                                .tvFocusTarget(
+                                    label = "Next Image",
+                                    category = "GALLERY",
+                                    actionHint = "OK • Next",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.08f
+                                )
                                 .background(Color.Black.copy(alpha = 0.65f), CircleShape)
                                 .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
                         ) {
@@ -223,6 +254,13 @@ fun PosterLightboxModal(
                                 Box(
                                     modifier = Modifier
                                         .size(width = 54.dp, height = 76.dp)
+                                        .tvFocusTarget(
+                                            label = "Thumbnail ${index + 1}",
+                                            category = "GALLERY",
+                                            actionHint = "OK • View",
+                                            shape = RoundedCornerShape(8.dp),
+                                            scaleOnFocus = 1.08f
+                                        )
                                         .clip(RoundedCornerShape(8.dp))
                                         .border(
                                             width = if (isSelected) 2.5.dp else 1.dp,

@@ -270,28 +270,52 @@ fun ReviewsScreen(
                         FilterChip(
                             selected = selectedFilter == "all",
                             onClick = { selectedFilter = "all" },
-                            label = { Text("All Reviews ($totalReviews)") }
+                            label = { Text("All Reviews ($totalReviews)") },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "All Reviews ($totalReviews)",
+                                category = "FILTER",
+                                actionHint = "OK • Filter",
+                                shape = RoundedCornerShape(8.dp)
+                            )
                         )
                     }
                     item {
                         FilterChip(
                             selected = selectedFilter == "5",
                             onClick = { selectedFilter = "5" },
-                            label = { Text("5 Stars (${ratingCounts[5] ?: 0})") }
+                            label = { Text("5 Stars (${ratingCounts[5] ?: 0})") },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "5 Stars",
+                                category = "FILTER",
+                                actionHint = "OK • Filter",
+                                shape = RoundedCornerShape(8.dp)
+                            )
                         )
                     }
                     item {
                         FilterChip(
                             selected = selectedFilter == "4",
                             onClick = { selectedFilter = "4" },
-                            label = { Text("4 Stars (${ratingCounts[4] ?: 0})") }
+                            label = { Text("4 Stars (${ratingCounts[4] ?: 0})") },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "4 Stars",
+                                category = "FILTER",
+                                actionHint = "OK • Filter",
+                                shape = RoundedCornerShape(8.dp)
+                            )
                         )
                     }
                     item {
                         FilterChip(
                             selected = selectedFilter == "3",
                             onClick = { selectedFilter = "3" },
-                            label = { Text("3★ & Below") }
+                            label = { Text("3★ & Below") },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "3 Stars & Below",
+                                category = "FILTER",
+                                actionHint = "OK • Filter",
+                                shape = RoundedCornerShape(8.dp)
+                            )
                         )
                     }
                     if (userProfile?.uid?.isNotBlank() == true) {
@@ -299,7 +323,13 @@ fun ReviewsScreen(
                             FilterChip(
                                 selected = selectedFilter == "mine",
                                 onClick = { selectedFilter = "mine" },
-                                label = { Text("My Reviews") }
+                                label = { Text("My Reviews") },
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "My Reviews",
+                                    category = "FILTER",
+                                    actionHint = "OK • Filter",
+                                    shape = RoundedCornerShape(8.dp)
+                                )
                             )
                         }
                     }
@@ -404,7 +434,16 @@ fun ReviewsScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         for (i in 1..5) {
-                            IconButton(onClick = { userRating = i }) {
+                            IconButton(
+                                onClick = { userRating = i },
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Rate $i Star${if (i > 1) "s" else ""}",
+                                    category = "RATING",
+                                    actionHint = "OK • Select $i ★",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.15f
+                                )
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Star,
                                     contentDescription = "$i stars",
@@ -421,7 +460,15 @@ fun ReviewsScreen(
                         label = { Text("Your City (e.g. Lahore, Karachi)") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusTarget(
+                                label = "Your City",
+                                category = "INPUT",
+                                actionHint = "OK • Edit",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.01f
+                            )
                     )
 
                     OutlinedTextField(
@@ -432,7 +479,15 @@ fun ReviewsScreen(
                         minLines = 3,
                         maxLines = 5,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusTarget(
+                                label = "Your Review",
+                                category = "INPUT",
+                                actionHint = "OK • Edit",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.01f
+                            )
                     )
                     Text(
                         text = "${reviewText.length}/400 characters",
@@ -448,7 +503,13 @@ fun ReviewsScreen(
                     ) {
                         TextButton(
                             onClick = { showWriteDialog = false },
-                            enabled = !isSubmitting
+                            enabled = !isSubmitting,
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Cancel",
+                                category = "BUTTON",
+                                actionHint = "OK • Cancel",
+                                shape = RoundedCornerShape(10.dp)
+                            )
                         ) {
                             Text("Cancel")
                         }
@@ -478,7 +539,14 @@ fun ReviewsScreen(
                                 Toast.makeText(context, "Thank you! Your review has been added.", Toast.LENGTH_LONG).show()
                             },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Submit Review",
+                                category = "BUTTON",
+                                actionHint = "OK • Submit",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
                         ) {
                             Text("Submit Review", fontWeight = FontWeight.Bold)
                         }

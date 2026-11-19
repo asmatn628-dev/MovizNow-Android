@@ -258,7 +258,15 @@ fun CartScreen(
                                 onClick = onBrowseContent,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Start Watching Now",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Watch",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                             ) {
                                 Text("Start Watching Now 🍿", fontWeight = FontWeight.Black)
                             }
@@ -335,7 +343,14 @@ fun CartScreen(
                                             )
                                             IconButton(
                                                 onClick = { onRemoveItem(item) },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .tvFocusTarget(
+                                                        label = "Remove ${item.title}",
+                                                        category = "BUTTON",
+                                                        actionHint = "OK • Remove",
+                                                        shape = CircleShape
+                                                    )
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.DeleteOutline,
@@ -413,7 +428,14 @@ fun CartScreen(
                                 Button(
                                     onClick = onBrowseContent,
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500)
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = "Browse Content",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Browse",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                                 ) {
                                     Text("Browse Content", fontWeight = FontWeight.Bold)
                                 }

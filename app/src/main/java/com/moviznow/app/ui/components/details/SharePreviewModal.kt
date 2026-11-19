@@ -65,9 +65,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.moviznow.app.data.model.ContentItem
@@ -282,6 +287,11 @@ fun SharePreviewModal(
         backdropColor = Color.Black.copy(alpha = 0.82f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
+        val primaryShareRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { primaryShareRequester.requestFocus() } catch (_: Exception) {}
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -296,7 +306,7 @@ fun SharePreviewModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .clickable(enabled = false) {} // Prevent click-through
+                    .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(
                     modifier = Modifier
@@ -372,6 +382,13 @@ fun SharePreviewModal(
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
+                                    .tvFocusTarget(
+                                        label = "Close Share Modal",
+                                        category = "DIALOG",
+                                        actionHint = "OK • Close",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.08f
+                                    )
                                     .clip(CircleShape)
                                     .background(Color(0xFF27272A))
                                     .clickable(onClick = animateAndDismiss),
@@ -417,6 +434,13 @@ fun SharePreviewModal(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
+                                            .tvFocusTarget(
+                                                label = "Back to Preview",
+                                                category = "BUTTON",
+                                                actionHint = "OK • Back",
+                                                shape = RoundedCornerShape(8.dp),
+                                                scaleOnFocus = 1.05f
+                                            )
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable { showTmdbGallery = false }
                                             .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -451,7 +475,15 @@ fun SharePreviewModal(
                                         IconButton(
                                             onClick = { fetchTmdbPosters() },
                                             enabled = !galleryLoading,
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .tvFocusTarget(
+                                                    label = "Refresh Posters",
+                                                    category = "BUTTON",
+                                                    actionHint = "OK • Refresh",
+                                                    shape = CircleShape,
+                                                    scaleOnFocus = 1.08f
+                                                )
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
@@ -499,6 +531,13 @@ fun SharePreviewModal(
                                             Box(
                                                 modifier = Modifier
                                                     .aspectRatio(2f / 3f)
+                                                    .tvFocusTarget(
+                                                        label = "Select Poster",
+                                                        category = "GALLERY",
+                                                        actionHint = "OK • Select",
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        scaleOnFocus = 1.04f
+                                                    )
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .border(
                                                         width = if (isSelected) 2.dp else 1.dp,
@@ -586,6 +625,13 @@ fun SharePreviewModal(
                                 // Copy Text button in header row
                                 Box(
                                     modifier = Modifier
+                                        .tvFocusTarget(
+                                            label = if (copied) "Copied!" else "Copy Text",
+                                            category = "BUTTON",
+                                            actionHint = "OK • Copy",
+                                            shape = RoundedCornerShape(10.dp),
+                                            scaleOnFocus = 1.05f
+                                        )
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
                                             if (copied) Color(0xFF10B981).copy(alpha = 0.15f)
@@ -662,6 +708,13 @@ fun SharePreviewModal(
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
                                             .padding(6.dp)
+                                            .tvFocusTarget(
+                                                label = "Change Poster",
+                                                category = "BUTTON",
+                                                actionHint = "OK • Gallery",
+                                                shape = RoundedCornerShape(10.dp),
+                                                scaleOnFocus = 1.05f
+                                            )
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(Color.Black.copy(alpha = 0.82f))
                                             .border(
@@ -783,6 +836,13 @@ fun SharePreviewModal(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .tvFocusTarget(
+                                        label = "Share Text",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Share Text",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0xFF27272A))
                                     .border(1.dp, Color(0xFF3F3F46), RoundedCornerShape(14.dp))
@@ -823,6 +883,14 @@ fun SharePreviewModal(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .focusRequester(primaryShareRequester)
+                                    .tvFocusTarget(
+                                        label = "Share Both",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Share Both",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
                                         Brush.horizontalGradient(

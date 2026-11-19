@@ -685,7 +685,15 @@ fun LoginScreen(
                             ),
                             keyboardActions = KeyboardActions(onNext = { handleIdentifierNext() }),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "WhatsApp Number or Email",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         Text(
@@ -808,7 +816,14 @@ fun LoginScreen(
                                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = Emerald500)
                             },
                             trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
+                                IconButton(
+                                    onClick = { showPassword = !showPassword },
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = if (showPassword) "Hide Password" else "Show Password",
+                                        category = "BUTTON",
+                                        shape = CircleShape
+                                    )
+                                ) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = if (showPassword) "Hide password" else "Show password"
@@ -820,7 +835,15 @@ fun LoginScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { handlePasswordLogin() }),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Password",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         // Forgot Password Link
@@ -938,7 +961,15 @@ fun LoginScreen(
                                 },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Full Name",
+                                        category = "INPUT",
+                                        actionHint = "OK • Edit",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.01f
+                                    )
                             )
                         }
 
@@ -959,7 +990,15 @@ fun LoginScreen(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Email",
+                                        category = "INPUT",
+                                        actionHint = "OK • Edit",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.01f
+                                    )
                             )
 
                             if (emailWarningShown) {
@@ -984,7 +1023,14 @@ fun LoginScreen(
                                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = Emerald500)
                             },
                             trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
+                                IconButton(
+                                    onClick = { showPassword = !showPassword },
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = if (showPassword) "Hide Password" else "Show Password",
+                                        category = "BUTTON",
+                                        shape = CircleShape
+                                    )
+                                ) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = if (showPassword) "Hide password" else "Show password"
@@ -995,7 +1041,15 @@ fun LoginScreen(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Password",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         // Confirm Password Field
@@ -1010,7 +1064,14 @@ fun LoginScreen(
                                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = Emerald500)
                             },
                             trailingIcon = {
-                                IconButton(onClick = { showConfirmPassword = !showConfirmPassword }) {
+                                IconButton(
+                                    onClick = { showConfirmPassword = !showConfirmPassword },
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = if (showConfirmPassword) "Hide Confirm Password" else "Show Confirm Password",
+                                        category = "BUTTON",
+                                        shape = CircleShape
+                                    )
+                                ) {
                                     Icon(
                                         imageVector = if (showConfirmPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = if (showConfirmPassword) "Hide password" else "Show password"
@@ -1022,7 +1083,15 @@ fun LoginScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { handleCreatePasswordSubmit() }),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Confirm Password",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         Button(
@@ -1074,7 +1143,14 @@ fun LoginScreen(
                                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = Emerald500)
                             },
                             trailingIcon = {
-                                IconButton(onClick = { showNewPassword = !showNewPassword }) {
+                                IconButton(
+                                    onClick = { showNewPassword = !showNewPassword },
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = if (showNewPassword) "Hide New Password" else "Show New Password",
+                                        category = "BUTTON",
+                                        shape = CircleShape
+                                    )
+                                ) {
                                     Icon(
                                         imageVector = if (showNewPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = null
@@ -1084,7 +1160,15 @@ fun LoginScreen(
                             visualTransformation = if (showNewPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "New Password",
+                                    category = "INPUT",
+                                    actionHint = "OK • Edit",
+                                    shape = RoundedCornerShape(14.dp),
+                                    scaleOnFocus = 1.01f
+                                )
                         )
 
                         Button(

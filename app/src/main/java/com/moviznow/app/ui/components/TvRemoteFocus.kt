@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.hoverable
@@ -23,11 +24,13 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -593,6 +596,7 @@ fun Modifier.tvFocusTarget(
  *   Membership, FreeMovies, Settings), unhandled Up/Down and PageUp/PageDown keys smoothly step
  *   through non-clickable sections instead of stalling or jumping.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.remoteStepScroll(
     listState: LazyListState,
     stepDp: Dp = 180.dp,
@@ -608,19 +612,39 @@ fun Modifier.remoteStepScroll(
     var isSelfFocused by remember { mutableStateOf(false) }
     var activeScrollJob by remember { mutableStateOf<Job?>(null) }
 
-    fun smoothStep(deltaPx: Float) {
+    fun smoothStep(deltaPx: Float, followDirection: FocusDirection? = null) {
         activeScrollJob?.cancel()
         activeScrollJob = scope.launch {
             listState.animateScrollBy(
                 value = deltaPx,
-                animationSpec = tween(durationMillis = 190)
+                animationSpec = tween(durationMillis = 170)
             )
+            if (followDirection != null) {
+                withFrameNanos { }
+                try {
+                    focusManager.moveFocus(followDirection)
+                } catch (_: Exception) {}
+            }
         }
     }
 
     var mod = this
     if (focusRequester != null) {
         mod = mod.focusRequester(focusRequester)
+    }
+
+    if (!isReadingPage) {
+        mod = mod
+            .focusProperties {
+                exit = { direction ->
+                    when (direction) {
+                        FocusDirection.Down -> if (listState.canScrollForward) FocusRequester.Cancel else FocusRequester.Default
+                        FocusDirection.Up -> if (listState.canScrollBackward) FocusRequester.Cancel else FocusRequester.Default
+                        else -> FocusRequester.Default
+                    }
+                }
+            }
+            .focusGroup()
     }
 
     mod = mod.onPreviewKeyEvent { keyEvent ->
@@ -630,14 +654,14 @@ fun Modifier.remoteStepScroll(
             KeyEvent.KEYCODE_PAGE_DOWN -> {
                 controller.enableRemoteMode()
                 if (listState.canScrollForward) {
-                    smoothStep(pageStepPx)
+                    smoothStep(pageStepPx, FocusDirection.Down)
                     true
                 } else false
             }
             KeyEvent.KEYCODE_PAGE_UP -> {
                 controller.enableRemoteMode()
                 if (listState.canScrollBackward) {
-                    smoothStep(-pageStepPx)
+                    smoothStep(-pageStepPx, FocusDirection.Up)
                     true
                 } else false
             }
@@ -676,16 +700,20 @@ fun Modifier.remoteStepScroll(
         if (native.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
         when (native.keyCode) {
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (listState.canScrollForward) {
-                    controller.enableRemoteMode()
-                    smoothStep(stepPx)
+                controller.enableRemoteMode()
+                if (focusManager.moveFocus(FocusDirection.Down)) {
+                    true
+                } else if (listState.canScrollForward) {
+                    smoothStep(stepPx, FocusDirection.Down)
                     true
                 } else false
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (listState.canScrollBackward) {
-                    controller.enableRemoteMode()
-                    smoothStep(-stepPx)
+                controller.enableRemoteMode()
+                if (focusManager.moveFocus(FocusDirection.Up)) {
+                    true
+                } else if (listState.canScrollBackward) {
+                    smoothStep(-stepPx, FocusDirection.Up)
                     true
                 } else false
             }
@@ -707,6 +735,7 @@ fun Modifier.remoteStepScroll(
 /**
  * Brief smooth step-scrolling overload for LazyVerticalGrid screens.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.remoteStepScroll(
     gridState: LazyGridState,
     stepDp: Dp = 200.dp
@@ -714,21 +743,38 @@ fun Modifier.remoteStepScroll(
     val controller = LocalTvFocusController.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val stepPx = remember(density, stepDp) { with(density) { stepDp.toPx() } }
     val pageStepPx = remember(density) { with(density) { 420.dp.toPx() } }
     var activeScrollJob by remember { mutableStateOf<Job?>(null) }
 
-    fun smoothStep(deltaPx: Float) {
+    fun smoothStep(deltaPx: Float, followDirection: FocusDirection? = null) {
         activeScrollJob?.cancel()
         activeScrollJob = scope.launch {
             gridState.animateScrollBy(
                 value = deltaPx,
-                animationSpec = tween(durationMillis = 190)
+                animationSpec = tween(durationMillis = 170)
             )
+            if (followDirection != null) {
+                withFrameNanos { }
+                try {
+                    focusManager.moveFocus(followDirection)
+                } catch (_: Exception) {}
+            }
         }
     }
 
     this
+        .focusProperties {
+            exit = { direction ->
+                when (direction) {
+                    FocusDirection.Down -> if (gridState.canScrollForward) FocusRequester.Cancel else FocusRequester.Default
+                    FocusDirection.Up -> if (gridState.canScrollBackward) FocusRequester.Cancel else FocusRequester.Default
+                    else -> FocusRequester.Default
+                }
+            }
+        }
+        .focusGroup()
         .onPreviewKeyEvent { keyEvent ->
             val native = keyEvent.nativeKeyEvent
             if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
@@ -736,14 +782,14 @@ fun Modifier.remoteStepScroll(
                 KeyEvent.KEYCODE_PAGE_DOWN -> {
                     if (gridState.canScrollForward) {
                         controller.enableRemoteMode()
-                        smoothStep(pageStepPx)
+                        smoothStep(pageStepPx, FocusDirection.Down)
                         true
                     } else false
                 }
                 KeyEvent.KEYCODE_PAGE_UP -> {
                     if (gridState.canScrollBackward) {
                         controller.enableRemoteMode()
-                        smoothStep(-pageStepPx)
+                        smoothStep(-pageStepPx, FocusDirection.Up)
                         true
                     } else false
                 }
@@ -755,16 +801,20 @@ fun Modifier.remoteStepScroll(
             if (native.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
             when (native.keyCode) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (gridState.canScrollForward) {
-                        controller.enableRemoteMode()
-                        smoothStep(stepPx)
+                    controller.enableRemoteMode()
+                    if (focusManager.moveFocus(FocusDirection.Down)) {
+                        true
+                    } else if (gridState.canScrollForward) {
+                        smoothStep(stepPx, FocusDirection.Down)
                         true
                     } else false
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (gridState.canScrollBackward) {
-                        controller.enableRemoteMode()
-                        smoothStep(-stepPx)
+                    controller.enableRemoteMode()
+                    if (focusManager.moveFocus(FocusDirection.Up)) {
+                        true
+                    } else if (gridState.canScrollBackward) {
+                        smoothStep(-stepPx, FocusDirection.Up)
                         true
                     } else false
                 }
@@ -776,6 +826,7 @@ fun Modifier.remoteStepScroll(
 /**
  * Brief smooth step-scrolling overload for Column/Box verticalScroll(ScrollState) screens.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.remoteStepScroll(
     scrollState: ScrollState,
     stepDp: Dp = 180.dp,
@@ -791,19 +842,39 @@ fun Modifier.remoteStepScroll(
     var isSelfFocused by remember { mutableStateOf(false) }
     var activeScrollJob by remember { mutableStateOf<Job?>(null) }
 
-    fun smoothStep(deltaPx: Float) {
+    fun smoothStep(deltaPx: Float, followDirection: FocusDirection? = null) {
         activeScrollJob?.cancel()
         activeScrollJob = scope.launch {
             scrollState.animateScrollBy(
                 value = deltaPx,
-                animationSpec = tween(durationMillis = 190)
+                animationSpec = tween(durationMillis = 170)
             )
+            if (followDirection != null) {
+                withFrameNanos { }
+                try {
+                    focusManager.moveFocus(followDirection)
+                } catch (_: Exception) {}
+            }
         }
     }
 
     var mod = this
     if (focusRequester != null) {
         mod = mod.focusRequester(focusRequester)
+    }
+
+    if (!isReadingPage) {
+        mod = mod
+            .focusProperties {
+                exit = { direction ->
+                    when (direction) {
+                        FocusDirection.Down -> if (scrollState.canScrollForward) FocusRequester.Cancel else FocusRequester.Default
+                        FocusDirection.Up -> if (scrollState.canScrollBackward) FocusRequester.Cancel else FocusRequester.Default
+                        else -> FocusRequester.Default
+                    }
+                }
+            }
+            .focusGroup()
     }
 
     mod = mod.onPreviewKeyEvent { keyEvent ->
@@ -813,14 +884,14 @@ fun Modifier.remoteStepScroll(
             KeyEvent.KEYCODE_PAGE_DOWN -> {
                 if (scrollState.canScrollForward) {
                     controller.enableRemoteMode()
-                    smoothStep(pageStepPx)
+                    smoothStep(pageStepPx, FocusDirection.Down)
                     true
                 } else false
             }
             KeyEvent.KEYCODE_PAGE_UP -> {
                 if (scrollState.canScrollBackward) {
                     controller.enableRemoteMode()
-                    smoothStep(-pageStepPx)
+                    smoothStep(-pageStepPx, FocusDirection.Up)
                     true
                 } else false
             }
@@ -851,16 +922,20 @@ fun Modifier.remoteStepScroll(
         if (native.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
         when (native.keyCode) {
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (scrollState.canScrollForward) {
-                    controller.enableRemoteMode()
-                    smoothStep(stepPx)
+                controller.enableRemoteMode()
+                if (focusManager.moveFocus(FocusDirection.Down)) {
+                    true
+                } else if (scrollState.canScrollForward) {
+                    smoothStep(stepPx, FocusDirection.Down)
                     true
                 } else false
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (scrollState.canScrollBackward) {
-                    controller.enableRemoteMode()
-                    smoothStep(-stepPx)
+                controller.enableRemoteMode()
+                if (focusManager.moveFocus(FocusDirection.Up)) {
+                    true
+                } else if (scrollState.canScrollBackward) {
+                    smoothStep(-stepPx, FocusDirection.Up)
                     true
                 } else false
             }

@@ -278,7 +278,15 @@ fun TopUpScreen(
                                 onClick = onNavigateHome,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Start Watching Now",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Watch",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                             ) {
                                 Text("Start Watching Now 🍿", fontWeight = FontWeight.Black)
                             }
@@ -390,6 +398,13 @@ fun TopUpScreen(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .tvFocusTarget(
+                                                label = "VIP Plans Tab",
+                                                category = "TAB",
+                                                actionHint = "OK • Select",
+                                                shape = RoundedCornerShape(12.dp),
+                                                scaleOnFocus = 1.02f
+                                            )
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
                                                 if (selectedTier == "vip") {
@@ -427,6 +442,13 @@ fun TopUpScreen(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .tvFocusTarget(
+                                                label = "Basic Plans Tab",
+                                                category = "TAB",
+                                                actionHint = "OK • Select",
+                                                shape = RoundedCornerShape(12.dp),
+                                                scaleOnFocus = 1.02f
+                                            )
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
                                                 if (selectedTier == "basic") {
@@ -472,6 +494,13 @@ fun TopUpScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .tvFocusTarget(
+                                                label = "${plan.name} - Rs. ${plan.price}",
+                                                category = "PLAN",
+                                                actionHint = "OK • Select",
+                                                shape = RoundedCornerShape(18.dp),
+                                                scaleOnFocus = 1.02f
+                                            )
                                             .clip(RoundedCornerShape(18.dp))
                                             .background(
                                                 if (isSelected) {

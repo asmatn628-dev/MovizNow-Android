@@ -34,6 +34,7 @@ import com.moviznow.app.data.context.BankAccount
 import com.moviznow.app.data.model.OrderItemRecord
 import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald700
 import java.text.SimpleDateFormat
@@ -219,6 +220,13 @@ fun PaymentVerificationForm(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tvFocusTarget(
+                                label = "Upload Payment Screenshot",
+                                category = "BUTTON",
+                                actionHint = "OK • Upload",
+                                shape = RoundedCornerShape(16.dp),
+                                scaleOnFocus = 1.02f
+                            )
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                             .border(
@@ -286,6 +294,12 @@ fun PaymentVerificationForm(
                                 .align(Alignment.TopEnd)
                                 .padding(8.dp)
                                 .size(32.dp)
+                                .tvFocusTarget(
+                                    label = "Remove Screenshot",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Remove",
+                                    shape = CircleShape
+                                )
                                 .background(Color.Black.copy(alpha = 0.7f), CircleShape)
                         ) {
                             Icon(
@@ -343,7 +357,15 @@ fun PaymentVerificationForm(
                     placeholder = { Text("e.g. 2458910284") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusTarget(
+                            label = "Transaction ID",
+                            category = "INPUT",
+                            actionHint = "OK • Edit",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.01f
+                        )
                 )
 
                 OutlinedTextField(
@@ -353,7 +375,15 @@ fun PaymentVerificationForm(
                     placeholder = { Text("e.g. EasyPaisa, JazzCash, SadaPay") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusTarget(
+                            label = "Sender Bank / App",
+                            category = "INPUT",
+                            actionHint = "OK • Edit",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.01f
+                        )
                 )
 
                 // Row 2: Sender Account Title & Sender Account Last 4
@@ -364,7 +394,15 @@ fun PaymentVerificationForm(
                     placeholder = { Text("e.g. Muhammad Ali") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusTarget(
+                            label = "Sender Account Title",
+                            category = "INPUT",
+                            actionHint = "OK • Edit",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.01f
+                        )
                 )
 
                 OutlinedTextField(
@@ -380,7 +418,15 @@ fun PaymentVerificationForm(
                     supportingText = {
                         Text("Last 4 digits of your account/wallet from which you sent payment")
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusTarget(
+                            label = "Sender Account Last 4 Digits",
+                            category = "INPUT",
+                            actionHint = "OK • Edit",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.01f
+                        )
                 )
 
                 // Row 3: Date & Time Pickers (inputs)
@@ -394,7 +440,15 @@ fun PaymentVerificationForm(
                         label = { Text("Payment Date") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusTarget(
+                                label = "Payment Date",
+                                category = "INPUT",
+                                actionHint = "OK • Edit",
+                                shape = RoundedCornerShape(14.dp),
+                                scaleOnFocus = 1.01f
+                            )
                     )
 
                     OutlinedTextField(
@@ -403,7 +457,15 @@ fun PaymentVerificationForm(
                         label = { Text("Payment Time") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusTarget(
+                                label = "Payment Time",
+                                category = "INPUT",
+                                actionHint = "OK • Edit",
+                                shape = RoundedCornerShape(14.dp),
+                                scaleOnFocus = 1.01f
+                            )
                     )
                 }
             }
@@ -504,6 +566,13 @@ fun PaymentVerificationForm(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
+                .tvFocusTarget(
+                    label = if (isAutoApprovalSupported) "Confirm Order & Verify with AI" else "Submit Order for Approval",
+                    category = "BUTTON",
+                    actionHint = "OK • Submit Order",
+                    shape = RoundedCornerShape(18.dp),
+                    scaleOnFocus = 1.02f
+                )
                 .clip(RoundedCornerShape(18.dp))
                 .background(
                     if (isAutoApprovalSupported) {

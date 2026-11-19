@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
@@ -1045,11 +1048,25 @@ class MainActivity : AppCompatActivity() {
                             label = "DetailsParallaxProgress"
                         )
 
+                        val baseContentFocusRequester = remember { FocusRequester() }
+                        val detailsContentFocusRequester = remember { FocusRequester() }
+
                         // Clear stale focus whenever foreground layer changes so keyboard/remote
-                        // focus never stays trapped on hidden background screens
-                        LaunchedEffect(isShowingDetails, currentRoute, selectedContentId, isOverlayBlockingMain) {
+                        // focus never stays trapped on hidden background screens, and when remote
+                        // mode is active, immediately move focus into the active screen body.
+                        LaunchedEffect(isShowingDetails, currentRoute, selectedContentId, isOverlayBlockingMain, isCatalogLoaded) {
                             focusManager.clearFocus(force = true)
                             focusController.clearActiveHighlight()
+                            if (focusController.isRemoteMode && !isOverlayBlockingMain) {
+                                kotlinx.coroutines.delay(90)
+                                try {
+                                    if (isShowingDetails) {
+                                        detailsContentFocusRequester.requestFocus()
+                                    } else {
+                                        baseContentFocusRequester.requestFocus()
+                                    }
+                                } catch (_: Exception) {}
+                            }
                         }
 
                         // Layer 1: Base Screen + BottomNavBar (stays mounted underneath MovieDetailsScreen for 0-jank Back transition)
@@ -1071,6 +1088,8 @@ class MainActivity : AppCompatActivity() {
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
+                                    .focusRequester(baseContentFocusRequester)
+                                    .focusGroup()
                             ) {
                                 AnimatedContent(
                                     targetState = baseTransitionState,
@@ -1483,6 +1502,8 @@ class MainActivity : AppCompatActivity() {
                                             canFocus = false
                                         }
                                     }
+                                    .focusRequester(detailsContentFocusRequester)
+                                    .focusGroup()
                                     .background(MaterialTheme.colorScheme.background)
                                     .navigationBarsPadding()
                             ) {

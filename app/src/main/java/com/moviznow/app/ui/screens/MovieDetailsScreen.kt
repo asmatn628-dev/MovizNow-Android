@@ -59,12 +59,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import com.moviznow.app.ui.components.LocalTvFocusController
 import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1158,7 +1162,14 @@ fun MovieDetailsScreen(
                                             contentColor = Color.Black
                                         ),
                                         shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                        modifier = Modifier.tvFocusTarget(
+                                            label = "Log In",
+                                            category = "BUTTON",
+                                            actionHint = "OK • Log In",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.05f
+                                        )
                                     ) {
                                         Text("Log In", fontWeight = FontWeight.Black, fontSize = 13.sp)
                                     }
@@ -1221,6 +1232,13 @@ fun MovieDetailsScreen(
                                         // Contact Admin WhatsApp button
                                         Box(
                                             modifier = Modifier
+                                                .tvFocusTarget(
+                                                    label = "Contact Admin (03416286423)",
+                                                    category = "BUTTON",
+                                                    actionHint = "OK • WhatsApp",
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    scaleOnFocus = 1.05f
+                                                )
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(Color(0xFF25D366))
                                                 .clickable {
@@ -1245,6 +1263,13 @@ fun MovieDetailsScreen(
                                         // Add to Cart button
                                         Box(
                                             modifier = Modifier
+                                                .tvFocusTarget(
+                                                    label = "Add to Cart ($priceLabel)",
+                                                    category = "BUTTON",
+                                                    actionHint = "OK • Cart",
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    scaleOnFocus = 1.05f
+                                                )
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(Color(0xFF10B981).copy(alpha = 0.16f))
                                                 .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -1271,6 +1296,13 @@ fun MovieDetailsScreen(
                                         // Get Membership / Renew Now button
                                         Box(
                                             modifier = Modifier
+                                                .tvFocusTarget(
+                                                    label = "Get Membership",
+                                                    category = "BUTTON",
+                                                    actionHint = "OK • Membership",
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    scaleOnFocus = 1.05f
+                                                )
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
                                                 .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -1535,6 +1567,13 @@ fun MovieDetailsScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Box(
                                             modifier = Modifier
+                                                .tvFocusTarget(
+                                                    label = if (isSubscribedUpcoming) "Subscribed" else "Notify Me",
+                                                    category = "BUTTON",
+                                                    actionHint = "OK • Toggle",
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    scaleOnFocus = 1.05f
+                                                )
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(
                                                     if (isSubscribedUpcoming) Color(0xFF10B981).copy(alpha = 0.2f)
@@ -1728,6 +1767,11 @@ fun MovieDetailsScreen(
                     .padding(16.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val firstTrailerRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    delay(80)
+                    try { firstTrailerRequester.requestFocus() } catch (_: Exception) {}
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1735,7 +1779,7 @@ fun MovieDetailsScreen(
                         .clip(RoundedCornerShape(22.dp))
                         .background(MaterialTheme.colorScheme.surface)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(22.dp))
-                        .clickable(enabled = false) {}
+                        .pointerInput(Unit) { detectTapGestures {} }
                         .padding(20.dp)
                 ) {
                     Column(
@@ -1764,7 +1808,15 @@ fun MovieDetailsScreen(
                             }
                             IconButton(
                                 onClick = { showTrailerSelectionModal = false },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .tvFocusTarget(
+                                        label = "Close Trailer Modal",
+                                        category = "DIALOG",
+                                        actionHint = "OK • Close",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.1f
+                                    )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -1775,11 +1827,20 @@ fun MovieDetailsScreen(
                             }
                         }
 
-                        allTrailers.forEach { trailer ->
+                        allTrailers.forEachIndexed { index, trailer ->
                             val isYt = trailer.url.contains("youtube.com", true) || trailer.url.contains("youtu.be", true)
+                            val trailerLabel = trailer.title.ifBlank { "Official Trailer" }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .let { if (index == 0) it.focusRequester(firstTrailerRequester) else it }
+                                    .tvFocusTarget(
+                                        label = trailerLabel,
+                                        category = "TRAILER",
+                                        actionHint = "OK • Watch",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
@@ -1819,7 +1880,7 @@ fun MovieDetailsScreen(
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Text(
-                                            text = trailer.title.ifBlank { "Official Trailer" },
+                                            text = trailerLabel,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1889,6 +1950,11 @@ fun MovieDetailsScreen(
             style = ModalAnimationStyle.CONTAINER,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val actionBtnRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                delay(80)
+                try { actionBtnRequester.requestFocus() } catch (_: Exception) {}
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1902,7 +1968,7 @@ fun MovieDetailsScreen(
                         .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.surface)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
-                        .clickable(enabled = false) {}
+                        .pointerInput(Unit) { detectTapGestures {} }
                         .padding(22.dp)
                 ) {
                     Column(
@@ -1935,7 +2001,14 @@ fun MovieDetailsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TextButton(
-                                onClick = { showLockedDialog = false }
+                                onClick = { showLockedDialog = false },
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Close",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Close",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                             ) {
                                 Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -1955,7 +2028,16 @@ fun MovieDetailsScreen(
                                     containerColor = Color(0xFF10B981),
                                     contentColor = Color.Black
                                 ),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .focusRequester(actionBtnRequester)
+                                    .tvFocusTarget(
+                                        label = lockedDialogActionLabel.ifBlank { "OK" },
+                                        category = "DIALOG",
+                                        actionHint = "OK • Select",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
                             ) {
                                 Text(
                                     text = lockedDialogActionLabel.ifBlank { "OK" },

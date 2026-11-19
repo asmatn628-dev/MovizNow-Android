@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.GenreItem
 import com.moviznow.app.data.model.LanguageItem
 import com.moviznow.app.data.model.QualityItem
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
 
@@ -124,7 +125,14 @@ fun HomeFilters(
             },
             trailingIcon = {
                 if (search.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
+                    IconButton(
+                        onClick = { onSearchChange("") },
+                        modifier = Modifier.tvFocusTarget(
+                            label = "Clear Search",
+                            category = "BUTTON",
+                            shape = CircleShape
+                        )
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear",
@@ -147,6 +155,13 @@ fun HomeFilters(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)
+                .tvFocusTarget(
+                    label = "Search Movies, Series, Cast",
+                    category = "SEARCH",
+                    actionHint = "OK • Search",
+                    shape = RoundedCornerShape(14.dp),
+                    scaleOnFocus = 1.01f
+                )
         )
 
         // 2. Horizontal Scrollable Dropdowns Row
@@ -164,7 +179,14 @@ fun HomeFilters(
                     color = Color(0xFFEF4444).copy(alpha = 0.15f),
                     shape = RoundedCornerShape(10.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
-                    modifier = Modifier.clickable(onClick = onClearFilters)
+                    modifier = Modifier
+                        .tvFocusTarget(
+                            label = "Clear All Filters",
+                            category = "FILTER",
+                            actionHint = "OK • Clear",
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable(onClick = onClearFilters)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -196,7 +218,14 @@ fun HomeFilters(
                     1.dp,
                     if (isAdvancedActive) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                 ),
-                modifier = Modifier.clickable { showAdvanced = !showAdvanced }
+                modifier = Modifier
+                    .tvFocusTarget(
+                        label = "Advanced Filters",
+                        category = "FILTER",
+                        actionHint = "OK • Toggle",
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { showAdvanced = !showAdvanced }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -406,7 +435,14 @@ private fun FilterDropdownMenu(
                 1.dp,
                 if (isSelected) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
             ),
-            modifier = Modifier.clickable { expanded = true }
+            modifier = Modifier
+                .tvFocusTarget(
+                    label = "Filter: $label",
+                    category = "FILTER",
+                    actionHint = "OK • Open Menu",
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .clickable { expanded = true }
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -446,7 +482,13 @@ private fun FilterDropdownMenu(
                     onClick = {
                         onSelect(key)
                         expanded = false
-                    }
+                    },
+                    modifier = Modifier.tvFocusTarget(
+                        label = display,
+                        category = "FILTER",
+                        actionHint = "OK • Select",
+                        shape = RoundedCornerShape(8.dp)
+                    )
                 )
             }
         }
@@ -463,6 +505,13 @@ private fun SelectableTag(
     Box(
         modifier = Modifier
             .wrapContentSize()
+            .tvFocusTarget(
+                label = label,
+                category = "FILTER",
+                actionHint = if (isSelected) "SELECTED" else "OK • Filter",
+                shape = pillShape,
+                scaleOnFocus = 1.06f
+            )
             .clip(pillShape)
             .background(
                 if (isSelected) Emerald500

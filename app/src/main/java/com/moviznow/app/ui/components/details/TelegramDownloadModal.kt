@@ -27,15 +27,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.EpisodeItem
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -108,6 +114,11 @@ fun TelegramDownloadModal(
         backdropColor = Color.Black.copy(alpha = 0.75f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
+        val closeBtnRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -123,7 +134,7 @@ fun TelegramDownloadModal(
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
                     .heightIn(max = 620.dp)
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Header
@@ -170,7 +181,16 @@ fun TelegramDownloadModal(
 
                         IconButton(
                             onClick = animateAndDismiss,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(32.dp)
+                                .focusRequester(closeBtnRequester)
+                                .tvFocusTarget(
+                                    label = "Close Telegram Download",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Close",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.08f
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -334,7 +354,16 @@ private fun TelegramLinkCard(
                 enabled = !isResolving,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
-                modifier = Modifier.fillMaxWidth().height(42.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .tvFocusTarget(
+                        label = "$buttonText ($title)",
+                        category = "DOWNLOAD",
+                        actionHint = "OK • Download",
+                        shape = RoundedCornerShape(10.dp),
+                        scaleOnFocus = 1.03f
+                    )
             ) {
                 if (isResolving) {
                     CircularProgressIndicator(

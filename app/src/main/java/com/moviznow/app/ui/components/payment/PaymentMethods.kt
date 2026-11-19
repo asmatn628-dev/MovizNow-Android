@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.context.BankAccount
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
 fun parseHexColor(hexStr: String?, fallback: Color = Emerald500): Color {
@@ -166,6 +167,13 @@ fun PaymentMethods(
                         modifier = Modifier
                             .weight(1f)
                             .alpha(if (isSelected) 1f else 0.88f)
+                            .tvFocusTarget(
+                                label = bank.name,
+                                category = "PAYMENT",
+                                actionHint = "OK • Select Bank",
+                                shape = RoundedCornerShape(16.dp),
+                                scaleOnFocus = 1.03f
+                            )
                             .clip(RoundedCornerShape(16.dp))
                             .background(baseBgColor)
                             .border(
@@ -365,7 +373,15 @@ fun PaymentMethods(
                                     contentColor = if (copied) Color.White else MaterialTheme.colorScheme.onSurface
                                 ),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .tvFocusTarget(
+                                        label = "Copy Account Number",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Copy",
+                                        shape = RoundedCornerShape(8.dp),
+                                        scaleOnFocus = 1.04f
+                                    )
                             ) {
                                 Icon(
                                     imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,

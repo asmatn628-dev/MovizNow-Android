@@ -81,12 +81,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import coil.compose.AsyncImage
 import com.moviznow.app.data.model.TrailerItem
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 fun extractYouTubeVideoId(url: String): String? {
@@ -263,6 +269,12 @@ fun TrailerVideoPopupModal(
             }
         }
 
+        val closeBtnRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
+        }
+
         Box(
             modifier = modifier
                 .fillMaxSize(),
@@ -285,7 +297,7 @@ fun TrailerVideoPopupModal(
                                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
                         }
                     )
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) { detectTapGestures {} }
                     .padding(if (isFullscreen) 8.dp else 14.dp),
                 verticalArrangement = Arrangement.Center
             ) {
@@ -355,6 +367,13 @@ fun TrailerVideoPopupModal(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
+                                .tvFocusTarget(
+                                    label = "Rotate Landscape",
+                                    category = "PLAYER",
+                                    actionHint = "OK • Rotate",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.08f
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (isLandscapeLocked) Color(0xFF10B981).copy(alpha = 0.22f)
@@ -381,6 +400,13 @@ fun TrailerVideoPopupModal(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
+                                .tvFocusTarget(
+                                    label = "Watch on YouTube App",
+                                    category = "PLAYER",
+                                    actionHint = "OK • Open YouTube",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.08f
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFFFF0000).copy(alpha = 0.15f))
                                 .border(1.dp, Color(0xFFFF0000).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -399,6 +425,14 @@ fun TrailerVideoPopupModal(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
+                                .focusRequester(closeBtnRequester)
+                                .tvFocusTarget(
+                                    label = "Close Trailer",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Close",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.08f
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color.White.copy(alpha = 0.1f))
                                 .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
@@ -429,8 +463,16 @@ fun TrailerVideoPopupModal(
                     ) {
                         activeTrailers.forEachIndexed { idx, item ->
                             val isSelected = item.url == activeUrl
+                            val itemTitle = item.title.ifBlank { "Trailer ${idx + 1}" }
                             Box(
                                 modifier = Modifier
+                                    .tvFocusTarget(
+                                        label = itemTitle,
+                                        category = "TRAILER",
+                                        actionHint = "OK • Select",
+                                        shape = RoundedCornerShape(50),
+                                        scaleOnFocus = 1.06f
+                                    )
                                     .clip(RoundedCornerShape(50))
                                     .background(
                                         if (isSelected) Color(0xFF10B981)
@@ -446,7 +488,7 @@ fun TrailerVideoPopupModal(
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = item.title.ifBlank { "Trailer ${idx + 1}" },
+                                    text = itemTitle,
                                     color = if (isSelected) Color.Black else Color.White,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -928,6 +970,13 @@ fun TrailerVideoPopupModal(
                             Box(
                                 modifier = Modifier
                                     .height(36.dp)
+                                    .tvFocusTarget(
+                                        label = if (isPlaying) "Pause Trailer" else "Play Trailer",
+                                        category = "PLAYER",
+                                        actionHint = "OK • Toggle",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.06f
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFF10B981))
                                     .clickable {
@@ -986,6 +1035,13 @@ fun TrailerVideoPopupModal(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
+                                    .tvFocusTarget(
+                                        label = if (isMuted) "Unmute Trailer" else "Mute Trailer",
+                                        category = "PLAYER",
+                                        actionHint = "OK • Toggle",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.08f
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
                                         if (isMuted) Color(0xFFEF4444).copy(alpha = 0.2f)
@@ -1016,6 +1072,13 @@ fun TrailerVideoPopupModal(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
+                                    .tvFocusTarget(
+                                        label = "Replay Trailer",
+                                        category = "PLAYER",
+                                        actionHint = "OK • Replay",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.08f
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color.White.copy(alpha = 0.08f))
                                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
@@ -1037,6 +1100,13 @@ fun TrailerVideoPopupModal(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
+                                    .tvFocusTarget(
+                                        label = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
+                                        category = "PLAYER",
+                                        actionHint = "OK • Fullscreen",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.08f
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
                                         if (isFullscreen) Color(0xFF10B981).copy(alpha = 0.22f)
@@ -1077,6 +1147,13 @@ private fun ControlIconPill(
     Box(
         modifier = Modifier
             .height(36.dp)
+            .tvFocusTarget(
+                label = "Seek $label",
+                category = "PLAYER",
+                actionHint = "OK • Seek",
+                shape = RoundedCornerShape(10.dp),
+                scaleOnFocus = 1.06f
+            )
             .clip(RoundedCornerShape(10.dp))
             .background(Color.White.copy(alpha = 0.08f))
             .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(10.dp))

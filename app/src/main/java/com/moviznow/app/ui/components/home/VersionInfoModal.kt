@@ -26,10 +26,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.moviznow.app.BuildConfig
 import com.moviznow.app.data.repository.RemoteCatalogTransport
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
 
@@ -146,7 +149,14 @@ fun VersionInfoModal(
 
                     IconButton(
                         onClick = animateAndDismiss,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(32.dp)
+                            .tvFocusTarget(
+                                label = "Close Version Info",
+                                category = "BUTTON",
+                                actionHint = "OK • Close",
+                                shape = CircleShape
+                            )
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -260,6 +270,11 @@ fun VersionInfoModal(
                     )
                 }
 
+                val gotItFocusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    runCatching { gotItFocusRequester.requestFocus() }
+                }
+
                 Button(
                     onClick = animateAndDismiss,
                     colors = ButtonDefaults.buttonColors(
@@ -267,7 +282,16 @@ fun VersionInfoModal(
                         contentColor = Color.Black
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(gotItFocusRequester)
+                        .tvFocusTarget(
+                            label = "Got It",
+                            category = "BUTTON",
+                            actionHint = "OK • Close",
+                            shape = RoundedCornerShape(12.dp),
+                            scaleOnFocus = 1.03f
+                        )
                 ) {
                     Text("Got It", fontWeight = FontWeight.Bold)
                 }

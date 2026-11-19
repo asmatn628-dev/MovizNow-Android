@@ -30,9 +30,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.model.CollectionItem
 import com.moviznow.app.data.model.ContentItem
+import androidx.compose.foundation.shape.CircleShape
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ContentCard
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.theme.Emerald500
@@ -162,7 +165,13 @@ fun CollectionModal(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                 shape = RoundedCornerShape(8.dp),
-                                onClick = { sortMenuExpanded = true }
+                                onClick = { sortMenuExpanded = true },
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Sort Collection",
+                                    category = "SORT",
+                                    actionHint = "OK • Open Menu",
+                                    shape = RoundedCornerShape(8.dp)
+                                )
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -202,7 +211,13 @@ fun CollectionModal(
                                         onClick = {
                                             sortOrder = k
                                             sortMenuExpanded = false
-                                        }
+                                        },
+                                        modifier = Modifier.tvFocusTarget(
+                                            label = label,
+                                            category = "SORT",
+                                            actionHint = "OK • Select",
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
                                     )
                                 }
                             }
@@ -225,7 +240,14 @@ fun CollectionModal(
                                     context.startActivity(Intent.createChooser(sendIntent, "Share Collection"))
                                 } catch (_: Exception) {}
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(32.dp)
+                                .tvFocusTarget(
+                                    label = "Share Collection",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Share",
+                                    shape = CircleShape
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
@@ -238,7 +260,14 @@ fun CollectionModal(
                         // Close
                         IconButton(
                             onClick = animateAndDismiss,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(32.dp)
+                                .tvFocusTarget(
+                                    label = "Close Collection",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Close",
+                                    shape = CircleShape
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -284,7 +313,9 @@ fun CollectionModal(
                         contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .remoteStepScroll(gridState = gridState)
                     ) {
                         items(sortedItems, key = { it.id }, contentType = { "collection_modal_card" }) { item ->
                             ContentCard(

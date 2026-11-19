@@ -676,7 +676,13 @@ fun ComingSoonSection(
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))
+                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f)),
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Try Again",
+                                category = "BUTTON",
+                                actionHint = "OK • Retry",
+                                shape = RoundedCornerShape(10.dp)
+                            )
                         ) {
                             Text(
                                 text = "Try Again",
@@ -796,6 +802,13 @@ fun ComingSoonSection(
                             onClick = { isViewAllOpen = false },
                             modifier = Modifier
                                 .size(34.dp)
+                                .tvFocusTarget(
+                                    label = "Close View All",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Close",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
                                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                         ) {
                             Icon(
@@ -818,6 +831,13 @@ fun ComingSoonSection(
                             Box(
                                 modifier = Modifier
                                     .wrapContentSize()
+                                    .tvFocusTarget(
+                                        label = "Coming Soon • $label",
+                                        category = "TAB",
+                                        actionHint = if (selected) "SELECTED" else "OK • Filter",
+                                        shape = pillShape,
+                                        scaleOnFocus = 1.08f
+                                    )
                                     .clip(pillShape)
                                     .background(
                                         if (selected) Color(0xFF10B981) else MaterialTheme.colorScheme.surfaceVariant,
@@ -966,6 +986,13 @@ fun ComingSoonSection(
                                             modifier = Modifier
                                                 .height(290.dp)
                                                 .width(195.dp)
+                                                .tvFocusTarget(
+                                                    label = "${currentSelected.title} Poster ${index + 1}",
+                                                    category = "GALLERY",
+                                                    actionHint = "OK • Fullscreen",
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    scaleOnFocus = 1.03f
+                                                )
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(14.dp))
                                                 .clickable {
@@ -1169,6 +1196,13 @@ fun ComingSoonSection(
                                     border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .tvFocusTarget(
+                                            label = "Open Early Print • ${matchedCatalogItem.title}",
+                                            category = "CONTENT",
+                                            actionHint = "OK • Open Print",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.02f
+                                        )
                                         .clickable {
                                             selectedTmdbItem = null
                                             isViewAllOpen = false
@@ -1226,6 +1260,13 @@ fun ComingSoonSection(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(44.dp)
+                                        .tvFocusTarget(
+                                            label = "Watch Trailer",
+                                            category = "ACTION",
+                                            actionHint = "OK • Play Trailer",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.03f
+                                        )
                                 ) {
                                     if (isLoadingExtras) {
                                         CircularProgressIndicator(
@@ -1259,7 +1300,15 @@ fun ComingSoonSection(
                                         },
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                        modifier = Modifier.height(44.dp)
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .tvFocusTarget(
+                                                label = "Gallery (${galleryList.size})",
+                                                category = "GALLERY",
+                                                actionHint = "OK • Open Gallery",
+                                                shape = RoundedCornerShape(12.dp),
+                                                scaleOnFocus = 1.03f
+                                            )
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.PhotoLibrary,
@@ -1301,6 +1350,13 @@ fun ComingSoonSection(
                             .align(Alignment.TopEnd)
                             .padding(12.dp)
                             .size(36.dp)
+                            .tvFocusTarget(
+                                label = "Close Details",
+                                category = "BUTTON",
+                                actionHint = "OK • Close",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
                             .background(Color.Black.copy(alpha = 0.65f), CircleShape)
                             .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
                     ) {
