@@ -886,7 +886,11 @@ fun MovieDetailsScreen(
         } else if (allTrailers.isNotEmpty()) {
             val first = allTrailers.first()
             activeTrailerUrl = first.url
-            activeTrailerTitle = first.title.ifBlank { currentContent.title }
+            activeTrailerTitle = if (first.title.isBlank() || first.title.equals(currentContent.title, ignoreCase = true)) {
+                currentContent.title
+            } else {
+                "${currentContent.title} - ${first.title}"
+            }
             showTrailerPopup = true
         } else if (currentContent.trailerUrl.isNotBlank()) {
             activeTrailerUrl = currentContent.trailerUrl
@@ -944,6 +948,16 @@ fun MovieDetailsScreen(
         }
     }
 
+    val cardLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = cardLayout.isLandscape
+    val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
+    val stepScrollDp = if (isLandscape) {
+        (configuration.screenHeightDp * 0.42f).coerceIn(130f, 220f).dp
+    } else {
+        180.dp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -954,9 +968,9 @@ fun MovieDetailsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
+                .remoteStepScroll(listState = listState, stepDp = stepScrollDp, isReadingPage = false),
             contentPadding = PaddingValues(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 16.dp)
         ) {
             // 1. Hero Banner Section
             item(key = "hero_${currentContent.id}", contentType = "hero") {
@@ -1487,38 +1501,55 @@ fun MovieDetailsScreen(
                             Spacer(modifier = Modifier.height(14.dp))
 
                             if (validMovieLinks.isNotEmpty()) {
+                                val movieLinkColumns = if (!isLandscape) {
+                                    1
+                                } else {
+                                    when {
+                                        availableWidthDp >= 920 -> 3
+                                        availableWidthDp >= 520 -> 2
+                                        else -> 1
+                                    }.coerceAtMost(validMovieLinks.size.coerceAtLeast(1))
+                                }
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    validMovieLinks.forEach { link ->
-                                        val linkKey = "movie_${link.id}"
-                                        StreamLinkActionCard(
-                                            link = link,
-                                            isLocked = !canPlay,
-                                            isExtracting = extractingLinkId == linkKey,
-                                            onPlay = {
-                                                handleLinkAction(
+                                    validMovieLinks.chunked(movieLinkColumns).forEach { rowLinks ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            rowLinks.forEach { link ->
+                                                val linkKey = "movie_${link.id}"
+                                                StreamLinkActionCard(
                                                     link = link,
-                                                    label = ContentFormatters.formatPlaybackTitle(
-                                                        content = currentContent,
-                                                        link = link
-                                                    ),
-                                                    linkKey = linkKey
+                                                    isLocked = !canPlay,
+                                                    isExtracting = extractingLinkId == linkKey,
+                                                    onPlay = {
+                                                        handleLinkAction(
+                                                            link = link,
+                                                            label = ContentFormatters.formatPlaybackTitle(
+                                                                content = currentContent,
+                                                                link = link
+                                                            ),
+                                                            linkKey = linkKey
+                                                        )
+                                                    },
+                                                    onDownload = {
+                                                        handleLinkAction(
+                                                            link = link,
+                                                            label = ContentFormatters.formatPlaybackTitle(
+                                                                content = currentContent,
+                                                                link = link
+                                                            ),
+                                                            linkKey = linkKey
+                                                        )
+                                                    },
+                                                    onTelegram = { handleTelegramLink(link) },
+                                                    modifier = Modifier.weight(1f)
                                                 )
-                                            },
-                                            onDownload = {
-                                                handleLinkAction(
-                                                    link = link,
-                                                    label = ContentFormatters.formatPlaybackTitle(
-                                                        content = currentContent,
-                                                        link = link
-                                                    ),
-                                                    linkKey = linkKey
-                                                )
-                                            },
-                                            onTelegram = { handleTelegramLink(link) }
-                                        )
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -1645,7 +1676,7 @@ fun MovieDetailsScreen(
 
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 12.dp)
                         ) {
                             items(
                                 items = sortedRecommended,
@@ -1665,7 +1696,7 @@ fun MovieDetailsScreen(
                                     onToggleWatchLater = {
                                         onToggleWatchLaterItem?.invoke(item.id)
                                     },
-                                    modifier = Modifier.width(142.dp)
+                                    modifier = Modifier.width(cardLayout.normalCardWidth)
                                 )
                             }
                         }
@@ -1907,6 +1938,8 @@ fun MovieDetailsScreen(
                 trailerUrl = activeTrailerUrl,
                 sampleUrl = sampleLinkUrl.ifBlank { null },
                 title = activeTrailerTitle,
+                imdbId = resolvedImdbId.orEmpty(),
+                movieYear = currentContent.year,
                 trailers = allTrailers,
                 onSelectTrailer = { selected ->
                     activeTrailerUrl = selected.url

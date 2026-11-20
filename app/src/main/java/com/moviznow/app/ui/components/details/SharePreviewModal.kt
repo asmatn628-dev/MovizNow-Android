@@ -292,20 +292,28 @@ fun SharePreviewModal(
             delay(80)
             try { primaryShareRequester.requestFocus() } catch (_: Exception) {}
         }
+        val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+        val previewBoxHeight = if (isLandscape) (screenHeightDp * 0.36f).coerceIn(112f, 185f).dp else 200.dp
+        val previewPosterWidth = if (isLandscape) (screenHeightDp * 0.22f).coerceIn(72f, 114f).dp else 118.dp
+        val galleryMaxHeight = if (isLandscape) (screenHeightDp * 0.42f).coerceIn(130f, 220f).dp else 280.dp
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(if (isLandscape) 8.dp else 14.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(if (isLandscape) 20.dp else 26.dp),
                 color = Color(0xFF09090B), // zinc-950
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
                 shadowElevation = 18.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = if (isLandscape) 640.dp else 520.dp)
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(
@@ -519,12 +527,12 @@ fun SharePreviewModal(
                                     }
                                 } else if (tmdbPosters.isNotEmpty()) {
                                     LazyVerticalGrid(
-                                        columns = GridCells.Fixed(3),
+                                        columns = GridCells.Fixed(if (isLandscape) 5 else 3),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(max = 280.dp)
+                                            .heightIn(max = galleryMaxHeight)
                                     ) {
                                         items(tmdbPosters) { imgUrl ->
                                             val isSelected = activePosterUrl == imgUrl
@@ -670,13 +678,13 @@ fun SharePreviewModal(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(200.dp),
+                                    .height(previewBoxHeight),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 // Left Column: Poster with overlaid Change Poster button
                                 Box(
                                     modifier = Modifier
-                                        .width(118.dp)
+                                        .width(previewPosterWidth)
                                         .aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0xFF18181B))

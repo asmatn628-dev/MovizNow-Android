@@ -473,58 +473,145 @@ fun SeasonProgressCard(
                 }
             }
 
-            if (seasonZipLinks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "FULL SEASON ZIP",
-                        color = onSurfaceVariantColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.8.sp
-                    )
-                    seasonZipLinks.forEach { packLink ->
-                        val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
-                        StreamLinkActionCard(
-                            link = packLink,
-                            isLocked = !seasonAccessible,
-                            isExtracting = extractingLinkId == linkKey,
-                            showPlayButton = false,
-                            onPlay = { onDownloadSeasonZip?.invoke(currentSeason, packLink) },
-                            onDownload = { onDownloadSeasonZip?.invoke(currentSeason, packLink) },
-                            onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
-                        )
-                    }
-                }
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
+            val packColumns = if (!isLandscape) 1 else when {
+                availableWidthDp >= 900 -> 3
+                availableWidthDp >= 520 -> 2
+                else -> 1
             }
 
-            if (seasonMkvLinks.isNotEmpty()) {
+            if (isLandscape && availableWidthDp >= 560 && seasonZipLinks.isNotEmpty() && seasonMkvLinks.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = "FULL SEASON MKV",
-                        color = Color(0xFF10B981),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.8.sp
-                    )
-                    seasonMkvLinks.forEach { packLink ->
-                        val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
-                        StreamLinkActionCard(
-                            link = packLink,
-                            isLocked = !seasonAccessible,
-                            isExtracting = extractingLinkId == linkKey,
-                            showPlayButton = true,
-                            onPlay = { onPlaySeasonMkv?.invoke(currentSeason, packLink) },
-                            onDownload = { onDownloadSeasonMkv?.invoke(currentSeason, packLink) },
-                            onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "FULL SEASON ZIP",
+                            color = onSurfaceVariantColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
                         )
+                        seasonZipLinks.forEach { packLink ->
+                            val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                            StreamLinkActionCard(
+                                link = packLink,
+                                isLocked = !seasonAccessible,
+                                isExtracting = extractingLinkId == linkKey,
+                                showPlayButton = false,
+                                onPlay = { onDownloadSeasonZip?.invoke(currentSeason, packLink) },
+                                onDownload = { onDownloadSeasonZip?.invoke(currentSeason, packLink) },
+                                onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
+                            )
+                        }
+                    }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "FULL SEASON MKV",
+                            color = Color(0xFF10B981),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
+                        )
+                        seasonMkvLinks.forEach { packLink ->
+                            val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                            StreamLinkActionCard(
+                                link = packLink,
+                                isLocked = !seasonAccessible,
+                                isExtracting = extractingLinkId == linkKey,
+                                showPlayButton = true,
+                                onPlay = { onPlaySeasonMkv?.invoke(currentSeason, packLink) },
+                                onDownload = { onDownloadSeasonMkv?.invoke(currentSeason, packLink) },
+                                onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (seasonZipLinks.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "FULL SEASON ZIP",
+                            color = onSurfaceVariantColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
+                        )
+                        val cols = packColumns.coerceAtMost(seasonZipLinks.size.coerceAtLeast(1))
+                        seasonZipLinks.chunked(cols).forEach { rowLinks ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowLinks.forEach { packLink ->
+                                    val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                                    StreamLinkActionCard(
+                                        link = packLink,
+                                        isLocked = !seasonAccessible,
+                                        isExtracting = extractingLinkId == linkKey,
+                                        showPlayButton = false,
+                                        onPlay = { onDownloadSeasonZip?.invoke(currentSeason, packLink) },
+                                        onDownload = { onDownloadSeasonZip?.invoke(currentSeason, packLink) },
+                                        onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (seasonMkvLinks.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "FULL SEASON MKV",
+                            color = Color(0xFF10B981),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
+                        )
+                        val cols = packColumns.coerceAtMost(seasonMkvLinks.size.coerceAtLeast(1))
+                        seasonMkvLinks.chunked(cols).forEach { rowLinks ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowLinks.forEach { packLink ->
+                                    val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                                    StreamLinkActionCard(
+                                        link = packLink,
+                                        isLocked = !seasonAccessible,
+                                        isExtracting = extractingLinkId == linkKey,
+                                        showPlayButton = true,
+                                        onPlay = { onPlaySeasonMkv?.invoke(currentSeason, packLink) },
+                                        onDownload = { onDownloadSeasonMkv?.invoke(currentSeason, packLink) },
+                                        onTelegram = { onTelegramSeasonPack?.invoke(currentSeason, packLink) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -746,28 +833,44 @@ fun SeasonProgressCard(
                     }
                 }
             } else if (currentSeason.episodes.isNotEmpty()) {
+                val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
                 Spacer(modifier = Modifier.height(14.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    currentSeason.episodes.forEach { episode ->
-                        val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
-                        val isWatched = watchedEpisodeIds.contains(epKey)
+                    currentSeason.episodes.chunked(episodeColumns).forEach { rowEpisodes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            rowEpisodes.forEach { episode ->
+                                val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
+                                val isWatched = watchedEpisodeIds.contains(epKey)
 
-                        EpisodeItemRow(
-                            contentId = content.id,
-                            seasonNumber = currentSeason.seasonNumber,
-                            episode = episode,
-                            isWatched = isWatched,
-                            isSeasonAccessible = seasonAccessible,
-                            hasSeasonPackLinks = hasSeasonPackLinks,
-                            extractingLinkId = extractingLinkId,
-                            onToggleWatched = { onToggleEpisodeWatched(epKey) },
-                            onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
-                            onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
-                            onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) }
-                        )
+                                EpisodeItemRow(
+                                    contentId = content.id,
+                                    seasonNumber = currentSeason.seasonNumber,
+                                    episode = episode,
+                                    isWatched = isWatched,
+                                    isSeasonAccessible = seasonAccessible,
+                                    hasSeasonPackLinks = hasSeasonPackLinks,
+                                    extractingLinkId = extractingLinkId,
+                                    isMultiColumnEpisodeGrid = episodeColumns > 1,
+                                    onToggleWatched = { onToggleEpisodeWatched(epKey) },
+                                    onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
+                                    onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
+                                    onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
+                                repeat(episodeColumns - rowEpisodes.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -785,10 +888,12 @@ fun EpisodeItemRow(
     isSeasonAccessible: Boolean = true,
     hasSeasonPackLinks: Boolean = false,
     extractingLinkId: String? = null,
+    isMultiColumnEpisodeGrid: Boolean = false,
     onToggleWatched: () -> Unit,
     onPlay: (StreamLink) -> Unit,
     onDownload: (StreamLink) -> Unit = onPlay,
-    onTelegram: (StreamLink) -> Unit = onPlay
+    onTelegram: (StreamLink) -> Unit = onPlay,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
@@ -826,7 +931,7 @@ fun EpisodeItemRow(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(surfaceVariantColor.copy(alpha = 0.55f))
@@ -1020,21 +1125,42 @@ fun EpisodeItemRow(
 
             // Episode Links or Coming Soon Notify Row (Always visible, matching web MovieDetails.tsx lines 4739-4887)
             if (validSortedLinks.isNotEmpty()) {
+                val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                    configuration.screenWidthDp > configuration.screenHeightDp
+                val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
+                val linkColumns = if (!isLandscape || isMultiColumnEpisodeGrid) {
+                    1
+                } else {
+                    when {
+                        availableWidthDp >= 900 -> 3
+                        availableWidthDp >= 520 -> 2
+                        else -> 1
+                    }.coerceAtMost(validSortedLinks.size.coerceAtLeast(1))
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    validSortedLinks.forEach { link ->
-                        val linkKey = "ep_${seasonNumber}_${episode.episodeNumber}_${link.id}"
-                        StreamLinkActionCard(
-                            link = link,
-                            isLocked = !isSeasonAccessible,
-                            isExtracting = extractingLinkId == linkKey,
-                            onPlay = { onPlay(link) },
-                            onDownload = { onDownload(link) },
-                            onTelegram = { onTelegram(link) }
-                        )
+                    validSortedLinks.chunked(linkColumns).forEach { rowLinks ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowLinks.forEach { link ->
+                                val linkKey = "ep_${seasonNumber}_${episode.episodeNumber}_${link.id}"
+                                StreamLinkActionCard(
+                                    link = link,
+                                    isLocked = !isSeasonAccessible,
+                                    isExtracting = extractingLinkId == linkKey,
+                                    onPlay = { onPlay(link) },
+                                    onDownload = { onDownload(link) },
+                                    onTelegram = { onTelegram(link) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
             } else if (!hasSeasonPackLinks || isEpisodeFuture) {
@@ -1128,7 +1254,8 @@ fun StreamLinkActionCard(
     showPlayButton: Boolean = true,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
-    onTelegram: () -> Unit
+    onTelegram: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
@@ -1159,7 +1286,7 @@ fun StreamLinkActionCard(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(surfaceVariantColor.copy(alpha = 0.6f))

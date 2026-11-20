@@ -201,193 +201,202 @@ fun MovieSpecificationsCard(
             Spacer(modifier = Modifier.height(14.dp))
 
             // 2. Top 3-Column Grid: Release Date, Runtime (for movies), Single Country
-            val showRelease = formattedReleaseDate.isNotBlank()
+    val showRelease = formattedReleaseDate.isNotBlank()
             val showRuntime = !isSeries && formattedRuntime.isNotBlank()
             val showSingleCountry = countries.size == 1
 
-            if (showRelease || showRuntime || showSingleCountry) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (showRelease) {
-                        SpecGridBox(
-                            icon = Icons.Default.CalendarToday,
-                            label = "Release Date",
-                            value = formattedReleaseDate,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (showRuntime) {
-                        SpecGridBox(
-                            icon = Icons.Default.Schedule,
-                            label = "Runtime",
-                            value = formattedRuntime,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (showSingleCountry) {
-                        SpecGridBox(
-                            icon = Icons.Default.Public,
-                            label = "Country",
-                            value = countries.first(),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val useTwoColumnSpecs = isLandscape && configuration.screenWidthDp >= 560 &&
+                (content.description.isNotBlank() || content.cast.isNotEmpty())
 
-            // 3. Key-Value Rows matching web MovieDetails.tsx lines 3905-4020
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Multi-country row
-                if (countries.size > 1) {
-                    SpecRowContainer(
-                        icon = Icons.Default.Public,
-                        label = "Country"
+            @Composable
+            fun SpecsLeftColumnContent() {
+                if (showRelease || showRuntime || showSingleCountry) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            countries.forEach { c ->
-                                SpecChip(text = c)
-                            }
+                        if (showRelease) {
+                            SpecGridBox(
+                                icon = Icons.Default.CalendarToday,
+                                label = "Release Date",
+                                value = formattedReleaseDate,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    }
-                }
-
-                // OTT Platform row
-                if (content.ottPlatform.isNotBlank()) {
-                    SpecRowContainer(
-                        icon = Icons.Default.Tv,
-                        label = "OTT"
-                    ) {
-                        OttBadge(
-                            platform = content.ottPlatform,
-                            isSmall = false,
-                            showName = true,
-                            showIcon = false
-                        )
-                    }
-                }
-
-                // Quality row (clickable to filter Home by quality, using exact quality color & capsule bubble)
-                if (content.quality.isNotBlank()) {
-                    val (qBgColor, qTextColor) = remember(content.quality, content.qualityColor) {
-                        com.moviznow.app.ui.components.getQualityPillColors(content.quality, content.qualityColor)
-                    }
-                    val pillShape = RoundedCornerShape(50)
-                    SpecRowContainer(
-                        icon = Icons.Default.HighQuality,
-                        label = "Quality"
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .wrapContentSize()
-                                .then(
-                                    if (onFilterClick != null) {
-                                        Modifier.tvFocusTarget(shape = pillShape)
-                                    } else Modifier
-                                )
-                                .clip(pillShape)
-                                .background(qBgColor, pillShape)
-                                .border(0.5.dp, qTextColor.copy(alpha = 0.25f), pillShape)
-                                .then(
-                                    if (onFilterClick != null) {
-                                        Modifier.clickable { onFilterClick.invoke("quality", content.quality) }
-                                    } else Modifier
-                                )
-                                .padding(horizontal = 10.dp, vertical = 3.5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = content.quality.trim(),
-                                color = qTextColor,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                style = androidx.compose.ui.text.TextStyle(
-                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
-                                )
+                        if (showRuntime) {
+                            SpecGridBox(
+                                icon = Icons.Default.Schedule,
+                                label = "Runtime",
+                                value = formattedRuntime,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (showSingleCountry) {
+                            SpecGridBox(
+                                icon = Icons.Default.Public,
+                                label = "Country",
+                                value = countries.first(),
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
-                // Genre row (clickable to filter Home by genre)
-                if (content.genres.isNotEmpty()) {
-                    SpecRowContainer(
-                        icon = Icons.Default.LocalMovies,
-                        label = "Genre"
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                // Key-Value Rows matching web MovieDetails.tsx lines 3905-4020
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Multi-country row
+                    if (countries.size > 1) {
+                        SpecRowContainer(
+                            icon = Icons.Default.Public,
+                            label = "Country"
                         ) {
-                            content.genres.forEach { genre ->
-                                SpecChip(
-                                    text = genre,
-                                    isInteractive = onFilterClick != null,
-                                    onClick = { onFilterClick?.invoke("genre", genre) }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                countries.forEach { c ->
+                                    SpecChip(text = c)
+                                }
+                            }
+                        }
+                    }
+
+                    // OTT Platform row
+                    if (content.ottPlatform.isNotBlank()) {
+                        SpecRowContainer(
+                            icon = Icons.Default.Tv,
+                            label = "OTT"
+                        ) {
+                            OttBadge(
+                                platform = content.ottPlatform,
+                                isSmall = false,
+                                showName = true,
+                                showIcon = false
+                            )
+                        }
+                    }
+
+                    // Quality row (clickable to filter Home by quality, using exact quality color & capsule bubble)
+                    if (content.quality.isNotBlank()) {
+                        val (qBgColor, qTextColor) = remember(content.quality, content.qualityColor) {
+                            com.moviznow.app.ui.components.getQualityPillColors(content.quality, content.qualityColor)
+                        }
+                        val pillShape = RoundedCornerShape(50)
+                        SpecRowContainer(
+                            icon = Icons.Default.HighQuality,
+                            label = "Quality"
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .wrapContentSize()
+                                    .then(
+                                        if (onFilterClick != null) {
+                                            Modifier.tvFocusTarget(shape = pillShape)
+                                        } else Modifier
+                                    )
+                                    .clip(pillShape)
+                                    .background(qBgColor, pillShape)
+                                    .border(0.5.dp, qTextColor.copy(alpha = 0.25f), pillShape)
+                                    .then(
+                                        if (onFilterClick != null) {
+                                            Modifier.clickable { onFilterClick.invoke("quality", content.quality) }
+                                        } else Modifier
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 3.5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = content.quality.trim(),
+                                    color = qTextColor,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                    )
                                 )
                             }
                         }
                     }
-                }
 
-                // Language & Subtitles row (clickable to filter Home by language)
-                if (content.languages.isNotEmpty() || content.subtitles) {
-                    SpecRowContainer(
-                        icon = Icons.Default.Language,
-                        label = "Language"
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                    // Genre row (clickable to filter Home by genre)
+                    if (content.genres.isNotEmpty()) {
+                        SpecRowContainer(
+                            icon = Icons.Default.LocalMovies,
+                            label = "Genre"
                         ) {
-                            content.languages.forEach { lang ->
-                                SpecChip(
-                                    text = lang,
-                                    isInteractive = onFilterClick != null,
-                                    onClick = { onFilterClick?.invoke("language", lang) }
-                                )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                content.genres.forEach { genre ->
+                                    SpecChip(
+                                        text = genre,
+                                        isInteractive = onFilterClick != null,
+                                        onClick = { onFilterClick?.invoke("genre", genre) }
+                                    )
+                                }
                             }
-                            if (content.subtitles) {
-                                val pillShape = RoundedCornerShape(50)
-                                Box(
-                                    modifier = Modifier
-                                        .wrapContentSize()
-                                        .clip(pillShape)
-                                        .background(Color(0xFF10B981).copy(alpha = 0.14f), pillShape)
-                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), pillShape)
-                                        .padding(horizontal = 9.dp, vertical = 3.5.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        modifier = Modifier.wrapContentSize(),
-                                        verticalAlignment = Alignment.CenterVertically
+                        }
+                    }
+
+                    // Language & Subtitles row (clickable to filter Home by language)
+                    if (content.languages.isNotEmpty() || content.subtitles) {
+                        SpecRowContainer(
+                            icon = Icons.Default.Language,
+                            label = "Language"
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                content.languages.forEach { lang ->
+                                    SpecChip(
+                                        text = lang,
+                                        isInteractive = onFilterClick != null,
+                                        onClick = { onFilterClick?.invoke("language", lang) }
+                                    )
+                                }
+                                if (content.subtitles) {
+                                    val pillShape = RoundedCornerShape(50)
+                                    Box(
+                                        modifier = Modifier
+                                            .wrapContentSize()
+                                            .clip(pillShape)
+                                            .background(Color(0xFF10B981).copy(alpha = 0.14f), pillShape)
+                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), pillShape)
+                                            .padding(horizontal = 9.dp, vertical = 3.5.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ClosedCaption,
-                                            contentDescription = "Subtitles",
-                                            tint = Color(0xFF10B981),
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Subtitle: Yes",
-                                            color = Color(0xFF10B981),
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            style = androidx.compose.ui.text.TextStyle(
-                                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                        Row(
+                                            modifier = Modifier.wrapContentSize(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ClosedCaption,
+                                                contentDescription = "Subtitles",
+                                                tint = Color(0xFF10B981),
+                                                modifier = Modifier.size(12.dp)
                                             )
-                                        )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Subtitle: Yes",
+                                                color = Color(0xFF10B981),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                style = androidx.compose.ui.text.TextStyle(
+                                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                                )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -396,264 +405,292 @@ fun MovieSpecificationsCard(
                 }
             }
 
-            // 4. Cast Section
-            if (content.cast.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
-                Spacer(modifier = Modifier.height(12.dp))
+            @Composable
+            fun CastSectionContent(showTopDivider: Boolean) {
+                if (content.cast.isNotEmpty()) {
+                    if (showTopDivider) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = null,
-                        tint = onSurfaceVariantColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "CAST",
-                        color = onSurfaceVariantColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val pillShape = RoundedCornerShape(50)
-                    content.cast.forEach { actor ->
-                        Box(
-                            modifier = Modifier
-                                .wrapContentSize()
-                                .clip(pillShape)
-                                .background(surfaceVariantColor, pillShape)
-                                .border(1.dp, outlineColor.copy(alpha = 0.3f), pillShape)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = actor.trim(),
-                                color = onSurfaceColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                style = androidx.compose.ui.text.TextStyle(
-                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = onSurfaceVariantColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "CAST",
+                            color = onSurfaceVariantColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val pillShape = RoundedCornerShape(50)
+                        content.cast.forEach { actor ->
+                            Box(
+                                modifier = Modifier
+                                    .wrapContentSize()
+                                    .clip(pillShape)
+                                    .background(surfaceVariantColor, pillShape)
+                                    .border(1.dp, outlineColor.copy(alpha = 0.3f), pillShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = actor.trim(),
+                                    color = onSurfaceColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
             }
 
-            // 5. Synopsis Section
-            if (content.description.isNotBlank()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
-                Spacer(modifier = Modifier.height(12.dp))
+            @Composable
+            fun SynopsisSectionContent(showTopDivider: Boolean) {
+                if (content.description.isNotBlank()) {
+                    if (showTopDivider) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = outlineColor.copy(alpha = 0.2f))
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "SYNOPSIS",
-                        color = onSurfaceVariantColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "SYNOPSIS",
+                            color = onSurfaceVariantColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
 
-                    if (canTranslate) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (translationMode != "original") {
-                                Box(
-                                    modifier = Modifier
-                                        .tvFocusTarget(shape = RoundedCornerShape(8.dp))
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(surfaceVariantColor)
-                                        .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            translationMode = "original"
-                                            translatedSynopsis = null
+                        if (canTranslate) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (translationMode != "original") {
+                                    Box(
+                                        modifier = Modifier
+                                            .tvFocusTarget(shape = RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(surfaceVariantColor)
+                                            .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                translationMode = "original"
+                                                translatedSynopsis = null
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Original",
+                                            color = onSurfaceColor,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .tvFocusTarget(shape = RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                if (!isTranslating) {
+                                                    translationMode = "urdu"
+                                                    isTranslating = true
+                                                    coroutineScope.launch {
+                                                        val res = com.moviznow.app.data.service.TranslationService
+                                                            .getInstance(context)
+                                                            .translateText(content.description, "Urdu")
+                                                        translatedSynopsis = res
+                                                        isTranslating = false
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = Color(0xFF10B981),
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "اردو",
+                                                color = Color(0xFF10B981),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .tvFocusTarget(shape = RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                if (!isTranslating) {
+                                                    translationMode = "roman"
+                                                    isTranslating = true
+                                                    coroutineScope.launch {
+                                                        val res = com.moviznow.app.data.service.TranslationService
+                                                            .getInstance(context)
+                                                            .translateText(content.description, "Roman Urdu")
+                                                        translatedSynopsis = res
+                                                        isTranslating = false
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = Color(0xFF10B981),
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Roman Urdu",
+                                                color = Color(0xFF10B981),
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (onUpgradeForTranslate != null) {
+                            Box(
+                                modifier = Modifier
+                                    .tvFocusTarget(shape = RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .clickable { onUpgradeForTranslate() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD97706),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Original",
-                                        color = onSurfaceColor,
+                                        text = "Buy VIP to Translate",
+                                        color = Color(0xFFD97706),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .tvFocusTarget(shape = RoundedCornerShape(8.dp))
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            if (!isTranslating) {
-                                                translationMode = "urdu"
-                                                isTranslating = true
-                                                coroutineScope.launch {
-                                                    val res = com.moviznow.app.data.service.TranslationService
-                                                        .getInstance(context)
-                                                        .translateText(content.description, "Urdu")
-                                                    translatedSynopsis = res
-                                                    isTranslating = false
-                                                }
-                                            }
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = Color(0xFF10B981),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "اردو",
-                                            color = Color(0xFF10B981),
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .tvFocusTarget(shape = RoundedCornerShape(8.dp))
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            if (!isTranslating) {
-                                                translationMode = "roman"
-                                                isTranslating = true
-                                                coroutineScope.launch {
-                                                    val res = com.moviznow.app.data.service.TranslationService
-                                                        .getInstance(context)
-                                                        .translateText(content.description, "Roman Urdu")
-                                                    translatedSynopsis = res
-                                                    isTranslating = false
-                                                }
-                                            }
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = Color(0xFF10B981),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Roman Urdu",
-                                            color = Color(0xFF10B981),
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (onUpgradeForTranslate != null) {
-                        Box(
-                            modifier = Modifier
-                                .tvFocusTarget(shape = RoundedCornerShape(8.dp))
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                                .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                .clickable { onUpgradeForTranslate() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color(0xFFD97706),
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Buy VIP to Translate",
-                                    color = Color(0xFFD97706),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                if (isTranslating) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF10B981),
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                    if (isTranslating) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF10B981),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (translationMode == "urdu") "اردو میں ترجمہ ہو رہا ہے..." else "Translating to Roman Urdu...",
+                                color = Color(0xFF10B981),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    val displayedSynopsis = remember(content.description, translationMode, translatedSynopsis) {
+                        if (translationMode != "original" && !translatedSynopsis.isNullOrBlank()) {
+                            translatedSynopsis!!
+                        } else {
+                            content.description
+                        }
+                    }
+
+                    Text(
+                        text = "\"$displayedSynopsis\"",
+                        color = onSurfaceColor.copy(alpha = 0.9f),
+                        fontSize = 13.5.sp,
+                        fontStyle = FontStyle.Italic,
+                        lineHeight = 20.sp,
+                        maxLines = if (isExpandedSynopsis) Int.MAX_VALUE else if (useTwoColumnSpecs) 6 else 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (displayedSynopsis.length > 180) {
                         Text(
-                            text = if (translationMode == "urdu") "اردو میں ترجمہ ہو رہا ہے..." else "Translating to Roman Urdu...",
+                            text = if (isExpandedSynopsis) "Show Less" else "Read More",
                             color = Color(0xFF10B981),
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .tvFocusTarget(shape = RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { isExpandedSynopsis = !isExpandedSynopsis }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
                         )
                     }
                 }
+            }
 
-                val displayedSynopsis = remember(content.description, translationMode, translatedSynopsis) {
-                    if (translationMode != "original" && !translatedSynopsis.isNullOrBlank()) {
-                        translatedSynopsis!!
-                    } else {
-                        content.description
+            if (useTwoColumnSpecs) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1.08f)) {
+                        SpecsLeftColumnContent()
+                    }
+                    Column(modifier = Modifier.weight(0.92f)) {
+                        SynopsisSectionContent(showTopDivider = false)
+                        CastSectionContent(showTopDivider = content.description.isNotBlank())
                     }
                 }
-
-                Text(
-                    text = "\"$displayedSynopsis\"",
-                    color = onSurfaceColor.copy(alpha = 0.9f),
-                    fontSize = 13.5.sp,
-                    fontStyle = FontStyle.Italic,
-                    lineHeight = 20.sp,
-                    maxLines = if (isExpandedSynopsis) Int.MAX_VALUE else 4,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (displayedSynopsis.length > 180) {
-                    Text(
-                        text = if (isExpandedSynopsis) "Show Less" else "Read More",
-                        color = Color(0xFF10B981),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .tvFocusTarget(shape = RoundedCornerShape(6.dp))
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { isExpandedSynopsis = !isExpandedSynopsis }
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
-                }
+            } else {
+                SpecsLeftColumnContent()
+                CastSectionContent(showTopDivider = true)
+                SynopsisSectionContent(showTopDivider = true)
             }
         }
     }

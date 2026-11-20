@@ -101,6 +101,48 @@ fun DetailsHeroBanner(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+    val screenWidthDp = configuration.screenWidthDp.coerceAtLeast(480)
+
+    val posterWidth = if (isLandscape) {
+        (screenHeightDp * 0.29f).coerceIn(94f, 154f).dp
+    } else {
+        124.dp
+    }
+    val backdropHeight = if (isLandscape) {
+        (screenHeightDp * 0.86f).coerceIn(250f, 410f).dp
+    } else {
+        460.dp
+    }
+    val primaryBtnHeight = if (isLandscape) {
+        (screenHeightDp * 0.112f).coerceIn(38f, 46f).dp
+    } else {
+        48.dp
+    }
+    val secondaryBtnHeight = if (isLandscape) {
+        (screenHeightDp * 0.095f).coerceIn(32f, 38f).dp
+    } else {
+        38.dp
+    }
+    val actionPillHeight = if (isLandscape) {
+        (screenHeightDp * 0.10f).coerceIn(34f, 40f).dp
+    } else {
+        40.dp
+    }
+    val titleFontSize = if (isLandscape) {
+        (screenHeightDp * 0.052f).coerceIn(17f, 22f).sp
+    } else {
+        20.sp
+    }
+    val titleLineHeight = if (isLandscape) {
+        (screenHeightDp * 0.064f).coerceIn(21f, 27f).sp
+    } else {
+        25.sp
+    }
+
     val displayTitle = remember(content.id, content.title, content.secondTitle, content.seasons.size) {
         ContentFormatters.formatContentTitle(content)
     }
@@ -136,6 +178,387 @@ fun DetailsHeroBanner(
 
     val themeBg = androidx.compose.material3.MaterialTheme.colorScheme.background
 
+    val hasSample = onSampleClick != null
+    val hasImdb = onImdbClick != null && (content.imdbId.isNotBlank() || content.imdbUrl.isNotBlank())
+    val hasReviews = onReviewsClick != null
+
+    @Composable
+    fun PrimaryActionsRow() {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 1. Upcoming Notify Me button (if content is upcoming)
+            if (isUpcomingContent && onToggleUpcomingSubscribe != null) {
+                val notifyBrush = if (isSubscribedUpcoming) {
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF10B981).copy(alpha = 0.2f),
+                            Color(0xFF059669).copy(alpha = 0.2f)
+                        )
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        listOf(Color(0xFFF59E0B), Color(0xFFF97316))
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(primaryBtnHeight)
+                        .tvFocusTarget(label = "Notify Me", shape = RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(notifyBrush)
+                        .then(
+                            if (isSubscribedUpcoming) {
+                                Modifier.border(
+                                    1.dp,
+                                    Color(0xFF10B981).copy(alpha = 0.4f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                            } else Modifier
+                        )
+                        .clickable { onToggleUpcomingSubscribe() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (isSubscribedUpcoming) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                            contentDescription = "Notify Me",
+                            tint = if (isSubscribedUpcoming) Color(0xFF34D399) else Color.Black,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isSubscribedUpcoming) "Subscribed" else "Notify Me",
+                            color = if (isSubscribedUpcoming) Color(0xFF34D399) else Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 2. Play Movie / Play Series button (shown when playable links exist)
+            if (hasPlayableMovieLink) {
+                val playGradient = remember {
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFF10B981), Color(0xFF0D9488))
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .height(primaryBtnHeight)
+                        .then(
+                            if (initialFocusRequester != null) {
+                                Modifier.focusRequester(initialFocusRequester)
+                            } else Modifier
+                        )
+                        .tvFocusTarget(label = "Play", shape = RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(playGradient)
+                        .clickable(enabled = !isDirectPlaying) { onPlayClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    ) {
+                        if (isDirectPlaying) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                color = Color.Black,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Starting…",
+                                color = Color.Black,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play",
+                                tint = Color.Black,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = playButtonLabel?.takeIf { it.isNotBlank() }
+                                    ?: if (content.type.equals("series", ignoreCase = true)) "Play Series" else "Play Movie",
+                                color = Color.Black,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2b. Yellow Play button for PlayerFU (when IMDb play4u link is available)
+            if (hasPlay4uLink && onPlay4uClick != null) {
+                val play4uYellowBrush = remember {
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFFFACC15), Color(0xFFEAB308))
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(0.75f)
+                        .height(primaryBtnHeight)
+                        .tvFocusTarget(label = "Play4u", shape = RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(play4uYellowBrush)
+                        .clickable { onPlay4uClick() }
+                        .testTag("playfu_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Play in PlayerFU",
+                            tint = Color.Black,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "Play",
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 3. Watch Trailer button (Red gradient for YouTube, Emerald-Teal for direct video)
+            if (hasTrailer) {
+                val trailerBrush = remember(isYouTubeTrailer) {
+                    if (isYouTubeTrailer) {
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xFFDC2626), Color(0xFFE11D48))
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xFF10B981), Color(0xFF0D9488))
+                        )
+                    }
+                }
+                val trailerTextColor = if (isYouTubeTrailer) Color.White else Color.Black
+                Box(
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .height(primaryBtnHeight)
+                        .tvFocusTarget(label = "Watch Trailer", shape = RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(trailerBrush)
+                        .clickable { onTrailerClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Watch Trailer",
+                            tint = trailerTextColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Watch Trailer",
+                            color = trailerTextColor,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun SecondaryAndUtilityActionsSection() {
+        if (hasSample || hasImdb || hasReviews) {
+            Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hasSample && onSampleClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(secondaryBtnHeight)
+                            .tvFocusTarget(label = "Sample", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable { onSampleClick() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Sample",
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Sample",
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                if (hasImdb && onImdbClick != null) {
+                    val imdbGradient = remember {
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xFFFACC15), Color(0xFFF59E0B))
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(secondaryBtnHeight)
+                            .tvFocusTarget(label = "IMDb", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(imdbGradient)
+                            .clickable { onImdbClick() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "IMDb",
+                                color = Color.Black,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Open IMDb",
+                                tint = Color.Black,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (hasReviews && onReviewsClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(secondaryBtnHeight)
+                            .tvFocusTarget(label = "Reviews", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable { onReviewsClick() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Reviews",
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Check Reviews",
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 8.dp))
+
+        // 4 Action Buttons Row: Watched, Watch Later, Favorite, Share
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // 1. Mark as Watched
+            ActionPill(
+                icon = if (isWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
+                label = if (isWatched) "Watched" else "Mark Watched",
+                active = isWatched,
+                activeBgColor = Color(0xFF10B981),
+                activeContentColor = Color.Black,
+                pillHeight = actionPillHeight,
+                onClick = onToggleWatched,
+                modifier = Modifier.weight(1f)
+            )
+
+            // 2. Watch Later
+            ActionPill(
+                icon = Icons.Default.AccessTime,
+                label = if (isWatchLater) "Saved" else "Watch Later",
+                active = isWatchLater,
+                activeBgColor = Color(0xFF10B981),
+                activeContentColor = Color.Black,
+                pillHeight = actionPillHeight,
+                onClick = onToggleWatchLater,
+                modifier = Modifier.weight(1f)
+            )
+
+            // 3. Favorite
+            ActionPill(
+                icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                label = if (isFavorite) "Favorited" else "Favorite",
+                active = isFavorite,
+                activeBgColor = Color(0xFFEF4444),
+                activeContentColor = Color.White,
+                pillHeight = actionPillHeight,
+                onClick = onToggleFavorite,
+                modifier = Modifier.weight(1f)
+            )
+
+            // 4. Share
+            ActionPill(
+                icon = Icons.Default.Share,
+                label = "Share",
+                active = false,
+                activeBgColor = Color(0xFF10B981),
+                activeContentColor = Color.Black,
+                customIconTint = Color(0xFF22D3EE),
+                pillHeight = actionPillHeight,
+                onClick = onShareClick,
+                modifier = Modifier.weight(0.85f)
+            )
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -149,7 +572,7 @@ fun DetailsHeroBanner(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(460.dp)
+                    .height(backdropHeight)
                     .align(Alignment.TopCenter)
             )
         }
@@ -158,7 +581,7 @@ fun DetailsHeroBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(460.dp)
+                .height(backdropHeight)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
@@ -176,9 +599,12 @@ fun DetailsHeroBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(top = 14.dp, bottom = 12.dp)
+                .padding(
+                    top = if (isLandscape) 10.dp else 14.dp,
+                    bottom = if (isLandscape) 8.dp else 12.dp
+                )
         ) {
-            // Top Navigation Bar: Back & Home Pills + Share Button under Home
+            // Top Navigation Bar: Back & Home Pills + Share Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -197,7 +623,7 @@ fun DetailsHeroBanner(
                         .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                         .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
                         .clickable { onBack() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = if (isLandscape) 6.dp else 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -217,81 +643,156 @@ fun DetailsHeroBanner(
                     }
                 }
 
-                // Right Column: Home Pill + Share button under Home
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Home Pill
-                    Box(
-                        modifier = Modifier
-                            .tvFocusTarget(label = "Home", shape = RoundedCornerShape(50))
-                            .clip(RoundedCornerShape(50))
-                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
-                            .clickable { onHome() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center
+                // Right Area: Home Pill + Share button (horizontal in landscape, vertical in portrait)
+                if (isLandscape) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Home,
-                                contentDescription = "Home",
-                                tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Home",
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                        if (canConShare && onConShareClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .tvFocusTarget(label = "Share", shape = RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(50))
+                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                                    .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                    .clickable(enabled = !isConSharing) { onConShareClick() }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isConSharing) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Sharing...",
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Share",
+                                            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Share",
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
 
-                    // ContentShareModal Share Button under Home button
-                    // Hidden until Status is Active of any role and user conshare == true
-                    // Matches exact same color & shape as Home button with loading state
-                    if (canConShare && onConShareClick != null) {
                         Box(
                             modifier = Modifier
-                                .tvFocusTarget(label = "Share", shape = RoundedCornerShape(50))
+                                .tvFocusTarget(label = "Home", shape = RoundedCornerShape(50))
                                 .clip(RoundedCornerShape(50))
                                 .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                                 .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
-                                .clickable(enabled = !isConSharing) { onConShareClick() }
+                                .clickable { onHome() }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Home,
+                                    contentDescription = "Home",
+                                    tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Home",
+                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Home Pill
+                        Box(
+                            modifier = Modifier
+                                .tvFocusTarget(label = "Home", shape = RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(50))
+                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                                .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                .clickable { onHome() }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isConSharing) {
-                                    androidx.compose.material3.CircularProgressIndicator(
-                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Sharing...",
-                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = "Share",
-                                        tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Share",
-                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                Icon(
+                                    imageVector = Icons.Default.Home,
+                                    contentDescription = "Home",
+                                    tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Home",
+                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (canConShare && onConShareClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .tvFocusTarget(label = "Share", shape = RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(50))
+                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                                    .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                    .clickable(enabled = !isConSharing) { onConShareClick() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isConSharing) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Sharing...",
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Share",
+                                            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Share",
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -299,18 +800,18 @@ fun DetailsHeroBanner(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 18.dp))
 
-            // Main Hero Row: Poster on Left + Metadata & Title on Right
+            // Main Hero Row: Poster on Left + Metadata, Title (& Action Buttons in Landscape) on Right
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                verticalAlignment = if (isLandscape) Alignment.CenterVertically else Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 16.dp else 14.dp)
             ) {
                 // Left Column: Poster + "Click Poster to View More" button
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(124.dp)
+                    modifier = Modifier.width(posterWidth)
                 ) {
                     val glowBrush = remember {
                         Brush.linearGradient(
@@ -339,7 +840,7 @@ fun DetailsHeroBanner(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(if (isLandscape) 5.dp else 6.dp))
 
                     // "Click Poster to View More" button matching web MovieDetails.tsx
                     Box(
@@ -350,7 +851,7 @@ fun DetailsHeroBanner(
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f))
                             .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                             .clickable { onPosterClick() }
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                            .padding(horizontal = 6.dp, vertical = if (isLandscape) 4.dp else 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -382,10 +883,10 @@ fun DetailsHeroBanner(
                     }
                 }
 
-                // Right Column: Badges + Formatted Title
+                // Right Column: Badges + Formatted Title (+ Action Rows in Landscape)
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)
                 ) {
                     // Badges FlowRow: Perfect Capsule Chip Bubbles with exact label text
                     val pillShape = RoundedCornerShape(50)
@@ -548,388 +1049,27 @@ fun DetailsHeroBanner(
                     Text(
                         text = displayTitle,
                         color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                        fontSize = 20.sp,
+                        fontSize = titleFontSize,
                         fontWeight = FontWeight.Black,
-                        lineHeight = 25.sp,
-                        maxLines = 3,
+                        lineHeight = titleLineHeight,
+                        maxLines = if (isLandscape) 2 else 3,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Primary Action Buttons Row: Upcoming Notify Me, Play Movie/Series, Watch Trailer
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 1. Upcoming Notify Me button (if content is upcoming)
-                if (isUpcomingContent && onToggleUpcomingSubscribe != null) {
-                    val notifyBrush = if (isSubscribedUpcoming) {
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF10B981).copy(alpha = 0.2f),
-                                Color(0xFF059669).copy(alpha = 0.2f)
-                            )
-                        )
-                    } else {
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFFF59E0B), Color(0xFFF97316))
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .tvFocusTarget(label = "Notify Me", shape = RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(notifyBrush)
-                            .then(
-                                if (isSubscribedUpcoming) {
-                                    Modifier.border(
-                                        1.dp,
-                                        Color(0xFF10B981).copy(alpha = 0.4f),
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                } else Modifier
-                            )
-                            .clickable { onToggleUpcomingSubscribe() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (isSubscribedUpcoming) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
-                                contentDescription = "Notify Me",
-                                tint = if (isSubscribedUpcoming) Color(0xFF34D399) else Color.Black,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isSubscribedUpcoming) "Subscribed" else "Notify Me",
-                                color = if (isSubscribedUpcoming) Color(0xFF34D399) else Color.Black,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // 2. Play Movie / Play Series button (shown when playable links exist)
-                if (hasPlayableMovieLink) {
-                    val playGradient = remember {
-                        Brush.horizontalGradient(
-                            colors = listOf(Color(0xFF10B981), Color(0xFF0D9488))
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1.05f)
-                            .height(48.dp)
-                            .then(
-                                if (initialFocusRequester != null) {
-                                    Modifier.focusRequester(initialFocusRequester)
-                                } else Modifier
-                            )
-                            .tvFocusTarget(label = "Play", shape = RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(playGradient)
-                            .clickable(enabled = !isDirectPlaying) { onPlayClick() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        ) {
-                            if (isDirectPlaying) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    color = Color.Black,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Starting…",
-                                    color = Color.Black,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Play",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = playButtonLabel?.takeIf { it.isNotBlank() }
-                                        ?: if (content.type.equals("series", ignoreCase = true)) "Play Series" else "Play Movie",
-                                    color = Color.Black,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 2b. Yellow Play button for PlayerFU (when IMDb play4u link is available)
-                if (hasPlay4uLink && onPlay4uClick != null) {
-                    val play4uYellowBrush = remember {
-                        Brush.horizontalGradient(
-                            colors = listOf(Color(0xFFFACC15), Color(0xFFEAB308))
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(0.75f)
-                            .height(48.dp)
-                            .tvFocusTarget(label = "Play4u", shape = RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(play4uYellowBrush)
-                            .clickable { onPlay4uClick() }
-                            .testTag("playfu_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Play in PlayerFU",
-                                tint = Color.Black,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "Play",
-                                color = Color.Black,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // 3. Watch Trailer button (Red gradient for YouTube, Emerald-Teal for direct video)
-                if (hasTrailer) {
-                    val trailerBrush = remember(isYouTubeTrailer) {
-                        if (isYouTubeTrailer) {
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xFFDC2626), Color(0xFFE11D48))
-                            )
-                        } else {
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xFF10B981), Color(0xFF0D9488))
-                            )
-                        }
-                    }
-                    val trailerTextColor = if (isYouTubeTrailer) Color.White else Color.Black
-                    Box(
-                        modifier = Modifier
-                            .weight(1.05f)
-                            .height(48.dp)
-                            .tvFocusTarget(label = "Watch Trailer", shape = RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(trailerBrush)
-                            .clickable { onTrailerClick() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Watch Trailer",
-                                tint = trailerTextColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Watch Trailer",
-                                color = trailerTextColor,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    // In Landscape Mode, place the Action Buttons inside the Right Column beside the Poster
+                    // so the entire Hero Banner fits comfortably within the landscape viewport height
+                    if (isLandscape) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        PrimaryActionsRow()
+                        SecondaryAndUtilityActionsSection()
                     }
                 }
             }
 
-            // Secondary Row: Sample, IMDb, Check Reviews (Matching web MovieDetails.tsx lines 3432-3474)
-            val hasSample = onSampleClick != null
-            val hasImdb = onImdbClick != null && (content.imdbId.isNotBlank() || content.imdbUrl.isNotBlank())
-            val hasReviews = onReviewsClick != null
-
-            if (hasSample || hasImdb || hasReviews) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (hasSample && onSampleClick != null) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .tvFocusTarget(label = "Sample", shape = RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                .clickable { onSampleClick() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Sample",
-                                    tint = Color(0xFF10B981),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Sample",
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    if (hasImdb && onImdbClick != null) {
-                        val imdbGradient = remember {
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xFFFACC15), Color(0xFFF59E0B))
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .tvFocusTarget(label = "IMDb", shape = RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(imdbGradient)
-                                .clickable { onImdbClick() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "IMDb",
-                                    color = Color.Black,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = "Open IMDb",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (hasReviews && onReviewsClick != null) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .height(38.dp)
-                                .tvFocusTarget(label = "Reviews", shape = RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                .clickable { onReviewsClick() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = "Reviews",
-                                    tint = Color(0xFFF59E0B),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Check Reviews",
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // 4 Action Buttons Row: Watched, Watch Later, Favorite, Share (Matching web MovieDetails.tsx lines 3482-3535)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // 1. Mark as Watched
-                ActionPill(
-                    icon = if (isWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
-                    label = if (isWatched) "Watched" else "Mark Watched",
-                    active = isWatched,
-                    activeBgColor = Color(0xFF10B981),
-                    activeContentColor = Color.Black,
-                    onClick = onToggleWatched,
-                    modifier = Modifier.weight(1f)
-                )
-
-                // 2. Watch Later
-                ActionPill(
-                    icon = Icons.Default.AccessTime,
-                    label = if (isWatchLater) "Saved" else "Watch Later",
-                    active = isWatchLater,
-                    activeBgColor = Color(0xFF10B981),
-                    activeContentColor = Color.Black,
-                    onClick = onToggleWatchLater,
-                    modifier = Modifier.weight(1f)
-                )
-
-                // 3. Favorite
-                ActionPill(
-                    icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    label = if (isFavorite) "Favorited" else "Favorite",
-                    active = isFavorite,
-                    activeBgColor = Color(0xFFEF4444),
-                    activeContentColor = Color.White,
-                    onClick = onToggleFavorite,
-                    modifier = Modifier.weight(1f)
-                )
-
-                // 4. Share
-                ActionPill(
-                    icon = Icons.Default.Share,
-                    label = "Share",
-                    active = false,
-                    activeBgColor = Color(0xFF10B981),
-                    activeContentColor = Color.Black,
-                    customIconTint = Color(0xFF22D3EE),
-                    onClick = onShareClick,
-                    modifier = Modifier.weight(0.85f)
-                )
+            if (!isLandscape) {
+                Spacer(modifier = Modifier.height(14.dp))
+                PrimaryActionsRow()
+                SecondaryAndUtilityActionsSection()
             }
         }
     }
@@ -943,6 +1083,7 @@ private fun ActionPill(
     activeBgColor: Color,
     activeContentColor: Color,
     customIconTint: Color? = null,
+    pillHeight: androidx.compose.ui.unit.Dp = 40.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -952,7 +1093,7 @@ private fun ActionPill(
 
     Box(
         modifier = modifier
-            .height(40.dp)
+            .height(pillHeight)
             .tvFocusTarget(label = label, shape = RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .background(

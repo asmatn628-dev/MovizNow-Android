@@ -227,6 +227,13 @@ fun PosterLightboxModal(
                 }
             }
 
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val effectiveBottomPadding = if (isLandscape) navInsets.coerceAtLeast(8.dp) else safeBottomPadding
+            val thumbWidth = if (isLandscape) 42.dp else 54.dp
+            val thumbHeight = if (isLandscape) 58.dp else 76.dp
+
             // Bottom Thumbnail Filmstrip (fully visible above system navigation bar)
             if (displayImages.size > 1) {
                 Surface(
@@ -238,13 +245,13 @@ fun PosterLightboxModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = safeBottomPadding)
+                            .padding(bottom = effectiveBottomPadding)
                     ) {
                         LazyRow(
                             state = thumbListState,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = if (isLandscape) 6.dp else 10.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
@@ -253,7 +260,7 @@ fun PosterLightboxModal(
                                 val isSelected = index == pagerState.currentPage
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 54.dp, height = 76.dp)
+                                        .size(width = thumbWidth, height = thumbHeight)
                                         .tvFocusTarget(
                                             label = "Thumbnail ${index + 1}",
                                             category = "GALLERY",
@@ -286,7 +293,7 @@ fun PosterLightboxModal(
                     }
                 }
             } else {
-                Spacer(modifier = Modifier.height(safeBottomPadding + 16.dp))
+                Spacer(modifier = Modifier.height(effectiveBottomPadding + if (isLandscape) 4.dp else 16.dp))
             }
         }
     }

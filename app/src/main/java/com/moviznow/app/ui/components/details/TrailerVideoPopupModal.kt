@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -17,12 +18,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.annotation.OptIn
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,15 +40,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
@@ -65,54 +67,81 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.compose.ContentFrame
+import coil.compose.AsyncImage
+import com.moviznow.app.data.model.TrailerItem
+import com.moviznow.app.data.util.ResolvedTrailerStream
+import com.moviznow.app.data.util.YouTubeStreamExtractor
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.tvFocusTarget
-import coil.compose.AsyncImage
-import com.moviznow.app.data.model.TrailerItem
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
+
+enum class TrailerBackendEngine(
+    val pillLabel: String,
+    val subtitle: String
+) {
+    DIRECT_EXO("Server 1: Direct HD", "Native ExoPlayer • Direct Stream"),
+    PROXY_STREAM("Server 2: Mirror HD", "No-Bot Alternative Trailer Mirror"),
+    MOBILE_WATCH("Server 3: Mobile YT", "First-Party Mobile Watch Engine"),
+    VERIFIED_EMBED("Server 4: Embed HD", "Verified Origin YouTube Player")
+}
 
 fun extractYouTubeVideoId(url: String): String? {
     if (url.isBlank()) return null
-    val vMatch = Regex("""[?&]v=([a-zA-Z0-9_-]{11})""").find(url)?.groupValues?.get(1)
+    val trimmed = url.trim()
+
+    val vMatch = Regex("""[?&]v=([a-zA-Z0-9_-]{11})""").find(trimmed)?.groupValues?.get(1)
     if (!vMatch.isNullOrBlank()) return vMatch
 
-    val shortMatch = Regex("""youtu\.be/([a-zA-Z0-9_-]{11})""").find(url)?.groupValues?.get(1)
+    val shortMatch = Regex("""youtu\.be/([a-zA-Z0-9_-]{11})""").find(trimmed)?.groupValues?.get(1)
     if (!shortMatch.isNullOrBlank()) return shortMatch
 
-    val embedMatch = Regex("""youtube(?:-nocookie)?\.com/embed/([a-zA-Z0-9_-]{11})""").find(url)?.groupValues?.get(1)
+    val embedMatch = Regex("""youtube(?:-nocookie)?\.com/embed/([a-zA-Z0-9_-]{11})""").find(trimmed)?.groupValues?.get(1)
     if (!embedMatch.isNullOrBlank()) return embedMatch
 
-    val shortsMatch = Regex("""youtube\.com/shorts/([a-zA-Z0-9_-]{11})""").find(url)?.groupValues?.get(1)
+    val shortsMatch = Regex("""youtube\.com/(?:shorts|live|v)/([a-zA-Z0-9_-]{11})""").find(trimmed)?.groupValues?.get(1)
     if (!shortsMatch.isNullOrBlank()) return shortsMatch
 
-    val generic = Regex("""^([a-zA-Z0-9_-]{11})$""").find(url.trim())?.value
+    val generic = Regex("""^([a-zA-Z0-9_-]{11})$""").find(trimmed)?.value
     if (!generic.isNullOrBlank()) return generic
 
-    return Regex("""([a-zA-Z0-9_-]{11})""").find(url)?.value
+    return null
 }
 
 private fun Context.findActivity(): Activity? {
@@ -166,6 +195,7 @@ private class YouTubePlayerBridge(
     }
 }
 
+@OptIn(UnstableApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TrailerVideoPopupModal(
@@ -173,6 +203,8 @@ fun TrailerVideoPopupModal(
     trailerUrl: String,
     sampleUrl: String? = null,
     title: String = "",
+    imdbId: String = "",
+    movieYear: Int = 0,
     trailers: List<TrailerItem> = emptyList(),
     onSelectTrailer: ((TrailerItem) -> Unit)? = null,
     onClose: () -> Unit,
@@ -195,22 +227,229 @@ fun TrailerVideoPopupModal(
     val activity = remember(context) { context.findActivity() }
     val videoId = remember(activeUrl) { extractYouTubeVideoId(activeUrl) }
 
+    var selectedEngine by remember(activeUrl) { mutableStateOf(TrailerBackendEngine.DIRECT_EXO) }
+    var resolvedStreams by remember(activeUrl) { mutableStateOf<List<ResolvedTrailerStream>>(emptyList()) }
+    var mirrorEmbedUrl by remember(activeUrl) { mutableStateOf<String?>(null) }
+    var resolvedOEmbedTitle by remember(activeUrl) { mutableStateOf("") }
+    var activeStreamIndex by remember(activeUrl) { mutableIntStateOf(0) }
+    var isResolvingStreams by remember(activeUrl) { mutableStateOf(true) }
+
+    // Keep single MutableState instances so callbacks never reference a stale state object when switching servers
     var isFullscreen by remember { mutableStateOf(false) }
     var isLandscapeLocked by remember { mutableStateOf(false) }
-    var isLoading by remember(activeUrl) { mutableStateOf(true) }
-    var isBotBlocked by remember(activeUrl) { mutableStateOf(false) }
-    var isPlaying by remember(activeUrl) { mutableStateOf(true) }
-    var isMuted by remember(activeUrl) { mutableStateOf(false) }
-    var currentTimeSec by remember(activeUrl) { mutableFloatStateOf(0f) }
-    var durationSec by remember(activeUrl) { mutableFloatStateOf(0f) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var isMuted by remember { mutableStateOf(false) }
+    var currentTimeSec by remember { mutableFloatStateOf(0f) }
+    var durationSec by remember { mutableFloatStateOf(0f) }
     var isUserSeeking by remember { mutableStateOf(false) }
-    var seekSliderValue by remember(activeUrl) { mutableFloatStateOf(0f) }
-    var playerState by remember(activeUrl) { mutableIntStateOf(-1) } // 1 = playing, 2 = paused, 0 = ended, 3 = buffering
+    var seekSliderValue by remember { mutableFloatStateOf(0f) }
+    var playerState by remember { mutableIntStateOf(-1) }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    LaunchedEffect(activeUrl, selectedEngine) {
+        isLoading = true
+        isPlaying = true
+        currentTimeSec = 0f
+        durationSec = 0f
+        seekSliderValue = 0f
+        playerState = -1
+    }
+
+    // Safety timer: never allow the loading overlay to stay stuck over WebView engines for >2.0s
+    LaunchedEffect(isOpen, activeUrl, selectedEngine) {
+        if (!isOpen) return@LaunchedEffect
+        if (selectedEngine != TrailerBackendEngine.DIRECT_EXO) {
+            delay(2000L)
+            isLoading = false
+        }
+    }
+
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+    }
+
+    // Resolve verified direct video streams + non-YouTube mirror embeds (IMDb CloudFront, Apple CDN, Dailymotion, InnerTube, Piped, Invidious)
+    LaunchedEffect(isOpen, videoId, activeTitle, imdbId, movieYear, sampleUrl) {
+        if (!isOpen) {
+            exoPlayer.pause()
+            return@LaunchedEffect
+        }
+        if (videoId.isNullOrBlank()) {
+            isResolvingStreams = false
+            return@LaunchedEffect
+        }
+        isResolvingStreams = true
+        val bundle = YouTubeStreamExtractor.resolveTrailerBundle(
+            videoId = videoId,
+            movieTitle = activeTitle,
+            movieYear = movieYear,
+            imdbId = imdbId,
+            sampleUrl = sampleUrl
+        )
+        resolvedStreams = bundle.directStreams
+        mirrorEmbedUrl = bundle.mirrorEmbedUrl
+        if (bundle.resolvedVideoTitle.isNotBlank()) {
+            resolvedOEmbedTitle = bundle.resolvedVideoTitle
+        }
+        activeStreamIndex = 0
+        isResolvingStreams = false
+
+        if (bundle.directStreams.isEmpty() && selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+            // Automatically fail over to Server 2 (Mirror HD) if Dailymotion mirror found, else Server 3 (Mobile YT)
+            selectedEngine = if (!bundle.mirrorEmbedUrl.isNullOrBlank()) {
+                TrailerBackendEngine.PROXY_STREAM
+            } else {
+                TrailerBackendEngine.MOBILE_WATCH
+            }
+        }
+    }
+
+    // Load active direct stream candidate into ExoPlayer when DIRECT_EXO is active
+    LaunchedEffect(isOpen, selectedEngine, resolvedStreams, activeStreamIndex, isResolvingStreams) {
+        if (!isOpen || selectedEngine != TrailerBackendEngine.DIRECT_EXO) {
+            exoPlayer.stop()
+            return@LaunchedEffect
+        }
+        if (isResolvingStreams) return@LaunchedEffect
+        val stream = resolvedStreams.getOrNull(activeStreamIndex)
+        if (stream == null) {
+            selectedEngine = if (!mirrorEmbedUrl.isNullOrBlank()) {
+                TrailerBackendEngine.PROXY_STREAM
+            } else {
+                TrailerBackendEngine.MOBILE_WATCH
+            }
+            return@LaunchedEffect
+        }
+        isLoading = true
+        try {
+            val dataSourceFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(stream.userAgent)
+                .setDefaultRequestProperties(stream.headers)
+                .setConnectTimeoutMs(6000)
+                .setReadTimeoutMs(6000)
+                .setAllowCrossProtocolRedirects(true)
+
+            val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
+                .createMediaSource(MediaItem.fromUri(stream.url))
+
+            exoPlayer.setMediaSource(mediaSource)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } catch (_: Exception) {
+            if (activeStreamIndex + 1 < resolvedStreams.size) {
+                activeStreamIndex += 1
+            } else {
+                selectedEngine = if (!mirrorEmbedUrl.isNullOrBlank()) {
+                    TrailerBackendEngine.PROXY_STREAM
+                } else {
+                    TrailerBackendEngine.MOBILE_WATCH
+                }
+            }
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (selectedEngine != TrailerBackendEngine.DIRECT_EXO) return
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        isLoading = false
+                        val durMs = exoPlayer.duration
+                        if (durMs > 0 && durMs != C.TIME_UNSET) {
+                            durationSec = durMs / 1000f
+                        }
+                        playerState = if (exoPlayer.isPlaying) 1 else 2
+                    }
+                    Player.STATE_BUFFERING -> {
+                        playerState = 3
+                    }
+                    Player.STATE_ENDED -> {
+                        isPlaying = false
+                        playerState = 0
+                    }
+                    Player.STATE_IDLE -> {}
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                if (selectedEngine != TrailerBackendEngine.DIRECT_EXO) return
+                isPlaying = playing
+                if (playing) {
+                    isLoading = false
+                    playerState = 1
+                } else if (exoPlayer.playbackState == Player.STATE_READY) {
+                    playerState = 2
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (selectedEngine != TrailerBackendEngine.DIRECT_EXO) return
+                if (activeStreamIndex + 1 < resolvedStreams.size) {
+                    activeStreamIndex += 1
+                } else {
+                    selectedEngine = if (!mirrorEmbedUrl.isNullOrBlank()) {
+                        TrailerBackendEngine.PROXY_STREAM
+                    } else {
+                        TrailerBackendEngine.MOBILE_WATCH
+                    }
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+        }
+    }
+
+    LaunchedEffect(isOpen, selectedEngine, isPlaying) {
+        if (!isOpen || selectedEngine != TrailerBackendEngine.DIRECT_EXO) return@LaunchedEffect
+        while (isActive) {
+            val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val durMs = exoPlayer.duration
+            currentTimeSec = posMs / 1000f
+            if (durMs > 0 && durMs != C.TIME_UNSET) {
+                durationSec = durMs / 1000f
+                if (!isUserSeeking && durationSec > 0f) {
+                    seekSliderValue = (currentTimeSec / durationSec).coerceIn(0f, 1f)
+                }
+            }
+            if (posMs > 100L) {
+                isLoading = false
+            }
+            delay(250L)
+        }
+    }
+
+    LaunchedEffect(isOpen, selectedEngine, activeStreamIndex, isResolvingStreams) {
+        if (!isOpen || selectedEngine != TrailerBackendEngine.DIRECT_EXO || isResolvingStreams) return@LaunchedEffect
+        delay(5500L)
+        if (isLoading && exoPlayer.currentPosition <= 0L) {
+            if (activeStreamIndex + 1 < resolvedStreams.size) {
+                activeStreamIndex += 1
+            } else {
+                selectedEngine = if (!mirrorEmbedUrl.isNullOrBlank()) {
+                    TrailerBackendEngine.PROXY_STREAM
+                } else {
+                    TrailerBackendEngine.MOBILE_WATCH
+                }
+            }
+        }
+    }
 
     fun sendPlayerCommand(jsCommand: String) {
         webViewInstance?.evaluateJavascript(jsCommand, null)
@@ -237,10 +476,17 @@ fun TrailerVideoPopupModal(
     DisposableEffect(Unit) {
         onDispose {
             try {
+                exoPlayer.release()
+            } catch (_: Exception) {}
+            try {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             } catch (_: Exception) {}
         }
     }
+
+    val currentSelectedEngine by rememberUpdatedState(selectedEngine)
+    val currentResolvedStreams by rememberUpdatedState(resolvedStreams)
+    val currentMirrorEmbedUrl by rememberUpdatedState(mirrorEmbedUrl)
 
     AnimatedModalDialog(
         visible = isOpen,
@@ -275,9 +521,20 @@ fun TrailerVideoPopupModal(
             try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
         }
 
+        val configuration = LocalConfiguration.current
+        val isDeviceLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+
+        val activeStream = resolvedStreams.getOrNull(activeStreamIndex)
+        val displayTitle = when {
+            activeTitle.isNotBlank() && !activeTitle.equals("Official Trailer", ignoreCase = true) -> activeTitle
+            resolvedOEmbedTitle.isNotBlank() -> resolvedOEmbedTitle
+            activeTitle.isNotBlank() -> activeTitle
+            else -> "Official Trailer"
+        }
+
         Box(
-            modifier = modifier
-                .fillMaxSize(),
+            modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -285,6 +542,17 @@ fun TrailerVideoPopupModal(
                     .then(
                         if (isFullscreen) {
                             Modifier.fillMaxSize()
+                        } else if (isDeviceLandscape) {
+                            Modifier
+                                .fillMaxWidth(0.95f)
+                                .fillMaxHeight(0.94f)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color(0xFF18181F), Color(0xFF101014))
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
                         } else {
                             Modifier
                                 .fillMaxWidth(0.96f)
@@ -298,14 +566,14 @@ fun TrailerVideoPopupModal(
                         }
                     )
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .padding(if (isFullscreen) 8.dp else 14.dp),
+                    .padding(if (isFullscreen) 8.dp else if (isDeviceLandscape) 10.dp else 14.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 // Top Header Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp),
+                        .padding(bottom = if (isDeviceLandscape) 6.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -331,39 +599,46 @@ fun TrailerVideoPopupModal(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (activeTitle.isNotBlank()) activeTitle else "Official Trailer",
+                                text = displayTitle,
                                 color = Color.White,
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = when (playerState) {
-                                        1 -> "Now Playing • HD"
-                                        3 -> "Buffering Stream…"
-                                        2 -> "Paused"
-                                        0 -> "Ended"
-                                        else -> "Enhanced YouTube Player"
-                                    },
-                                    color = Color(0xFF34D399),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            val statusText = when {
+                                selectedEngine == TrailerBackendEngine.DIRECT_EXO && activeStream != null -> {
+                                    when (playerState) {
+                                        1 -> "Now Playing • ${activeStream.sourceLabel} (${activeStream.qualityLabel})"
+                                        3 -> "Buffering • ${activeStream.sourceLabel}…"
+                                        2 -> "Paused • ${activeStream.sourceLabel}"
+                                        else -> "${activeStream.sourceLabel} • ${activeStream.qualityLabel}"
+                                    }
+                                }
+                                selectedEngine == TrailerBackendEngine.PROXY_STREAM && !mirrorEmbedUrl.isNullOrBlank() -> {
+                                    "Now Playing • Dailymotion HD Trailer Mirror"
+                                }
+                                playerState == 1 -> "Now Playing • ${selectedEngine.pillLabel}"
+                                playerState == 3 -> "Buffering Stream • ${selectedEngine.pillLabel}…"
+                                playerState == 2 -> "Paused • ${selectedEngine.pillLabel}"
+                                else -> selectedEngine.subtitle
                             }
+                            Text(
+                                text = statusText,
+                                color = Color(0xFF34D399),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
-                    // Top Right Actions: [Rotate Landscape], [Fullscreen], [Open YouTube App], [Close]
+                    // Top Right Actions: [Rotate Landscape], [Open YouTube App], [Close]
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Rotate / Landscape Toggle
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
@@ -396,7 +671,6 @@ fun TrailerVideoPopupModal(
                             )
                         }
 
-                        // Open in YouTube App button
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
@@ -421,7 +695,6 @@ fun TrailerVideoPopupModal(
                             )
                         }
 
-                        // Close Button
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
@@ -452,12 +725,78 @@ fun TrailerVideoPopupModal(
                     }
                 }
 
+                // Backend Server Switcher Row
+                if (!videoId.isNullOrBlank() && !isFullscreen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = if (isDeviceLandscape) 6.dp else 8.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrailerBackendEngine.entries.forEach { engine ->
+                            val isSelected = selectedEngine == engine
+                            Box(
+                                modifier = Modifier
+                                    .tvFocusTarget(
+                                        label = engine.pillLabel,
+                                        category = "SERVER",
+                                        actionHint = "OK • Switch Server",
+                                        shape = RoundedCornerShape(9.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        if (isSelected) Color(0xFF10B981).copy(alpha = 0.22f)
+                                        else Color.White.copy(alpha = 0.06f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) Color(0xFF34D399)
+                                        else Color.White.copy(alpha = 0.14f),
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable {
+                                        if (selectedEngine != engine) {
+                                            selectedEngine = engine
+                                            if (engine == TrailerBackendEngine.DIRECT_EXO && resolvedStreams.isNotEmpty()) {
+                                                activeStreamIndex = 0
+                                            }
+                                        } else if (engine == TrailerBackendEngine.DIRECT_EXO && resolvedStreams.size > 1) {
+                                            activeStreamIndex = (activeStreamIndex + 1) % resolvedStreams.size
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (engine == TrailerBackendEngine.DIRECT_EXO) Icons.Default.Dns else Icons.Default.CloudQueue,
+                                        contentDescription = null,
+                                        tint = if (isSelected) Color(0xFF34D399) else Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = engine.pillLabel,
+                                        color = if (isSelected) Color(0xFF34D399) else Color.White.copy(alpha = 0.85f),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Multi-Trailer Selector Strip (when multiple trailers exist)
                 if (activeTrailers.size > 1 && !isFullscreen) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 10.dp)
+                            .padding(bottom = 8.dp)
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -485,12 +824,12 @@ fun TrailerVideoPopupModal(
                                         RoundedCornerShape(50)
                                     )
                                     .clickable { onSelectTrailer?.invoke(item) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = itemTitle,
                                     color = if (isSelected) Color.Black else Color.White,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -503,7 +842,7 @@ fun TrailerVideoPopupModal(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            if (isFullscreen) {
+                            if (isFullscreen || isDeviceLandscape) {
                                 Modifier.weight(1f)
                             } else {
                                 Modifier.aspectRatio(16f / 9f)
@@ -519,180 +858,240 @@ fun TrailerVideoPopupModal(
                     contentAlignment = Alignment.Center
                 ) {
                     if (!videoId.isNullOrBlank()) {
-                        AndroidView(
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    setBackgroundColor(android.graphics.Color.BLACK)
-                                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
-
-                                    // Accept cookies and third-party cookies for YouTube embed session
-                                    android.webkit.CookieManager.getInstance().let { cm ->
-                                        cm.setAcceptCookie(true)
-                                        cm.setAcceptThirdPartyCookies(this, true)
+                        if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                            // Server 1: Native Media3 ExoPlayer (Verified Direct MP4 stream)
+                            ContentFrame(
+                                player = exoPlayer,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable {
+                                        if (exoPlayer.isPlaying) {
+                                            exoPlayer.pause()
+                                        } else {
+                                            exoPlayer.play()
+                                        }
                                     }
+                            )
+                        } else {
+                            key(selectedEngine, videoId, mirrorEmbedUrl) {
+                                val engineForView = selectedEngine
+                                val activeMirrorUrl = mirrorEmbedUrl
+                                AndroidView(
+                                    factory = { ctx ->
+                                        WebView(ctx).apply {
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                            setBackgroundColor(android.graphics.Color.BLACK)
+                                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        databaseEnabled = true
-                                        loadsImagesAutomatically = true
-                                        mediaPlaybackRequiresUserGesture = false
-                                        loadWithOverviewMode = true
-                                        useWideViewPort = true
-                                        builtInZoomControls = false
-                                        displayZoomControls = false
-                                        cacheMode = WebSettings.LOAD_DEFAULT
-                                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                        // Clean '; wv' and 'Version/4.0 ' so YouTube detects a genuine mobile browser
-                                        val defaultUa = userAgentString
-                                        userAgentString = defaultUa.replace("; wv", "").replace("Version/4.0 ", "")
-                                    }
+                                            CookieManager.getInstance().let { cm ->
+                                                cm.setAcceptCookie(true)
+                                                cm.setAcceptThirdPartyCookies(this, true)
+                                            }
 
-                                    addJavascriptInterface(
-                                        YouTubePlayerBridge(
-                                            mainHandler = mainHandler,
-                                            onReadyCallback = {
-                                                isLoading = false
-                                                isPlaying = true
-                                            },
-                                            onStateCallback = { state ->
-                                                playerState = state
-                                                when (state) {
-                                                    1 -> {
+                                            settings.apply {
+                                                javaScriptEnabled = true
+                                                domStorageEnabled = true
+                                                databaseEnabled = true
+                                                loadsImagesAutomatically = true
+                                                mediaPlaybackRequiresUserGesture = false
+                                                loadWithOverviewMode = true
+                                                useWideViewPort = true
+                                                builtInZoomControls = false
+                                                displayZoomControls = false
+                                                cacheMode = WebSettings.LOAD_DEFAULT
+                                                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                                userAgentString = ResolvedTrailerStream.DEFAULT_BROWSER_UA
+                                            }
+
+                                            addJavascriptInterface(
+                                                YouTubePlayerBridge(
+                                                    mainHandler = mainHandler,
+                                                    onReadyCallback = {
                                                         isLoading = false
                                                         isPlaying = true
+                                                    },
+                                                    onStateCallback = { state ->
+                                                        playerState = state
+                                                        when (state) {
+                                                            1 -> {
+                                                                isLoading = false
+                                                                isPlaying = true
+                                                            }
+                                                            2, 0 -> {
+                                                                isPlaying = false
+                                                            }
+                                                        }
+                                                    },
+                                                    onProgressCallback = { cur, dur ->
+                                                        currentTimeSec = cur
+                                                        if (dur > 0f) durationSec = dur
+                                                        if (!isUserSeeking && dur > 0f) {
+                                                            seekSliderValue = (cur / dur).coerceIn(0f, 1f)
+                                                        }
+                                                        if (cur > 0.05f) {
+                                                            isLoading = false
+                                                        }
+                                                    },
+                                                    onMuteCallback = { muted ->
+                                                        isMuted = muted
+                                                    },
+                                                    onErrorCallback = { errorCode ->
+                                                        isLoading = false
+                                                        if (errorCode in listOf(150, 152, 153, 101, 100, 5, 2)) {
+                                                            when (currentSelectedEngine) {
+                                                                TrailerBackendEngine.VERIFIED_EMBED -> {
+                                                                    selectedEngine = when {
+                                                                        currentResolvedStreams.isNotEmpty() -> TrailerBackendEngine.DIRECT_EXO
+                                                                        !currentMirrorEmbedUrl.isNullOrBlank() -> TrailerBackendEngine.PROXY_STREAM
+                                                                        else -> TrailerBackendEngine.MOBILE_WATCH
+                                                                    }
+                                                                }
+                                                                TrailerBackendEngine.MOBILE_WATCH -> {
+                                                                    selectedEngine = when {
+                                                                        currentResolvedStreams.isNotEmpty() -> TrailerBackendEngine.DIRECT_EXO
+                                                                        else -> TrailerBackendEngine.PROXY_STREAM
+                                                                    }
+                                                                }
+                                                                else -> {}
+                                                            }
+                                                        }
                                                     }
-                                                    2 -> {
-                                                        isPlaying = false
+                                                ),
+                                                "AndroidTrailerBridge"
+                                            )
+
+                                            webChromeClient = object : WebChromeClient() {
+                                                override fun onShowCustomView(
+                                                    view: View?,
+                                                    callback: CustomViewCallback?
+                                                ) {
+                                                    if (view != null) {
+                                                        customFullscreenView = view
+                                                        customViewCallback = callback
+                                                        toggleOrientation(true)
+                                                    } else {
+                                                        super.onShowCustomView(view, callback)
                                                     }
-                                                    0 -> {
-                                                        isPlaying = false
+                                                }
+
+                                                override fun onHideCustomView() {
+                                                    customFullscreenView = null
+                                                    customViewCallback?.onCustomViewHidden()
+                                                    customViewCallback = null
+                                                    toggleOrientation(false)
+                                                }
+                                            }
+
+                                            webViewClient = object : WebViewClient() {
+                                                override fun onPageStarted(
+                                                    view: WebView?,
+                                                    url: String?,
+                                                    favicon: android.graphics.Bitmap?
+                                                ) {
+                                                    super.onPageStarted(view, url, favicon)
+                                                    val lUrl = url.orEmpty().lowercase()
+                                                    if (lUrl.contains("/sorry/") ||
+                                                        lUrl.contains("recaptcha") ||
+                                                        lUrl.contains("accounts.google.com/v3/signin")
+                                                    ) {
+                                                        mainHandler.post {
+                                                            isLoading = false
+                                                            if (currentResolvedStreams.isNotEmpty()) {
+                                                                selectedEngine = TrailerBackendEngine.DIRECT_EXO
+                                                            } else if (currentSelectedEngine != TrailerBackendEngine.PROXY_STREAM) {
+                                                                selectedEngine = TrailerBackendEngine.PROXY_STREAM
+                                                            }
+                                                        }
                                                     }
-                                                    3 -> {
-                                                        // Buffering
+                                                }
+
+                                                override fun onPageFinished(view: WebView?, url: String?) {
+                                                    super.onPageFinished(view, url)
+                                                    if (engineForView == TrailerBackendEngine.MOBILE_WATCH) {
+                                                        view?.evaluateJavascript(buildMobileYouTubeTheatreInjectorJs(), null)
+                                                    }
+                                                    mainHandler.postDelayed({
+                                                        if (engineForView == TrailerBackendEngine.MOBILE_WATCH) {
+                                                            view?.evaluateJavascript(buildMobileYouTubeTheatreInjectorJs(), null)
+                                                        }
+                                                        isLoading = false
+                                                    }, 450L)
+                                                }
+
+                                                override fun shouldOverrideUrlLoading(
+                                                    view: WebView?,
+                                                    request: WebResourceRequest?
+                                                ): Boolean {
+                                                    val reqUrl = request?.url?.toString().orEmpty().lowercase()
+                                                    if (reqUrl.contains("/sorry/") ||
+                                                        reqUrl.contains("recaptcha") ||
+                                                        reqUrl.contains("accounts.google.com/v3/signin")
+                                                    ) {
+                                                        mainHandler.post {
+                                                            isLoading = false
+                                                            if (currentResolvedStreams.isNotEmpty()) {
+                                                                selectedEngine = TrailerBackendEngine.DIRECT_EXO
+                                                            } else if (currentSelectedEngine != TrailerBackendEngine.PROXY_STREAM) {
+                                                                selectedEngine = TrailerBackendEngine.PROXY_STREAM
+                                                            }
+                                                        }
+                                                        return true
+                                                    }
+                                                    if (reqUrl.startsWith("http://") || reqUrl.startsWith("https://")) {
+                                                        return false
+                                                    }
+                                                    return true
+                                                }
+                                            }
+
+                                            webViewInstance = this
+
+                                            when (engineForView) {
+                                                TrailerBackendEngine.PROXY_STREAM -> {
+                                                    if (!activeMirrorUrl.isNullOrBlank()) {
+                                                        loadUrl(
+                                                            activeMirrorUrl,
+                                                            mapOf("Referer" to "https://www.dailymotion.com/")
+                                                        )
+                                                    } else {
+                                                        val proxyHtml = buildCloudProxyPlayerHtml(videoId)
+                                                        loadDataWithBaseURL(
+                                                            "https://www.kinocheck.com",
+                                                            proxyHtml,
+                                                            "text/html",
+                                                            "UTF-8",
+                                                            null
+                                                        )
                                                     }
                                                 }
-                                            },
-                                            onProgressCallback = { cur, dur ->
-                                                currentTimeSec = cur
-                                                if (dur > 0f) durationSec = dur
-                                                if (!isUserSeeking && dur > 0f) {
-                                                    seekSliderValue = (cur / dur).coerceIn(0f, 1f)
+                                                TrailerBackendEngine.MOBILE_WATCH -> {
+                                                    loadUrl(
+                                                        "https://m.youtube.com/watch?v=$videoId&autoplay=1",
+                                                        mapOf("Referer" to "https://www.google.com/")
+                                                    )
                                                 }
-                                                if (cur > 0.1f) {
-                                                    isLoading = false
+                                                TrailerBackendEngine.VERIFIED_EMBED -> {
+                                                    val embedHtml = buildVerifiedOriginYouTubeHtml(videoId)
+                                                    loadDataWithBaseURL(
+                                                        "https://www.moviznow.com",
+                                                        embedHtml,
+                                                        "text/html",
+                                                        "UTF-8",
+                                                        null
+                                                    )
                                                 }
-                                            },
-                                            onMuteCallback = { muted ->
-                                                isMuted = muted
-                                            },
-                                            onErrorCallback = { errorCode ->
-                                                // Error 152 / 150 / 101 / 100 / 5 = Video unavailable or restricted embedding
-                                                if (errorCode == 152 || errorCode == 150 || errorCode == 101 || errorCode == 100 || errorCode == 5 || errorCode == 2) {
-                                                    isBotBlocked = true
-                                                    isLoading = false
-                                                }
-                                            }
-                                        ),
-                                        "AndroidTrailerBridge"
-                                    )
-
-                                    webChromeClient = object : WebChromeClient() {
-                                        override fun onShowCustomView(
-                                            view: View?,
-                                            callback: CustomViewCallback?
-                                        ) {
-                                            if (view != null) {
-                                                customFullscreenView = view
-                                                customViewCallback = callback
-                                                toggleOrientation(true)
-                                            } else {
-                                                super.onShowCustomView(view, callback)
+                                                TrailerBackendEngine.DIRECT_EXO -> {}
                                             }
                                         }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
 
-                                        override fun onHideCustomView() {
-                                            customFullscreenView = null
-                                            customViewCallback?.onCustomViewHidden()
-                                            customViewCallback = null
-                                            toggleOrientation(false)
-                                        }
-                                    }
-
-                                    webViewClient = object : WebViewClient() {
-                                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                            super.onPageStarted(view, url, favicon)
-                                            val lUrl = url.orEmpty().lowercase()
-                                            if (lUrl.contains("/sorry/") ||
-                                                lUrl.contains("recaptcha") ||
-                                                lUrl.contains("consent.youtube.com") ||
-                                                lUrl.contains("accounts.google.com")
-                                            ) {
-                                                mainHandler.post {
-                                                    isBotBlocked = true
-                                                    isLoading = false
-                                                }
-                                            }
-                                        }
-
-                                        override fun onPageFinished(view: WebView?, url: String?) {
-                                            super.onPageFinished(view, url)
-                                            mainHandler.postDelayed({
-                                                isLoading = false
-                                            }, 700L)
-                                        }
-
-                                        override fun shouldOverrideUrlLoading(
-                                            view: WebView?,
-                                            request: WebResourceRequest?
-                                        ): Boolean {
-                                            val reqUrl = request?.url?.toString().orEmpty().lowercase()
-                                            if (reqUrl.contains("/sorry/") ||
-                                                reqUrl.contains("recaptcha") ||
-                                                reqUrl.contains("consent.youtube.com") ||
-                                                reqUrl.contains("accounts.google.com")
-                                            ) {
-                                                mainHandler.post {
-                                                    isBotBlocked = true
-                                                    isLoading = false
-                                                }
-                                                return true
-                                            }
-                                            if (reqUrl.contains("youtube.com/embed") ||
-                                                reqUrl.startsWith("https://www.youtube.com")
-                                            ) {
-                                                return false
-                                            }
-                                            return true
-                                        }
-                                    }
-
-                                    webViewInstance = this
-                                }
-                            },
-                            update = { webView ->
-                                val currentTag = webView.tag as? String
-                                if (currentTag != videoId) {
-                                    webView.tag = videoId
-                                    isBotBlocked = false
-                                    val embedHtml = buildEnhancedYouTubeHtml(videoId)
-                                    webView.loadDataWithBaseURL(
-                                        "https://www.youtube.com",
-                                        embedHtml,
-                                        "text/html",
-                                        "UTF-8",
-                                        null
-                                    )
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        // Native WebView Fullscreen CustomView container if triggered from inside YouTube controls
                         if (customFullscreenView != null) {
                             AndroidView(
                                 factory = { ctx ->
@@ -723,7 +1122,7 @@ fun TrailerVideoPopupModal(
 
                         // Pre-playback Thumbnail + Loading Overlay
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = isLoading,
+                            visible = isLoading || (selectedEngine == TrailerBackendEngine.DIRECT_EXO && isResolvingStreams),
                             enter = fadeIn(),
                             exit = fadeOut()
                         ) {
@@ -742,7 +1141,7 @@ fun TrailerVideoPopupModal(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.6f))
+                                        .background(Color.Black.copy(alpha = 0.62f))
                                 )
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -754,7 +1153,16 @@ fun TrailerVideoPopupModal(
                                         modifier = Modifier.size(42.dp)
                                     )
                                     Text(
-                                        text = "Starting HD Trailer…",
+                                        text = when (selectedEngine) {
+                                            TrailerBackendEngine.DIRECT_EXO ->
+                                                if (isResolvingStreams) "Resolving Direct HD Trailer Stream…"
+                                                else "Starting ${activeStream?.sourceLabel ?: "Direct HD"}…"
+                                            TrailerBackendEngine.PROXY_STREAM ->
+                                                if (!mirrorEmbedUrl.isNullOrBlank()) "Starting Dailymotion HD Mirror…"
+                                                else "Connecting Cloud Proxy Mirror…"
+                                            TrailerBackendEngine.MOBILE_WATCH -> "Starting Mobile YouTube Player…"
+                                            TrailerBackendEngine.VERIFIED_EMBED -> "Starting Verified Embed Player…"
+                                        },
                                         color = Color.White,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -763,81 +1171,7 @@ fun TrailerVideoPopupModal(
                             }
                         }
 
-                        // Bot verification / Restricted embed fallback overlay
-                        if (isBotBlocked) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color(0xFF0F0F14))
-                                    .padding(18.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFFF0000).copy(alpha = 0.16f))
-                                            .border(1.5.dp, Color(0xFFFF0000).copy(alpha = 0.5f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.SmartDisplay,
-                                            contentDescription = null,
-                                            tint = Color(0xFFFF3333),
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-
-                                    Text(
-                                        text = "YouTube Player Verification",
-                                        color = Color.White,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-
-                                    Text(
-                                        text = "Google requests direct verification on this network. You can play this official trailer immediately in the YouTube App with no robot checks or sign-in prompts.",
-                                        color = Color.White.copy(alpha = 0.75f),
-                                        fontSize = 12.sp,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        lineHeight = 17.sp,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
-                                    )
-
-                                    Spacer(modifier = Modifier.height(4.dp))
-
-                                    Button(
-                                        onClick = { onOpenYouTube() },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFFF0000),
-                                            contentColor = Color.White
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth(0.85f)
-                                            .height(44.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Watch in YouTube App (Instant)",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        DisposableEffect(videoId) {
+                        DisposableEffect(videoId, selectedEngine) {
                             onDispose {
                                 try {
                                     webViewInstance?.loadUrl("about:blank")
@@ -845,35 +1179,18 @@ fun TrailerVideoPopupModal(
                             }
                         }
                     } else if (activeUrl.isNotBlank()) {
-                        // Direct MP4 / WebM HTML5 Video Fallback
-                        AndroidView(
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    setBackgroundColor(android.graphics.Color.BLACK)
-                                    settings.javaScriptEnabled = true
-                                    settings.mediaPlaybackRequiresUserGesture = false
-                                    val html = """
-                                        <!DOCTYPE html>
-                                        <html>
-                                        <head>
-                                            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                                            <style>
-                                                html, body { margin:0; padding:0; width:100%; height:100%; background:#000; display:flex; align-items:center; justify-content:center; }
-                                                video { width:100%; height:100%; object-fit:contain; }
-                                            </style>
-                                        </head>
-                                        <body>
-                                            <video src="$activeUrl" controls autoplay playsinline></video>
-                                        </body>
-                                        </html>
-                                    """.trimIndent()
-                                    loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                                }
-                            },
+                        LaunchedEffect(activeUrl) {
+                            try {
+                                exoPlayer.setMediaItem(MediaItem.fromUri(activeUrl))
+                                exoPlayer.prepare()
+                                exoPlayer.playWhenReady = true
+                            } catch (_: Exception) {}
+                        }
+                        ContentFrame(
+                            player = exoPlayer,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        // Fallback when video ID could not be parsed
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -905,11 +1222,10 @@ fun TrailerVideoPopupModal(
                     }
                 }
 
-                // Enhanced Interactive Player Controls Bar (for YouTube videos)
+                // Enhanced Interactive Player Controls Bar
                 if (!videoId.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Progress / Seek Bar Row
                     if (durationSec > 0f) {
                         Row(
                             modifier = Modifier
@@ -933,7 +1249,11 @@ fun TrailerVideoPopupModal(
                                 onValueChangeFinished = {
                                     val targetSec = (seekSliderValue * durationSec).coerceAtLeast(0f)
                                     currentTimeSec = targetSec
-                                    sendPlayerCommand("window.seekToSeconds($targetSec);")
+                                    if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                                        exoPlayer.seekTo((targetSec * 1000f).toLong())
+                                    } else {
+                                        sendPlayerCommand("window.seekToSeconds($targetSec);")
+                                    }
                                     isUserSeeking = false
                                 },
                                 colors = SliderDefaults.colors(
@@ -954,7 +1274,6 @@ fun TrailerVideoPopupModal(
                         }
                     }
 
-                    // Transport Controls Row: Play/Pause, -10s, +10s, Mute, Replay, Fullscreen
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -966,7 +1285,6 @@ fun TrailerVideoPopupModal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Play / Pause Button
                             Box(
                                 modifier = Modifier
                                     .height(36.dp)
@@ -980,12 +1298,22 @@ fun TrailerVideoPopupModal(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFF10B981))
                                     .clickable {
-                                        if (isPlaying) {
-                                            isPlaying = false
-                                            sendPlayerCommand("window.pauseTrailer();")
+                                        if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                                            if (exoPlayer.isPlaying) {
+                                                exoPlayer.pause()
+                                                isPlaying = false
+                                            } else {
+                                                exoPlayer.play()
+                                                isPlaying = true
+                                            }
                                         } else {
-                                            isPlaying = true
-                                            sendPlayerCommand("window.playTrailer();")
+                                            if (isPlaying) {
+                                                isPlaying = false
+                                                sendPlayerCommand("window.pauseTrailer();")
+                                            } else {
+                                                isPlaying = true
+                                                sendPlayerCommand("window.playTrailer();")
+                                            }
                                         }
                                     }
                                     .padding(horizontal = 14.dp),
@@ -1008,21 +1336,32 @@ fun TrailerVideoPopupModal(
                                 }
                             }
 
-                            // Rewind 10s
                             ControlIconPill(
                                 icon = Icons.Default.FastRewind,
                                 label = "10s",
                                 onClick = {
-                                    sendPlayerCommand("window.seekRelative(-10);")
+                                    if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                                        val targetMs = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                        exoPlayer.seekTo(targetMs)
+                                        currentTimeSec = targetMs / 1000f
+                                    } else {
+                                        sendPlayerCommand("window.seekRelative(-10);")
+                                    }
                                 }
                             )
 
-                            // Forward 10s
                             ControlIconPill(
                                 icon = Icons.Default.FastForward,
                                 label = "10s",
                                 onClick = {
-                                    sendPlayerCommand("window.seekRelative(10);")
+                                    if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                                        val durMs = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                                        val targetMs = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durMs)
+                                        exoPlayer.seekTo(targetMs)
+                                        currentTimeSec = targetMs / 1000f
+                                    } else {
+                                        sendPlayerCommand("window.seekRelative(10);")
+                                    }
                                 }
                             )
                         }
@@ -1031,7 +1370,6 @@ fun TrailerVideoPopupModal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Mute / Unmute
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1056,7 +1394,11 @@ fun TrailerVideoPopupModal(
                                     .clickable {
                                         val nextMute = !isMuted
                                         isMuted = nextMute
-                                        sendPlayerCommand("window.setMute($nextMute);")
+                                        if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                                            exoPlayer.volume = if (nextMute) 0f else 1f
+                                        } else {
+                                            sendPlayerCommand("window.setMute($nextMute);")
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1068,7 +1410,6 @@ fun TrailerVideoPopupModal(
                                 )
                             }
 
-                            // Replay
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1084,7 +1425,12 @@ fun TrailerVideoPopupModal(
                                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
                                     .clickable {
                                         isPlaying = true
-                                        sendPlayerCommand("window.restartTrailer();")
+                                        if (selectedEngine == TrailerBackendEngine.DIRECT_EXO) {
+                                            exoPlayer.seekTo(0L)
+                                            exoPlayer.play()
+                                        } else {
+                                            sendPlayerCommand("window.restartTrailer();")
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1096,7 +1442,6 @@ fun TrailerVideoPopupModal(
                                 )
                             }
 
-                            // Fullscreen / Cinema Toggle
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1179,7 +1524,200 @@ private fun ControlIconPill(
     }
 }
 
-private fun buildEnhancedYouTubeHtml(videoId: String): String {
+/**
+ * Server 3 (`MOBILE_WATCH`): Injects theatre-mode CSS into `https://m.youtube.com/watch?v=$videoId`,
+ * auto-starts playback, and detects if YouTube shows a "Sign in to confirm you're not a bot" wall so it
+ * can immediately fail over to Server 1 (Direct HD) or Server 2 (Dailymotion / Mirror HD).
+ */
+private fun buildMobileYouTubeTheatreInjectorJs(): String {
+    return """
+        (function() {
+            if (!document.getElementById('__moviz_ytm_style')) {
+                var style = document.createElement('style');
+                style.id = '__moviz_ytm_style';
+                style.innerHTML = `
+                    html, body {
+                        margin: 0 !important;
+                        padding: 0 !important;
+                        background: #000 !important;
+                        overflow: hidden !important;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                    }
+                    ytm-mobile-topbar-renderer,
+                    #header-bar,
+                    .watch-below-the-player,
+                    ytm-single-column-watch-next-results-renderer,
+                    ytm-slim-video-metadata-section-renderer,
+                    ytm-item-section-renderer,
+                    ytm-comment-section-renderer,
+                    ytm-pivot-bar-renderer,
+                    ytm-companion-slot,
+                    .related-chips-slot-wrapper,
+                    ytm-engagement-panel-section-list-renderer,
+                    ytm-mealbar-promo-renderer {
+                        display: none !important;
+                    }
+                    #player-container-id {
+                        position: fixed !important;
+                        top: 0 !important;
+                        left: 0 !important;
+                        right: 0 !important;
+                        bottom: 0 !important;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        max-height: 100vh !important;
+                        z-index: 9999 !important;
+                        background: #000 !important;
+                    }
+                    #player,
+                    #player-container-id .player-size,
+                    #movie_player,
+                    .html5-video-player {
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        max-height: 100vh !important;
+                        padding-bottom: 0 !important;
+                    }
+                    video.html5-main-video,
+                    video {
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        left: 0 !important;
+                        top: 0 !important;
+                        object-fit: contain !important;
+                    }
+                `;
+                if (document.head) {
+                    document.head.appendChild(style);
+                }
+            }
+
+            function syncAndAutoPlay() {
+                var bodyTxt = (document.body && document.body.innerText) ? document.body.innerText.toLowerCase() : "";
+                if (bodyTxt.indexOf("confirm you're not a bot") !== -1 ||
+                    bodyTxt.indexOf("confirm you’re not a bot") !== -1) {
+                    if (window.AndroidTrailerBridge && !window.__movizReportedBot) {
+                        window.__movizReportedBot = true;
+                        window.AndroidTrailerBridge.onPlayerError(152);
+                    }
+                    return;
+                }
+
+                var consentBtns = document.querySelectorAll('form[action*="consent"] button, button[aria-label*="Accept"]');
+                if (consentBtns.length > 0) {
+                    try { consentBtns[0].click(); } catch (e) {}
+                }
+
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+
+                if (!window.__movizAutoStarted) {
+                    if (mp && typeof mp.playVideo === 'function') {
+                        try {
+                            mp.playVideo();
+                            if (typeof mp.unMute === 'function') mp.unMute();
+                        } catch (e) {}
+                    }
+                    var bigPlay = document.querySelector('.ytp-large-play-button, .ytp-cued-thumbnail-overlay');
+                    if (bigPlay) {
+                        try { bigPlay.click(); } catch (e) {}
+                    }
+                }
+
+                var unmuteBtn = document.querySelector('.ytp-unmute');
+                if (unmuteBtn && unmuteBtn.offsetParent !== null && !window.__movizUserMuted) {
+                    try { unmuteBtn.click(); } catch (e) {}
+                }
+
+                if (v) {
+                    if (!v.__movizBound) {
+                        v.__movizBound = true;
+                        v.playsInline = true;
+                        if (window.AndroidTrailerBridge) {
+                            window.AndroidTrailerBridge.onPlayerReady();
+                        }
+                        v.addEventListener('play', function() {
+                            window.__movizAutoStarted = true;
+                            if (window.AndroidTrailerBridge) window.AndroidTrailerBridge.onPlayerStateChange(1);
+                        });
+                        v.addEventListener('pause', function() {
+                            if (window.AndroidTrailerBridge) window.AndroidTrailerBridge.onPlayerStateChange(2);
+                        });
+                        v.addEventListener('ended', function() {
+                            if (window.AndroidTrailerBridge) window.AndroidTrailerBridge.onPlayerStateChange(0);
+                        });
+                        v.addEventListener('timeupdate', function() {
+                            if (v.currentTime > 0) window.__movizAutoStarted = true;
+                            if (window.AndroidTrailerBridge) {
+                                window.AndroidTrailerBridge.onPlayerProgress(v.currentTime || 0, v.duration || 0);
+                            }
+                        });
+                        v.addEventListener('volumechange', function() {
+                            if (window.AndroidTrailerBridge) {
+                                window.AndroidTrailerBridge.onMuteState(!!v.muted);
+                            }
+                        });
+                    }
+                    if (!window.__movizAutoStarted && v.paused && v.readyState >= 2) {
+                        v.play().catch(function() {});
+                    }
+                }
+            }
+
+            if (!window.__movizTimerId) {
+                window.__movizTimerId = setInterval(syncAndAutoPlay, 450);
+            }
+            syncAndAutoPlay();
+
+            window.playTrailer = function() {
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+                if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+                else if (v) v.play();
+            };
+            window.pauseTrailer = function() {
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+                if (mp && typeof mp.pauseVideo === 'function') mp.pauseVideo();
+                else if (v) v.pause();
+            };
+            window.restartTrailer = function() {
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+                if (mp && typeof mp.seekTo === 'function') { mp.seekTo(0, true); mp.playVideo(); }
+                else if (v) { v.currentTime = 0; v.play(); }
+            };
+            window.seekToSeconds = function(sec) {
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+                if (mp && typeof mp.seekTo === 'function') mp.seekTo(sec, true);
+                else if (v) v.currentTime = sec;
+            };
+            window.seekRelative = function(delta) {
+                var v = document.querySelector('video');
+                var mp = document.getElementById('movie_player');
+                var cur = (v && v.currentTime) || (mp && typeof mp.getCurrentTime === 'function' ? mp.getCurrentTime() : 0) || 0;
+                var dur = (v && v.duration) || (mp && typeof mp.getDuration === 'function' ? mp.getDuration() : 0) || 0;
+                var target = Math.max(0, cur + delta);
+                if (dur > 0) target = Math.min(dur, target);
+                if (mp && typeof mp.seekTo === 'function') mp.seekTo(target, true);
+                else if (v) v.currentTime = target;
+            };
+            window.setMute = function(mute) {
+                window.__movizUserMuted = !!mute;
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+                if (mp && typeof mp.mute === 'function' && typeof mp.unMute === 'function') {
+                    if (mute) mp.mute(); else mp.unMute();
+                }
+                if (v) v.muted = !!mute;
+            };
+        })();
+    """.trimIndent()
+}
+
+private fun buildVerifiedOriginYouTubeHtml(videoId: String): String {
     return """
         <!DOCTYPE html>
         <html>
@@ -1214,7 +1752,7 @@ private fun buildEnhancedYouTubeHtml(videoId: String): String {
             <div id="player-wrapper">
                 <iframe
                     id="yt-player"
-                    src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&enablejsapi=1&origin=https://www.youtube.com"
+                    src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&enablejsapi=1&origin=https://www.moviznow.com&widget_referrer=https://www.moviznow.com"
                     referrerpolicy="strict-origin-when-cross-origin"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                     allowfullscreen>
@@ -1289,12 +1827,8 @@ private fun buildEnhancedYouTubeHtml(videoId: String): String {
                     } catch (e) {}
                 });
 
-                window.playTrailer = function() {
-                    sendCmd('playVideo', []);
-                };
-                window.pauseTrailer = function() {
-                    sendCmd('pauseVideo', []);
-                };
+                window.playTrailer = function() { sendCmd('playVideo', []); };
+                window.pauseTrailer = function() { sendCmd('pauseVideo', []); };
                 window.restartTrailer = function() {
                     sendCmd('seekTo', [0, true]);
                     sendCmd('playVideo', []);
@@ -1314,12 +1848,61 @@ private fun buildEnhancedYouTubeHtml(videoId: String): String {
                 };
                 window.setMute = function(mute) {
                     isMuted = mute;
-                    if (mute) {
-                        sendCmd('mute', []);
-                    } else {
-                        sendCmd('unMute', []);
-                    }
+                    if (mute) sendCmd('mute', []);
+                    else sendCmd('unMute', []);
                 };
+            </script>
+        </body>
+        </html>
+    """.trimIndent()
+}
+
+private fun buildCloudProxyPlayerHtml(videoId: String): String {
+    return """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <meta name="referrer" content="strict-origin-when-cross-origin">
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                html, body {
+                    width: 100%;
+                    height: 100%;
+                    background: #000;
+                    overflow: hidden;
+                }
+                iframe {
+                    width: 100%;
+                    height: 100%;
+                    border: 0;
+                    background: #000;
+                }
+            </style>
+        </head>
+        <body>
+            <iframe
+                id="proxy-frame"
+                src="https://invidious.nerdvpn.de/embed/$videoId?autoplay=1&local=true"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                allowfullscreen>
+            </iframe>
+            <script>
+                var frame = document.getElementById('proxy-frame');
+                var mirrors = [
+                    "https://invidious.nerdvpn.de/embed/$videoId?autoplay=1&local=true",
+                    "https://invidious.tiekoetter.com/embed/$videoId?autoplay=1&local=true",
+                    "https://yewtu.be/embed/$videoId?autoplay=1&local=true",
+                    "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&enablejsapi=1&origin=https://www.kinocheck.com"
+                ];
+                var mIdx = 0;
+
+                frame.addEventListener('load', function() {
+                    if (window.AndroidTrailerBridge) {
+                        window.AndroidTrailerBridge.onPlayerReady();
+                    }
+                });
             </script>
         </body>
         </html>

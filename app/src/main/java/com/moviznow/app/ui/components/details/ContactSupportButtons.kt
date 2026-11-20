@@ -129,162 +129,320 @@ fun ContactSupportButtons(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
 
-            // Primary 2 Buttons: Contact Admin & WhatsApp Channel
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Contact Admin
-                val adminGradient = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF25D366), Color(0xFF059669))
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .then(
-                            if (upFocusRequester != null) {
-                                Modifier.focusProperties { up = upFocusRequester }
-                            } else Modifier
-                        )
-                        .tvFocusTarget(label = "Contact Admin", shape = RoundedCornerShape(14.dp))
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(adminGradient)
-                        .clickable {
-                            openWhatsAppSupport(context, content, userProfile)
-                        },
-                    contentAlignment = Alignment.Center
+            Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 14.dp))
+
+            val adminGradient = Brush.horizontalGradient(
+                colors = listOf(Color(0xFF25D366), Color(0xFF059669))
+            )
+            val channelGradient = Brush.horizontalGradient(
+                colors = listOf(Color(0xFF9333EA), Color(0xFFE11D48))
+            )
+
+            if (isLandscape) {
+                // Single 4-Button Row in Landscape Mode: Contact Admin, WhatsApp Channel, For Updates, For Clips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                    // 1. Contact Admin
+                    Box(
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(40.dp)
+                            .then(
+                                if (upFocusRequester != null) {
+                                    Modifier.focusProperties { up = upFocusRequester }
+                                } else Modifier
+                            )
+                            .tvFocusTarget(label = "Contact Admin", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(adminGradient)
+                            .clickable {
+                                openWhatsAppSupport(context, content, userProfile)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.QuestionAnswer,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Contact Admin",
-                            color = Color.White,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QuestionAnswer,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Contact Admin",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
 
-                // WhatsApp Channel
-                val channelGradient = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF9333EA), Color(0xFFE11D48))
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .then(
-                            if (upFocusRequester != null) {
-                                Modifier.focusProperties { up = upFocusRequester }
-                            } else Modifier
-                        )
-                        .tvFocusTarget(label = "WhatsApp Channel", shape = RoundedCornerShape(14.dp))
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(channelGradient)
-                        .clickable {
-                            openUrl(context, "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                    // 2. WhatsApp Channel
+                    Box(
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(40.dp)
+                            .then(
+                                if (upFocusRequester != null) {
+                                    Modifier.focusProperties { up = upFocusRequester }
+                                } else Modifier
+                            )
+                            .tvFocusTarget(label = "WhatsApp Channel", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(channelGradient)
+                            .clickable {
+                                openUrl(context, "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "WhatsApp Channel",
-                            color = Color.White,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "WhatsApp Channel",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // 3. Updates
+                    Box(
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(40.dp)
+                            .tvFocusTarget(label = "For Updates", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF9333EA).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFF9333EA).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                openUrl(context, "https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = Color(0xFF9333EA),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "For Updates",
+                                color = Color(0xFF9333EA),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // 4. Clips
+                    Box(
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(40.dp)
+                            .tvFocusTarget(label = "For Clips", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFEC4899).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                openUrl(context, "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Movie,
+                                contentDescription = null,
+                                tint = Color(0xFFEC4899),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "For Clips",
+                                color = Color(0xFFEC4899),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Secondary 2 Buttons: Updates & Clips
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Updates
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .tvFocusTarget(label = "For Updates", shape = RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF9333EA).copy(alpha = 0.12f))
-                        .border(1.dp, Color(0xFF9333EA).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .clickable {
-                            openUrl(context, "https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")
-                        },
-                    contentAlignment = Alignment.Center
+            } else {
+                // Primary 2 Buttons: Contact Admin & WhatsApp Channel
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = null,
-                            tint = Color(0xFF9333EA),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "For Updates",
-                            color = Color(0xFF9333EA),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    // Contact Admin
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .then(
+                                if (upFocusRequester != null) {
+                                    Modifier.focusProperties { up = upFocusRequester }
+                                } else Modifier
+                            )
+                            .tvFocusTarget(label = "Contact Admin", shape = RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(adminGradient)
+                            .clickable {
+                                openWhatsAppSupport(context, content, userProfile)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QuestionAnswer,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Contact Admin",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // WhatsApp Channel
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .then(
+                                if (upFocusRequester != null) {
+                                    Modifier.focusProperties { up = upFocusRequester }
+                                } else Modifier
+                            )
+                            .tvFocusTarget(label = "WhatsApp Channel", shape = RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(channelGradient)
+                            .clickable {
+                                openUrl(context, "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "WhatsApp Channel",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
-                // Clips
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .tvFocusTarget(label = "For Clips", shape = RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFEC4899).copy(alpha = 0.12f))
-                        .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .clickable {
-                            openUrl(context, "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")
-                        },
-                    contentAlignment = Alignment.Center
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Secondary 2 Buttons: Updates & Clips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Movie,
-                            contentDescription = null,
-                            tint = Color(0xFFEC4899),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "For Clips",
-                            color = Color(0xFFEC4899),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    // Updates
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .tvFocusTarget(label = "For Updates", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF9333EA).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFF9333EA).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                openUrl(context, "https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = Color(0xFF9333EA),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "For Updates",
+                                color = Color(0xFF9333EA),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Clips
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .tvFocusTarget(label = "For Clips", shape = RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFEC4899).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFFEC4899).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                openUrl(context, "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Movie,
+                                contentDescription = null,
+                                tint = Color(0xFFEC4899),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "For Clips",
+                                color = Color(0xFFEC4899),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
