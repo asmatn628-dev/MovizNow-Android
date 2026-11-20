@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,14 +57,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
@@ -358,16 +365,33 @@ fun MediaModal(
         backdropColor = Color.Black.copy(alpha = 0.82f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 40.dp
+        val bodyScrollState = rememberScrollState()
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(isOpen) {
+            if (isOpen) {
+                kotlinx.coroutines.delay(90L)
+                runCatching { closeFocusRequester.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 24.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.92f)
+                    .widthIn(max = if (isLandscape) 860.dp else 640.dp)
+                    .fillMaxHeight(if (isLandscape) 0.96f else 0.92f)
                     .clip(RoundedCornerShape(22.dp))
                     .background(Color(0xFF09090B))
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
@@ -377,7 +401,7 @@ fun MediaModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = if (isLandscape) 10.dp else 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -392,14 +416,21 @@ fun MediaModal(
                         Text(
                             text = "Master Fetch (Media Details)",
                             color = Color.White,
-                            fontSize = 16.sp,
+                            fontSize = if (isLandscape) 15.sp else 16.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
                     IconButton(
                         onClick = animateAndDismiss,
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
+                            .focusRequester(closeFocusRequester)
+                            .tvFocusTarget(
+                                label = "Close Master Fetch",
+                                category = "BUTTON",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
                             .clip(CircleShape)
                             .background(Color(0xFF27272A))
                     ) {
@@ -419,127 +450,249 @@ fun MediaModal(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF141418))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(if (isLandscape) 10.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = imdbId,
-                            onValueChange = { imdbId = it },
-                            placeholder = { Text("TMDB or IMDb ID (tt...)", fontSize = 11.5.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF10B981),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
-                            ),
-                            modifier = Modifier.weight(1.3f)
-                        )
-                        OutlinedTextField(
-                            value = year,
-                            onValueChange = { year = it },
-                            placeholder = { Text("Year", fontSize = 11.5.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF10B981),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
-                            ),
-                            modifier = Modifier.weight(0.7f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            placeholder = { Text("Primary Title", fontSize = 11.5.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF10B981),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = secondTitle,
-                            onValueChange = { secondTitle = it },
-                            placeholder = { Text("2nd Title", fontSize = 11.5.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF10B981),
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = { triggerSearch() },
-                            enabled = !loading,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF059669),
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                    if (isLandscape) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (loading) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Fetch", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-
-                        if (fetchedData != null) {
-                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedTextField(
+                                value = imdbId,
+                                onValueChange = { imdbId = it },
+                                placeholder = { Text("TMDB / IMDb ID", fontSize = 11.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .tvFocusTarget(label = "IMDb/TMDB ID", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                            OutlinedTextField(
+                                value = year,
+                                onValueChange = { year = it },
+                                placeholder = { Text("Year", fontSize = 11.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(0.6f)
+                                    .tvFocusTarget(label = "Year", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                            OutlinedTextField(
+                                value = title,
+                                onValueChange = { title = it },
+                                placeholder = { Text("Primary Title", fontSize = 11.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .tvFocusTarget(label = "Primary Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                            OutlinedTextField(
+                                value = secondTitle,
+                                onValueChange = { secondTitle = it },
+                                placeholder = { Text("2nd Title", fontSize = 11.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusTarget(label = "2nd Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
                             Button(
-                                onClick = { handleApplyClick() },
+                                onClick = { triggerSearch() },
+                                enabled = !loading,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF0891B2),
+                                    containerColor = Color(0xFF059669),
                                     contentColor = Color.White
                                 ),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(actionBtnHeight)
+                                    .tvFocusTarget(label = "Fetch Details", category = "BUTTON", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.04f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Save,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                if (loading) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                                } else {
+                                    Icon(imageVector = Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Fetch", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            if (fetchedData != null) {
+                                Button(
+                                    onClick = { handleApplyClick() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF0891B2),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(actionBtnHeight)
+                                        .tvFocusTarget(label = "Apply Fetched Data", category = "BUTTON", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.04f)
+                                ) {
+                                    Icon(imageVector = Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Apply", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = imdbId,
+                                onValueChange = { imdbId = it },
+                                placeholder = { Text("TMDB or IMDb ID (tt...)", fontSize = 11.5.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .tvFocusTarget(label = "IMDb/TMDB ID", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                            OutlinedTextField(
+                                value = year,
+                                onValueChange = { year = it },
+                                placeholder = { Text("Year", fontSize = 11.5.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(0.7f)
+                                    .tvFocusTarget(label = "Year", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = title,
+                                onValueChange = { title = it },
+                                placeholder = { Text("Primary Title", fontSize = 11.5.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusTarget(label = "Primary Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                            OutlinedTextField(
+                                value = secondTitle,
+                                onValueChange = { secondTitle = it },
+                                placeholder = { Text("2nd Title", fontSize = 11.5.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF10B981),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusTarget(label = "2nd Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = { triggerSearch() },
+                                enabled = !loading,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF059669),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier.tvFocusTarget(label = "Fetch Details", category = "BUTTON", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.04f)
+                            ) {
+                                if (loading) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Apply", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Fetch", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+
+                            if (fetchedData != null) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = { handleApplyClick() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF0891B2),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.tvFocusTarget(label = "Apply Fetched Data", category = "BUTTON", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.04f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Save,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Apply", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
@@ -552,7 +705,8 @@ fun MediaModal(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(bodyScrollState)
+                        .remoteStepScroll(scrollState = bodyScrollState, stepDp = 180.dp)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -611,6 +765,7 @@ fun MediaModal(
                                     val active = filterType == key
                                     Box(
                                         modifier = Modifier
+                                            .tvFocusTarget(label = "Filter $label", category = "CHIP", shape = RoundedCornerShape(50), scaleOnFocus = 1.06f)
                                             .clip(RoundedCornerShape(50))
                                             .background(if (active) Color(0xFF10B981) else Color(0xFF27272A))
                                             .clickable { filterType = key }
@@ -631,6 +786,7 @@ fun MediaModal(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .tvFocusTarget(label = cand.title, category = "RESULT", shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.02f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0xFF18181B))
                                     .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
@@ -731,6 +887,7 @@ fun MediaModal(
                             // Swap Titles button
                             Box(
                                 modifier = Modifier
+                                    .tvFocusTarget(label = "Swap Titles", category = "BUTTON", shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.06f)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xFF10B981).copy(alpha = 0.14f))
                                     .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
@@ -784,14 +941,16 @@ fun MediaModal(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
+                                            .tvFocusTarget(label = "Poster Toggle", category = "CHECKBOX", shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.05f)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 selectedFields["posterUrl"] = !(selectedFields["posterUrl"] ?: false)
                                             }
-                                            .padding(top = 4.dp)
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
                                     ) {
                                         Checkbox(
                                             checked = selectedFields["posterUrl"] == true,
-                                            onCheckedChange = { selectedFields["posterUrl"] = it },
+                                            onCheckedChange = null,
                                             colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981)),
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -923,23 +1082,20 @@ fun MediaModal(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .tvFocusTarget(label = "Season ${s.seasonNumber}", category = "CHECKBOX", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable {
                                                 if (isSeasonChecked) selectedSeasons.remove(s.seasonNumber)
                                                 else selectedSeasons.add(s.seasonNumber)
-                                            },
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Checkbox(
                                                 checked = isSeasonChecked,
-                                                onCheckedChange = { checked ->
-                                                    if (checked) {
-                                                        if (!selectedSeasons.contains(s.seasonNumber)) selectedSeasons.add(s.seasonNumber)
-                                                    } else {
-                                                        selectedSeasons.remove(s.seasonNumber)
-                                                    }
-                                                },
+                                                onCheckedChange = null,
                                                 colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981)),
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -1038,6 +1194,7 @@ private fun FetchedFieldCheckboxRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(label = label, category = "CHECKBOX", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF141418))
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
@@ -1047,7 +1204,7 @@ private fun FetchedFieldCheckboxRow(
     ) {
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981)),
             modifier = Modifier.size(20.dp)
         )
@@ -1104,6 +1261,7 @@ private fun OptionToggleChip(
 ) {
     Box(
         modifier = Modifier
+            .tvFocusTarget(label = label, category = "CHIP", shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.04f)
             .clip(RoundedCornerShape(8.dp))
             .background(
                 if (checked) Color(0xFF10B981).copy(alpha = 0.16f)

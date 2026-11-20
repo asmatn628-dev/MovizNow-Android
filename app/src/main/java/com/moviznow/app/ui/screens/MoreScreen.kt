@@ -5,8 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -524,6 +527,13 @@ fun MoreScreen(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val dialogMaxWidth = if (isLandscape) 480.dp else 400.dp
+        val dialogMaxHeight = (screenHeightDp * 0.90f).dp
+        val dialogScroll = rememberScrollState()
         val selectedThemeRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(80)
@@ -532,7 +542,8 @@ fun MoreScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -542,17 +553,23 @@ fun MoreScreen(
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = dialogMaxWidth)
+                    .heightIn(max = dialogMaxHeight)
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
-                Column(modifier = Modifier.padding(22.dp)) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(dialogScroll)
+                        .remoteStepScroll(scrollState = dialogScroll, stepDp = 140.dp)
+                        .padding(if (isLandscape) 16.dp else 22.dp)
+                ) {
                     Text(
                         text = "Select Theme Mode",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(if (isLandscape) 8.dp else 12.dp))
                     AppThemeMode.values().forEach { mode ->
                         val isSelected = currentThemeMode == mode
                         val modeLabel = when (mode) {
@@ -577,7 +594,7 @@ fun MoreScreen(
                                     onChangeThemeMode(mode)
                                     showThemeDialog = false
                                 }
-                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                                .padding(vertical = if (isLandscape) 6.dp else 10.dp, horizontal = 4.dp)
                         ) {
                             RadioButton(
                                 selected = isSelected,
@@ -590,20 +607,22 @@ fun MoreScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(
                             onClick = { showThemeDialog = false },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Cancel",
-                                category = "DIALOG",
-                                actionHint = "OK • Cancel",
-                                shape = RoundedCornerShape(10.dp),
-                                scaleOnFocus = 1.05f
-                            )
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .tvFocusTarget(
+                                    label = "Cancel",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Cancel",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.05f
+                                )
                         ) { Text("Cancel") }
                     }
                 }
@@ -622,6 +641,14 @@ fun MoreScreen(
             dismissOnBackPress = !isClearingCache
         )
     ) {
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val dialogMaxWidth = if (isLandscape) 480.dp else 400.dp
+        val dialogMaxHeight = (screenHeightDp * 0.90f).dp
+        val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 42.dp
+        val dialogScroll = rememberScrollState()
         val clearBtnRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(80)
@@ -630,7 +657,8 @@ fun MoreScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -640,23 +668,27 @@ fun MoreScreen(
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = dialogMaxWidth)
+                    .heightIn(max = dialogMaxHeight)
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier
+                        .verticalScroll(dialogScroll)
+                        .remoteStepScroll(scrollState = dialogScroll, stepDp = 140.dp)
+                        .padding(if (isLandscape) 16.dp else 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.CleaningServices,
                         contentDescription = null,
                         tint = Emerald500,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(if (isLandscape) 26.dp else 30.dp)
                     )
                     Text(
                         text = "Clear Cached Media?",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -665,26 +697,30 @@ fun MoreScreen(
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(
+                        OutlinedButton(
                             onClick = { showClearCacheDialog = false },
                             enabled = !isClearingCache,
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Cancel",
-                                category = "DIALOG",
-                                actionHint = "OK • Cancel",
-                                shape = RoundedCornerShape(10.dp),
-                                scaleOnFocus = 1.05f
-                            )
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(actionBtnHeight)
+                                .then(if (isLandscape) Modifier.weight(1f) else Modifier)
+                                .tvFocusTarget(
+                                    label = "Cancel",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Cancel",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.04f
+                                )
                         ) {
-                            Text("Cancel")
+                            Text("Cancel", fontWeight = FontWeight.Bold)
                         }
-                        Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = {
                                 isClearingCache = true
@@ -704,14 +740,17 @@ fun MoreScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             modifier = Modifier
+                                .height(actionBtnHeight)
+                                .then(if (isLandscape) Modifier.weight(1f) else Modifier)
                                 .focusRequester(clearBtnRequester)
                                 .tvFocusTarget(
                                     label = "Clear Storage",
                                     category = "DIALOG",
                                     actionHint = "OK • Clear",
                                     shape = RoundedCornerShape(10.dp),
-                                    scaleOnFocus = 1.05f
+                                    scaleOnFocus = 1.04f
                                 )
                         ) {
                             if (isClearingCache) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -53,12 +54,17 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.repository.TmdbItemExtraDetails
 import com.moviznow.app.data.repository.TmdbRepository
 import com.moviznow.app.data.repository.TmdbUpcomingItem
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import com.moviznow.app.ui.components.buildPosterImageRequest
 import com.moviznow.app.ui.components.details.OttBadge
 import com.moviznow.app.ui.components.details.PosterLightboxModal
 import com.moviznow.app.ui.components.details.TrailerVideoPopupModal
 import com.moviznow.app.ui.components.getQualityPillColors
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -752,12 +758,21 @@ fun ComingSoonSection(
         style = ModalAnimationStyle.FULLSCREEN,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val closeViewAllRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { closeViewAllRequester.requestFocus() } catch (_: Exception) {}
+        }
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp)
+                .safeDrawingPadding()
+                .padding(if (isLandscape) 8.dp else 12.dp)
                 .clickable(enabled = false) {},
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
@@ -766,7 +781,7 @@ fun ComingSoonSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = if (isLandscape) 10.dp else 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -802,6 +817,7 @@ fun ComingSoonSection(
                             onClick = { isViewAllOpen = false },
                             modifier = Modifier
                                 .size(34.dp)
+                                .focusRequester(closeViewAllRequester)
                                 .tvFocusTarget(
                                     label = "Close View All",
                                     category = "BUTTON",
@@ -892,12 +908,15 @@ fun ComingSoonSection(
                         }
                     } else {
                         val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
+                        val viewAllGridState = rememberLazyGridState()
                         LazyVerticalGrid(
+                            state = viewAllGridState,
                             columns = GridCells.Fixed(responsiveLayout.columnsPerRow),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .weight(1f),
-                            contentPadding = PaddingValues(16.dp),
+                                .weight(1f)
+                                .remoteStepScroll(viewAllGridState),
+                            contentPadding = PaddingValues(if (isLandscape) 12.dp else 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -953,12 +972,34 @@ fun ComingSoonSection(
                 findCatalogMatch(currentSelected)?.takeIf { !isContentHdPrint(it) }
             }
 
+            val configuration = LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+            val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 44.dp
+            val galleryCardHeight = if (isLandscape) (screenHeightDp * 0.42f).coerceIn(140f, 195f).dp else 290.dp
+            val galleryCardWidth = if (isLandscape) (galleryCardHeight * 0.67f) else 195.dp
+            val detailsScrollState = rememberScrollState()
+            val detailsCloseRequester = remember { FocusRequester() }
+            LaunchedEffect(currentSelected.id) {
+                delay(80)
+                try { detailsCloseRequester.requestFocus() } catch (_: Exception) {}
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(if (isLandscape) 8.dp else 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth(0.95f)
-                    .fillMaxHeight(0.88f)
+                    .fillMaxWidth(if (isLandscape) 0.94f else 0.95f)
+                    .widthIn(max = if (isLandscape) 820.dp else 560.dp)
+                    .fillMaxHeight(if (isLandscape) 0.94f else 0.88f)
                     .clickable(enabled = false) {},
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 tonalElevation = 8.dp
@@ -967,7 +1008,8 @@ fun ComingSoonSection(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(detailsScrollState)
+                            .remoteStepScroll(detailsScrollState, focusRequester = detailsCloseRequester)
                     ) {
                         // Top Full-Size Portrait Gallery Carousel (Click any image to open Full-Screen Lightbox)
                         if (galleryList.isNotEmpty()) {
@@ -975,7 +1017,7 @@ fun ComingSoonSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(Color(0xFF09090B))
-                                    .padding(vertical = 14.dp)
+                                    .padding(vertical = if (isLandscape) 10.dp else 14.dp)
                             ) {
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -985,8 +1027,8 @@ fun ComingSoonSection(
                                     itemsIndexed(galleryList) { index, imgUrl ->
                                         Box(
                                             modifier = Modifier
-                                                .height(290.dp)
-                                                .width(195.dp)
+                                                .height(galleryCardHeight)
+                                                .width(galleryCardWidth)
                                                 .tvFocusTarget(
                                                     label = "${currentSelected.title} Poster ${index + 1}",
                                                     category = "GALLERY",
@@ -1260,7 +1302,7 @@ fun ComingSoonSection(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(actionBtnHeight)
                                         .tvFocusTarget(
                                             label = "Watch Trailer",
                                             category = "ACTION",
@@ -1302,7 +1344,7 @@ fun ComingSoonSection(
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                         modifier = Modifier
-                                            .height(44.dp)
+                                            .height(actionBtnHeight)
                                             .tvFocusTarget(
                                                 label = "Gallery (${galleryList.size})",
                                                 category = "GALLERY",
@@ -1351,6 +1393,7 @@ fun ComingSoonSection(
                             .align(Alignment.TopEnd)
                             .padding(12.dp)
                             .size(36.dp)
+                            .focusRequester(detailsCloseRequester)
                             .tvFocusTarget(
                                 label = "Close Details",
                                 category = "BUTTON",
@@ -1369,6 +1412,7 @@ fun ComingSoonSection(
                         )
                     }
                 }
+            }
             }
         }
     }

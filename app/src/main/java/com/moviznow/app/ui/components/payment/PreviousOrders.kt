@@ -7,8 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -16,7 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -28,8 +33,10 @@ import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
+import kotlinx.coroutines.delay
 
 @Composable
 fun PreviousOrders(
@@ -341,35 +348,52 @@ fun PreviousOrders(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+        val btnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+        val cancelScrollState = rememberScrollState()
+        val keepBtnRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { keepBtnRequester.requestFocus() } catch (_: Exception) {}
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+                .safeDrawingPadding()
+                .padding(if (isLandscape) 12.dp else 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = if (isLandscape) 460.dp else 400.dp)
+                    .heightIn(max = (screenHeightDp * 0.88f).dp)
                     .clickable(enabled = false) {}
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .verticalScroll(cancelScrollState)
+                        .remoteStepScroll(cancelScrollState, focusRequester = keepBtnRequester)
+                        .padding(if (isLandscape) 16.dp else 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp)
                 ) {
                     Text(
                         text = "Cancel Order",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Are you sure you want to cancel this pending order?",
-                        fontSize = 14.sp,
+                        fontSize = if (isLandscape) 13.sp else 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
@@ -379,12 +403,15 @@ fun PreviousOrders(
                     ) {
                         TextButton(
                             onClick = { orderToCancel = null },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Keep Order",
-                                category = "BUTTON",
-                                actionHint = "OK • Keep",
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                            modifier = Modifier
+                                .heightIn(min = btnHeight)
+                                .focusRequester(keepBtnRequester)
+                                .tvFocusTarget(
+                                    label = "Keep Order",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Keep",
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                         ) {
                             Text("Keep Order")
                         }
@@ -395,12 +422,14 @@ fun PreviousOrders(
                                 orderToCancel = null
                                 if (id != null) onCancelOrder(id)
                             },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Confirm Cancel Order",
-                                category = "BUTTON",
-                                actionHint = "OK • Cancel Order",
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                            modifier = Modifier
+                                .heightIn(min = btnHeight)
+                                .tvFocusTarget(
+                                    label = "Confirm Cancel Order",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Cancel Order",
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                         ) {
                             Text("Cancel Order", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                         }

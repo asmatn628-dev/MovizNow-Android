@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,9 +22,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
@@ -34,12 +37,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.model.ContentItem
-import com.moviznow.app.data.model.EpisodeItem
-import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,19 +89,16 @@ fun TelegramDownloadModal(
         coroutineScope.launch {
             resolvingLinkId = id
             try {
-                // If link is already tg:// or t.me, open directly
                 if (link.url.startsWith("tg://") || link.url.contains("t.me/")) {
                     openTelegramOrBrowser(link.url)
                     resolvingLinkId = null
                     return@launch
                 }
 
-                // Resolve Hubcloud stream/download link
                 val extraction = HubcloudExtractor.extract(link.url)
                 val targetUrl = extraction.directUrl ?: link.url
                 openTelegramOrBrowser(targetUrl)
             } catch (e: Exception) {
-                // Fallback to original url
                 openTelegramOrBrowser(link.url)
             } finally {
                 resolvingLinkId = null
@@ -115,25 +114,41 @@ fun TelegramDownloadModal(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
         val closeBtnRequester = remember { FocusRequester() }
+        val firstActionRequester = remember { FocusRequester() }
+        val listState = rememberLazyListState()
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+        val screenWidthDp = configuration.screenWidthDp.coerceAtLeast(320)
+
+        val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.88f).coerceIn(520f, 680f).dp else 520.dp
+        val modalMaxHeight = if (isLandscape) (screenHeightDp * 0.90f).dp else (screenHeightDp * 0.86f).coerceAtMost(620f).dp
+        val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.098f).coerceIn(36f, 40f).dp else 42.dp
+
         LaunchedEffect(Unit) {
             delay(80)
-            try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
+            if (runCatching { firstActionRequester.requestFocus() }.isFailure) {
+                runCatching { closeBtnRequester.requestFocus() }
+            }
         }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
                 color = Color(0xFF18181B),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
                 shadowElevation = 24.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
-                    .heightIn(max = 620.dp)
+                    .widthIn(max = modalMaxWidth)
+                    .heightIn(max = modalMaxHeight)
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -144,29 +159,32 @@ fun TelegramDownloadModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Color(0xFF09090B))
-                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                            .padding(horizontal = if (isLandscape) 16.dp else 18.dp, vertical = if (isLandscape) 10.dp else 14.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color(0xFF24A1DE).copy(alpha = 0.15f),
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(if (isLandscape) 34.dp else 38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Download,
                                         contentDescription = null,
                                         tint = Color(0xFF24A1DE),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = t("Telegram Download"),
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 16.sp,
+                                    fontSize = if (isLandscape) 15.sp else 16.sp,
                                     color = Color.White
                                 )
                                 Text(
@@ -182,7 +200,7 @@ fun TelegramDownloadModal(
                         IconButton(
                             onClick = animateAndDismiss,
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .focusRequester(closeBtnRequester)
                                 .tvFocusTarget(
                                     label = "Close Telegram Download",
@@ -205,10 +223,15 @@ fun TelegramDownloadModal(
 
                     // Links Content
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.weight(1f)
+                        state = listState,
+                        contentPadding = PaddingValues(if (isLandscape) 12.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .remoteStepScroll(listState = listState, stepDp = 180.dp)
                     ) {
+                        var assignedInitialFocus = false
+
                         // Movie Links
                         if (activeContent.type == "movie") {
                             val validMovieLinks = activeContent.movieLinks.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
@@ -224,10 +247,15 @@ fun TelegramDownloadModal(
                                 }
                                 itemsIndexed(validMovieLinks) { idx, link ->
                                     val id = "movie_$idx"
+                                    val useInitialRequester = idx == 0 && !assignedInitialFocus
+                                    if (useInitialRequester) assignedInitialFocus = true
                                     TelegramLinkCard(
                                         title = link.name.ifEmpty { "Download Link #${idx + 1}" },
                                         sizeStr = if (link.size.isNotEmpty()) "${link.size} ${link.unit}" else "",
                                         isResolving = resolvingLinkId == id,
+                                        isLandscape = isLandscape,
+                                        buttonHeight = actionBtnHeight,
+                                        buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
                                         onDownloadClick = { handleResolveAndDownload(id, link) },
                                         buttonText = t("Download via Telegram")
                                     )
@@ -269,24 +297,29 @@ fun TelegramDownloadModal(
                                             shape = RoundedCornerShape(12.dp),
                                             color = Color(0xFF27272A).copy(alpha = 0.4f),
                                             border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF3F3F46)),
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                         ) {
-                                            Column(modifier = Modifier.padding(12.dp)) {
+                                            Column(modifier = Modifier.padding(if (isLandscape) 10.dp else 12.dp)) {
                                                 Text(
                                                     text = "Ep ${episode.episodeNumber} - ${episode.title}",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color.White
                                                 )
-                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Spacer(modifier = Modifier.height(6.dp))
                                                 val epLinks = episode.links.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
                                                 if (epLinks.isNotEmpty()) {
                                                     epLinks.forEachIndexed { lIdx, l ->
                                                         val id = "se_${season.seasonNumber}_${episode.episodeNumber}_$lIdx"
+                                                        val useInitialRequester = sIdx == 0 && eIdx == 0 && lIdx == 0 && !assignedInitialFocus
+                                                        if (useInitialRequester) assignedInitialFocus = true
                                                         TelegramLinkCard(
                                                             title = l.name.ifEmpty { "Episode Link" },
                                                             sizeStr = if (l.size.isNotEmpty()) "${l.size} ${l.unit}" else "",
                                                             isResolving = resolvingLinkId == id,
+                                                            isLandscape = isLandscape,
+                                                            buttonHeight = actionBtnHeight,
+                                                            buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
                                                             onDownloadClick = { handleResolveAndDownload(id, l) },
                                                             buttonText = t("Download via Telegram")
                                                         )
@@ -313,6 +346,9 @@ private fun TelegramLinkCard(
     title: String,
     sizeStr: String,
     isResolving: Boolean,
+    isLandscape: Boolean,
+    buttonHeight: Dp,
+    buttonModifier: Modifier = Modifier,
     onDownloadClick: () -> Unit,
     buttonText: String
 ) {
@@ -322,66 +358,139 @@ private fun TelegramLinkCard(
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3F3F46)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        if (isLandscape) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (sizeStr.isNotEmpty()) {
-                    Text(
-                        text = sizeStr,
-                        fontSize = 11.sp,
-                        color = Color(0xFFA1A1AA),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Button(
-                onClick = onDownloadClick,
-                enabled = !isResolving,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .tvFocusTarget(
-                        label = "$buttonText ($title)",
-                        category = "DOWNLOAD",
-                        actionHint = "OK • Download",
-                        shape = RoundedCornerShape(10.dp),
-                        scaleOnFocus = 1.03f
-                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (isResolving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        strokeWidth = 2.dp
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Resolving...", fontSize = 12.sp, color = Color.White)
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = Color.White
+                    if (sizeStr.isNotEmpty()) {
+                        Text(
+                            text = sizeStr,
+                            fontSize = 11.sp,
+                            color = Color(0xFFA1A1AA),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onDownloadClick,
+                    enabled = !isResolving,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = buttonModifier
+                        .widthIn(min = 160.dp, max = 220.dp)
+                        .height(buttonHeight)
+                        .tvFocusTarget(
+                            label = "$buttonText ($title)",
+                            category = "DOWNLOAD",
+                            actionHint = "OK • Download",
+                            shape = RoundedCornerShape(10.dp),
+                            scaleOnFocus = 1.03f
+                        )
+                ) {
+                    if (isResolving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = "Resolving...", fontSize = 11.5.sp, color = Color.White, maxLines = 1)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = buttonText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = buttonText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (sizeStr.isNotEmpty()) {
+                        Text(
+                            text = sizeStr,
+                            fontSize = 11.sp,
+                            color = Color(0xFFA1A1AA),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Button(
+                    onClick = onDownloadClick,
+                    enabled = !isResolving,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
+                    modifier = buttonModifier
+                        .fillMaxWidth()
+                        .height(buttonHeight)
+                        .tvFocusTarget(
+                            label = "$buttonText ($title)",
+                            category = "DOWNLOAD",
+                            actionHint = "OK • Download",
+                            shape = RoundedCornerShape(10.dp),
+                            scaleOnFocus = 1.03f
+                        )
+                ) {
+                    if (isResolving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "Resolving...", fontSize = 12.sp, color = Color.White)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = buttonText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
                 }
             }
         }

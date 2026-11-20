@@ -20,7 +20,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,8 +101,21 @@ fun CollectionModal(
         properties = DialogProperties(usePlatformDefaultWidth = false),
         dismissOnBackdropClick = false
     ) { animateAndDismiss ->
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(collection) {
+            if (collection != null) {
+                kotlinx.coroutines.delay(90L)
+                runCatching { closeFocusRequester.requestFocus() }
+            }
+        }
+
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
             color = MaterialTheme.colorScheme.background
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -115,7 +131,7 @@ fun CollectionModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -261,7 +277,8 @@ fun CollectionModal(
                         IconButton(
                             onClick = animateAndDismiss,
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
+                                .focusRequester(closeFocusRequester)
                                 .tvFocusTarget(
                                     label = "Close Collection",
                                     category = "BUTTON",

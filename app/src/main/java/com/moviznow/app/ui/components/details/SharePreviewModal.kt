@@ -69,9 +69,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
@@ -300,9 +303,13 @@ fun SharePreviewModal(
         val previewPosterWidth = if (isLandscape) (screenHeightDp * 0.22f).coerceIn(72f, 114f).dp else 118.dp
         val galleryMaxHeight = if (isLandscape) (screenHeightDp * 0.42f).coerceIn(130f, 220f).dp else 280.dp
 
+        val footerBtnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 48.dp
+        val bodyScrollState = rememberScrollState()
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .safeDrawingPadding()
                 .padding(if (isLandscape) 8.dp else 14.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -314,6 +321,7 @@ fun SharePreviewModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = if (isLandscape) 640.dp else 520.dp)
+                    .heightIn(max = (screenHeightDp * 0.92f).dp)
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(
@@ -424,8 +432,14 @@ fun SharePreviewModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .weight(1f, fill = false)
+                            .verticalScroll(bodyScrollState)
+                            .remoteStepScroll(bodyScrollState, focusRequester = primaryShareRequester)
+                            .padding(
+                                horizontal = if (isLandscape) 14.dp else 16.dp,
+                                vertical = if (isLandscape) 10.dp else 14.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 9.dp else 12.dp)
                     ) {
                         if (showTmdbGallery) {
                             // Poster Gallery Sub-View
@@ -526,13 +540,16 @@ fun SharePreviewModal(
                                         }
                                     }
                                 } else if (tmdbPosters.isNotEmpty()) {
+                                    val galleryGridState = rememberLazyGridState()
                                     LazyVerticalGrid(
+                                        state = galleryGridState,
                                         columns = GridCells.Fixed(if (isLandscape) 5 else 3),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(max = galleryMaxHeight)
+                                            .remoteStepScroll(galleryGridState)
                                     ) {
                                         items(tmdbPosters) { imgUrl ->
                                             val isSelected = activePosterUrl == imgUrl
@@ -766,10 +783,12 @@ fun SharePreviewModal(
                                         .clickable { handleCopy() }
                                         .padding(12.dp)
                                 ) {
+                                    val previewTextScrollState = rememberScrollState()
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
+                                            .verticalScroll(previewTextScrollState)
+                                            .remoteStepScroll(previewTextScrollState)
                                     ) {
                                         Text(
                                             text = cleanShareText,
@@ -833,7 +852,7 @@ fun SharePreviewModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Color(0xFF121215))
-                            .padding(14.dp)
+                            .padding(if (isLandscape) 10.dp else 14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -843,7 +862,7 @@ fun SharePreviewModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(footerBtnHeight)
                                     .tvFocusTarget(
                                         label = "Share Text",
                                         category = "BUTTON",
@@ -890,7 +909,7 @@ fun SharePreviewModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(footerBtnHeight)
                                     .focusRequester(primaryShareRequester)
                                     .tvFocusTarget(
                                         label = "Share Both",

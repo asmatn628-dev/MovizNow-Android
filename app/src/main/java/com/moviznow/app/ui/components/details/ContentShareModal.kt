@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -49,7 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
@@ -319,22 +331,49 @@ fun ContentShareModal(
         backdropColor = Color.Black.copy(alpha = 0.85f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.84f).coerceIn(520f, 660f).dp else 480.dp
+        val modalMaxHeight = (screenHeightDp * 0.90f).dp
+        val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+        val outerScrollState = rememberScrollState()
+        val seasonsListState = rememberLazyListState()
+        val previewListState = rememberLazyListState()
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(visible) {
+            if (visible) {
+                kotlinx.coroutines.delay(90L)
+                runCatching { closeFocusRequester.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
+                    .widthIn(max = modalMaxWidth)
+                    .heightIn(max = modalMaxHeight)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF18181B))
                     .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(24.dp))
                     .clickable(enabled = false) {}
-                    .padding(20.dp)
+                    .padding(if (isLandscape) 16.dp else 20.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(outerScrollState)
+                        .remoteStepScroll(scrollState = outerScrollState, stepDp = 160.dp)
+                ) {
                     // Title Bar
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -348,12 +387,20 @@ fun ContentShareModal(
                                         if (shareResultText.isNotBlank()) shareResultText = ""
                                         else showSeasonSelector = false
                                     },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .tvFocusTarget(
+                                            label = "Back",
+                                            category = "BUTTON",
+                                            shape = CircleShape,
+                                            scaleOnFocus = 1.12f
+                                        )
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = "Back",
-                                        tint = Color.White
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -365,14 +412,24 @@ fun ContentShareModal(
                                     else -> "Share Content with Links"
                                 },
                                 color = Color.White,
-                                fontSize = 16.sp,
+                                fontSize = if (isLandscape) 15.sp else 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
 
                         IconButton(
                             onClick = animateAndDismiss,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(32.dp)
+                                .focusRequester(closeFocusRequester)
+                                .tvFocusTarget(
+                                    label = "Close Share Modal",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -383,14 +440,14 @@ fun ContentShareModal(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 14.dp))
 
                     if (isExtracting) {
                         // Extraction Progress Spinner
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 40.dp),
+                                .padding(vertical = if (isLandscape) 24.dp else 40.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
@@ -412,13 +469,15 @@ fun ContentShareModal(
                             text = "Select which seasons of \"${content.title}\" to include:",
                             color = Color(0xFFA1A1AA),
                             fontSize = 12.5.sp,
-                            modifier = Modifier.padding(bottom = 10.dp)
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
 
                         LazyColumn(
+                            state = seasonsListState,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(200.dp),
+                                .height(if (isLandscape) 130.dp else 200.dp)
+                                .remoteStepScroll(listState = seasonsListState, stepDp = 120.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             item {
@@ -426,6 +485,12 @@ fun ContentShareModal(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .tvFocusTarget(
+                                            label = "All Seasons",
+                                            category = "CHECKBOX",
+                                            shape = RoundedCornerShape(10.dp),
+                                            scaleOnFocus = 1.02f
+                                        )
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Color.White.copy(alpha = 0.05f))
                                         .clickable {
@@ -440,12 +505,7 @@ fun ContentShareModal(
                                 ) {
                                     Checkbox(
                                         checked = allSelected,
-                                        onCheckedChange = { chk ->
-                                            if (chk) {
-                                                selectedSeasonNumbers.clear()
-                                                selectedSeasonNumbers.addAll(allSeasons.map { it.seasonNumber })
-                                            } else selectedSeasonNumbers.clear()
-                                        },
+                                        onCheckedChange = null,
                                         colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981))
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -458,6 +518,12 @@ fun ContentShareModal(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .tvFocusTarget(
+                                            label = "Season ${season.seasonNumber}",
+                                            category = "CHECKBOX",
+                                            shape = RoundedCornerShape(10.dp),
+                                            scaleOnFocus = 1.02f
+                                        )
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Color.White.copy(alpha = 0.04f))
                                         .clickable {
@@ -469,10 +535,7 @@ fun ContentShareModal(
                                 ) {
                                     Checkbox(
                                         checked = isChecked,
-                                        onCheckedChange = { chk ->
-                                            if (chk) selectedSeasonNumbers.add(season.seasonNumber)
-                                            else selectedSeasonNumbers.remove(season.seasonNumber)
-                                        },
+                                        onCheckedChange = null,
                                         colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981))
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -481,7 +544,7 @@ fun ContentShareModal(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         Button(
                             onClick = {
@@ -489,7 +552,15 @@ fun ContentShareModal(
                                 startExtractionAndShare(selectedMode ?: "standard", selectedSeasonNumbers.toList())
                             },
                             enabled = selectedSeasonNumbers.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(actionBtnHeight)
+                                .tvFocusTarget(
+                                    label = "Extract & Share",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                ),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF10B981),
                                 contentColor = Color.Black
@@ -512,13 +583,18 @@ fun ContentShareModal(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(220.dp)
+                                .height(if (isLandscape) 140.dp else 220.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.White.copy(alpha = 0.04f))
                                 .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
                                 .padding(10.dp)
                         ) {
-                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = previewListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .remoteStepScroll(listState = previewListState, stepDp = 120.dp, isReadingPage = true)
+                            ) {
                                 item {
                                     Text(
                                         text = shareResultText,
@@ -530,7 +606,7 @@ fun ContentShareModal(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 14.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -540,7 +616,13 @@ fun ContentShareModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(44.dp)
+                                    .height(actionBtnHeight)
+                                    .tvFocusTarget(
+                                        label = "Copy Text",
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color.White.copy(alpha = 0.08f))
                                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
@@ -567,7 +649,13 @@ fun ContentShareModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(44.dp)
+                                    .height(actionBtnHeight)
+                                    .tvFocusTarget(
+                                        label = "Share Now",
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFF10B981))
                                     .clickable {
@@ -576,8 +664,8 @@ fun ContentShareModal(
                                             putExtra(Intent.EXTRA_SUBJECT, content.title)
                                             putExtra(Intent.EXTRA_TEXT, shareResultText)
                                         }
-                                         context.startActivity(Intent.createChooser(sendIntent, "Share with"))
-                                         animateAndDismiss()
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share with"))
+                                        animateAndDismiss()
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -599,26 +687,30 @@ fun ContentShareModal(
                             text = "Choose how you'd like to share \"${content.title}\":",
                             color = Color(0xFFA1A1AA),
                             fontSize = 13.sp,
-                            modifier = Modifier.padding(bottom = 12.dp)
+                            modifier = Modifier.padding(bottom = if (isLandscape) 10.dp else 12.dp)
                         )
 
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            // Option 1: Standard Content & Download Links
+                        val directOption: @Composable (Modifier) -> Unit = { cardMod ->
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
+                                modifier = cardMod
+                                    .tvFocusTarget(
+                                        label = "Share with Direct Links",
+                                        category = "OPTION",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.025f
+                                    )
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color.White.copy(alpha = 0.05f))
                                     .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                                     .clickable { onModeSelected("standard") }
-                                    .padding(14.dp)
+                                    .padding(if (isLandscape) 12.dp else 14.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.Share,
                                         contentDescription = null,
                                         tint = Color(0xFF10B981),
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
@@ -626,33 +718,39 @@ fun ContentShareModal(
                                             text = "Share with Direct Links",
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
+                                            fontSize = 13.5.sp
                                         )
                                         Text(
                                             text = "Includes title, specs, runtime, poster link & extracted downloads.",
                                             color = Color(0xFFA1A1AA),
-                                            fontSize = 11.5.sp
+                                            fontSize = 11.sp
                                         )
                                     }
                                 }
                             }
+                        }
 
-                            // Option 2: WhatsApp Formatted Share
+                        val whatsappOption: @Composable (Modifier) -> Unit = { cardMod ->
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
+                                modifier = cardMod
+                                    .tvFocusTarget(
+                                        label = "WhatsApp Formatted Share",
+                                        category = "OPTION",
+                                        shape = RoundedCornerShape(14.dp),
+                                        scaleOnFocus = 1.025f
+                                    )
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0xFF25D366).copy(alpha = 0.12f))
                                     .border(1.dp, Color(0xFF25D366).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
                                     .clickable { onModeSelected("whatsapp") }
-                                    .padding(14.dp)
+                                    .padding(if (isLandscape) 12.dp else 14.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.Share,
                                         contentDescription = null,
                                         tint = Color(0xFF25D366),
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
@@ -660,15 +758,30 @@ fun ContentShareModal(
                                             text = "WhatsApp Formatted Share",
                                             color = Color(0xFF25D366),
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
+                                            fontSize = 13.5.sp
                                         )
                                         Text(
                                             text = "Formatted with bold markers, emojis, episode list & WhatsApp contact.",
                                             color = Color(0xFFA1A1AA),
-                                            fontSize = 11.5.sp
+                                            fontSize = 11.sp
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        if (isLandscape) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                directOption(Modifier.weight(1f))
+                                whatsappOption(Modifier.weight(1f))
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                directOption(Modifier.fillMaxWidth())
+                                whatsappOption(Modifier.fillMaxWidth())
                             }
                         }
                     }

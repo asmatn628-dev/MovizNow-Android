@@ -5,8 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -14,8 +16,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -106,6 +111,17 @@ fun MembershipReminderBanner(
                 color = Color(0xFFF59E0B),
                 shadowElevation = 10.dp,
                 modifier = Modifier
+                    .tvFocusTarget(
+                        label = when {
+                            isTrialExpired -> t("Trial Expired - Renew")
+                            isMembershipExpired -> t("Membership Expired - Renew")
+                            isPending -> t("Activate Membership")
+                            else -> t("Buy Membership")
+                        },
+                        category = "BUTTON",
+                        shape = CircleShape,
+                        scaleOnFocus = 1.06f
+                    )
                     .clip(CircleShape)
                     .clickable { isPopupOpen = true }
             ) {
@@ -154,22 +170,46 @@ fun MembershipReminderBanner(
         backdropColor = Color.Black.copy(alpha = 0.85f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.86f).coerceIn(520f, 660f).dp else 480.dp
+        val modalMaxHeight = (screenHeightDp * 0.90f).dp
+        val scrollState = rememberScrollState()
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(isPopupOpen) {
+            if (isPopupOpen) {
+                delay(90L)
+                runCatching { closeFocusRequester.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(if (isLandscape) 22.dp else 28.dp),
                 color = Color(0xFF09090B),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
                 shadowElevation = 24.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 480.dp)
+                    .widthIn(max = modalMaxWidth)
+                    .heightIn(max = modalMaxHeight)
                     .clickable(enabled = false) {}
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .remoteStepScroll(scrollState = scrollState, stepDp = 160.dp)
+                ) {
                     Box {
                         // Ambient Header Glow
                         val glowGradient = when {
@@ -180,7 +220,7 @@ fun MembershipReminderBanner(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(120.dp)
+                                .height(if (isLandscape) 90.dp else 120.dp)
                                 .background(Brush.verticalGradient(glowGradient))
                         )
 
@@ -193,7 +233,14 @@ fun MembershipReminderBanner(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(12.dp)
-                                .size(32.dp)
+                                .size(34.dp)
+                                .focusRequester(closeFocusRequester)
+                                .tvFocusTarget(
+                                    label = t("Close"),
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
                                 .background(Color(0xFF18181B).copy(alpha = 0.8f), CircleShape)
                         ) {
                             Icon(
@@ -208,7 +255,7 @@ fun MembershipReminderBanner(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 20.dp)
+                                .padding(horizontal = 16.dp, vertical = if (isLandscape) 14.dp else 20.dp)
                         ) {
                             // Icon
                             val iconColor = when {
@@ -220,7 +267,7 @@ fun MembershipReminderBanner(
                                 shape = RoundedCornerShape(16.dp),
                                 color = iconColor.copy(alpha = 0.15f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, iconColor.copy(alpha = 0.35f)),
-                                modifier = Modifier.size(54.dp)
+                                modifier = Modifier.size(if (isLandscape) 44.dp else 54.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -231,12 +278,12 @@ fun MembershipReminderBanner(
                                         },
                                         contentDescription = null,
                                         tint = iconColor,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(if (isLandscape) 22.dp else 26.dp)
                                     )
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 10.dp))
 
                             // Badge
                             Surface(
@@ -258,7 +305,7 @@ fun MembershipReminderBanner(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 10.dp))
 
                             Text(
                                 text = when {
@@ -266,14 +313,14 @@ fun MembershipReminderBanner(
                                     isPending -> t("Activate your account with a VIP or Basic pass")
                                     else -> t("Get a Membership Pass to unlock movies & series")
                                 },
-                                fontSize = 16.sp,
+                                fontSize = if (isLandscape) 15.sp else 16.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color.White,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 21.sp
+                                lineHeight = if (isLandscape) 19.sp else 21.sp
                             )
 
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
 
                             Text(
                                 text = when {
@@ -284,10 +331,10 @@ fun MembershipReminderBanner(
                                 fontSize = 11.sp,
                                 color = Color(0xFFA1A1AA),
                                 textAlign = TextAlign.Center,
-                                lineHeight = 16.sp
+                                lineHeight = 15.sp
                             )
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 16.dp))
 
                             // Tier Switcher Tabs (VIP vs Basic)
                             Surface(
@@ -296,11 +343,17 @@ fun MembershipReminderBanner(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
                                 modifier = Modifier.wrapContentSize()
                             ) {
-                                Row(modifier = Modifier.padding(3.dp)) {
+                                Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Surface(
                                         shape = RoundedCornerShape(11.dp),
                                         color = if (selectedTier == "vip") Color(0xFFF59E0B) else Color.Transparent,
                                         modifier = Modifier
+                                            .tvFocusTarget(
+                                                label = "VIP Plans",
+                                                category = "TAB",
+                                                shape = RoundedCornerShape(11.dp),
+                                                scaleOnFocus = 1.05f
+                                            )
                                             .clip(RoundedCornerShape(11.dp))
                                             .clickable { selectedTier = "vip" }
                                     ) {
@@ -328,6 +381,12 @@ fun MembershipReminderBanner(
                                         shape = RoundedCornerShape(11.dp),
                                         color = if (selectedTier == "basic") Emerald500 else Color.Transparent,
                                         modifier = Modifier
+                                            .tvFocusTarget(
+                                                label = "Basic Plans",
+                                                category = "TAB",
+                                                shape = RoundedCornerShape(11.dp),
+                                                scaleOnFocus = 1.05f
+                                            )
                                             .clip(RoundedCornerShape(11.dp))
                                             .clickable { selectedTier = "basic" }
                                     ) {
@@ -353,7 +412,7 @@ fun MembershipReminderBanner(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 16.dp))
 
                             // 3 Plans Grid
                             Row(
@@ -374,7 +433,7 @@ fun MembershipReminderBanner(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(18.dp))
+                            Spacer(modifier = Modifier.height(if (isLandscape) 12.dp else 18.dp))
 
                             // Footer Buttons
                             Row(
@@ -385,12 +444,18 @@ fun MembershipReminderBanner(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
+                                        .tvFocusTarget(
+                                            label = t("View All Plans & Benefits"),
+                                            category = "BUTTON",
+                                            shape = RoundedCornerShape(8.dp),
+                                            scaleOnFocus = 1.05f
+                                        )
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable {
                                             isPopupOpen = false
                                             onNavigateToMembership()
                                         }
-                                        .padding(vertical = 4.dp, horizontal = 6.dp)
+                                        .padding(vertical = 6.dp, horizontal = 8.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.WorkspacePremium,
@@ -418,11 +483,18 @@ fun MembershipReminderBanner(
                                     fontSize = 11.sp,
                                     color = Color(0xFF71717A),
                                     modifier = Modifier
+                                        .tvFocusTarget(
+                                            label = t("Maybe Later"),
+                                            category = "BUTTON",
+                                            shape = RoundedCornerShape(8.dp),
+                                            scaleOnFocus = 1.08f
+                                        )
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable {
                                             isPopupOpen = false
                                             hasDismissedInSession = true
                                         }
-                                        .padding(4.dp)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -431,6 +503,7 @@ fun MembershipReminderBanner(
             }
         }
     }
+}
 
 @Composable
 private fun PlanCardItem(
@@ -451,6 +524,13 @@ private fun PlanCardItem(
         color = Color(0xFF18181B),
         border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
         modifier = modifier
+            .tvFocusTarget(
+                label = "${plan.durationLabel} - ${formatPkrPrice(plan.price)}",
+                category = "CARD",
+                actionHint = "OK • Select",
+                shape = RoundedCornerShape(16.dp),
+                scaleOnFocus = 1.04f
+            )
             .clip(RoundedCornerShape(16.dp))
             .clickable { onSelect() }
     ) {

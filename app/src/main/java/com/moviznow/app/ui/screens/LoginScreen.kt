@@ -12,10 +12,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -23,8 +25,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -1222,23 +1227,41 @@ fun LoginScreen(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+        val btnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 44.dp
+        val modalScrollState = rememberScrollState()
+        val waBtnRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { waBtnRequester.requestFocus() } catch (_: Exception) {}
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(if (isLandscape) 10.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 440.dp)
+                    .widthIn(max = if (isLandscape) 580.dp else 440.dp)
+                    .heightIn(max = (screenHeightDp * 0.90f).dp)
                     .clickable(enabled = false) {}
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(modalScrollState)
+                        .remoteStepScroll(modalScrollState, focusRequester = waBtnRequester)
+                        .padding(if (isLandscape) 16.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1256,6 +1279,7 @@ fun LoginScreen(
                             modifier = Modifier.tvFocusTarget(
                                 label = "Close",
                                 category = "BUTTON",
+                                actionHint = "OK • Close",
                                 shape = CircleShape,
                                 scaleOnFocus = 1.12f
                             )
@@ -1313,49 +1337,102 @@ fun LoginScreen(
                         }
                     }
 
-                    // Message Admin Button
-                    Button(
-                        onClick = {
-                            var supportPhone = appSettings?.supportNumber ?: "3416286423"
-                            if (supportPhone.startsWith("92")) supportPhone = supportPhone.substring(2)
-                            if (supportPhone.startsWith("0")) supportPhone = supportPhone.substring(1)
-                            val adminPhone = "92$supportPhone"
-                            val contactName = resolvedRecord?.phoneUser?.displayName ?: identifier
-                            val message = "Assalam O Alaikum! Admin,\n\nName: $contactName\nPhone: $identifier\nRole: ${resolvedRecord?.phoneUser?.role ?: "User"}\n\nI forgot my password for MovizNow and need help resetting it."
-                            val url = "https://wa.me/$adminPhone?text=${URLEncoder.encode(message, "UTF-8")}"
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                            context.startActivity(intent)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvFocusTarget(
-                                label = "Message Admin on WhatsApp",
-                                category = "BUTTON",
-                                shape = RoundedCornerShape(12.dp),
-                                scaleOnFocus = 1.03f
-                            )
-                    ) {
-                        Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Message Admin on WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    val onMessageAdminClick = {
+                        var supportPhone = appSettings?.supportNumber ?: "3416286423"
+                        if (supportPhone.startsWith("92")) supportPhone = supportPhone.substring(2)
+                        if (supportPhone.startsWith("0")) supportPhone = supportPhone.substring(1)
+                        val adminPhone = "92$supportPhone"
+                        val contactName = resolvedRecord?.phoneUser?.displayName ?: identifier
+                        val message = "Assalam O Alaikum! Admin,\n\nName: $contactName\nPhone: $identifier\nRole: ${resolvedRecord?.phoneUser?.role ?: "User"}\n\nI forgot my password for MovizNow and need help resetting it."
+                        val url = "https://wa.me/$adminPhone?text=${URLEncoder.encode(message, "UTF-8")}"
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        context.startActivity(intent)
                     }
 
-                    // Dismiss to password step
-                    OutlinedButton(
-                        onClick = { isWhatsAppResetModalOpen = false },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvFocusTarget(
-                                label = "I Have My Temporary Password",
-                                category = "BUTTON",
+                    if (isLandscape) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onMessageAdminClick,
+                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
                                 shape = RoundedCornerShape(12.dp),
-                                scaleOnFocus = 1.03f
-                            )
-                    ) {
-                        Text("I Have My Temporary Password", fontSize = 12.sp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = btnHeight)
+                                    .focusRequester(waBtnRequester)
+                                    .tvFocusTarget(
+                                        label = "Message Admin on WhatsApp",
+                                        category = "BUTTON",
+                                        actionHint = "OK • WhatsApp",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
+                            ) {
+                                Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Message Admin", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            }
+
+                            OutlinedButton(
+                                onClick = { isWhatsAppResetModalOpen = false },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = btnHeight)
+                                    .tvFocusTarget(
+                                        label = "I Have My Temporary Password",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Continue",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.03f
+                                    )
+                            ) {
+                                Text("Have Temp Password", fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    } else {
+                        // Message Admin Button
+                        Button(
+                            onClick = onMessageAdminClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = btnHeight)
+                                .focusRequester(waBtnRequester)
+                                .tvFocusTarget(
+                                    label = "Message Admin on WhatsApp",
+                                    category = "BUTTON",
+                                    actionHint = "OK • WhatsApp",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
+                        ) {
+                            Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Message Admin on WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+
+                        // Dismiss to password step
+                        OutlinedButton(
+                            onClick = { isWhatsAppResetModalOpen = false },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = btnHeight)
+                                .tvFocusTarget(
+                                    label = "I Have My Temporary Password",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Continue",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
+                        ) {
+                            Text("I Have My Temporary Password", fontSize = 12.sp)
+                        }
                     }
                 }
             }

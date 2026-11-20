@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -183,6 +185,12 @@ fun GlobalSearchPopup(
         if (isHomeScreen) displayedResults.chunked(columnsPerRow) else emptyList()
     }
 
+    val configuration = LocalConfiguration.current
+    val screenHeightDp = configuration.screenHeightDp
+    val popupMaxHeight = (screenHeightDp * 0.92f).coerceAtMost(640f).dp
+    val compactListState = rememberLazyListState()
+    val homeResultsListState = rememberLazyListState()
+
     AnimatedModalOverlay(
         visible = isOpen,
         onBackdropClick = onDismiss,
@@ -199,7 +207,8 @@ fun GlobalSearchPopup(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .safeDrawingPadding()
+                .heightIn(max = popupMaxHeight)
                 .pointerInput(Unit) { detectTapGestures {} }
         ) {
             Column(
@@ -295,6 +304,12 @@ fun GlobalSearchPopup(
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFEF4444),
                                 modifier = Modifier
+                                    .tvFocusTarget(
+                                        label = "Reset Filters",
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(6.dp),
+                                        scaleOnFocus = 1.08f
+                                    )
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable { clearAllFilters() }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -304,6 +319,12 @@ fun GlobalSearchPopup(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
+                                .tvFocusTarget(
+                                    label = "Close Search Popup",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(8.dp),
+                                    scaleOnFocus = 1.08f
+                                )
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { animateAndDismiss() }
                         ) {
@@ -372,9 +393,11 @@ fun GlobalSearchPopup(
                     // Line 1: only 1 line of title
                     // Line 2: quality + languages
                     LazyColumn(
+                        state = compactListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false),
+                            .weight(1f, fill = false)
+                            .remoteStepScroll(listState = compactListState, stepDp = 180.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -394,9 +417,11 @@ fun GlobalSearchPopup(
                 } else {
                     // IN HOME SCREEN: 2-column ContentCard results in popup
                     LazyColumn(
+                        state = homeResultsListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false),
+                            .weight(1f, fill = false)
+                            .remoteStepScroll(listState = homeResultsListState, stepDp = 220.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -466,6 +491,13 @@ private fun MinimalSearchResultRow(
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = item.title,
+                category = "CARD",
+                actionHint = "OK • Open",
+                shape = RoundedCornerShape(10.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("search_popup_item_${item.id}")

@@ -8,8 +8,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -18,8 +20,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +38,7 @@ import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -387,27 +393,43 @@ fun ReviewsScreen(
             dismissOnBackPress = !isSubmitting
         )
     ) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+        val btnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+        val dialogScrollState = rememberScrollState()
+        val firstStarRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80)
+            try { firstStarRequester.requestFocus() } catch (_: Exception) {}
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(if (isLandscape) 10.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 460.dp)
+                    .widthIn(max = if (isLandscape) 560.dp else 460.dp)
+                    .heightIn(max = (screenHeightDp * 0.90f).dp)
                     .clickable(enabled = false) {}
             ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp)
+                        .verticalScroll(dialogScrollState)
+                        .remoteStepScroll(dialogScrollState, focusRequester = firstStarRequester)
+                        .padding(if (isLandscape) 16.dp else 22.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -416,7 +438,7 @@ fun ReviewsScreen(
                         Icon(Icons.Default.RateReview, contentDescription = null, tint = Emerald500)
                         Text(
                             text = "Rate Your Experience",
-                            style = MaterialTheme.typography.titleLarge,
+                            style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -424,7 +446,7 @@ fun ReviewsScreen(
 
                     Text(
                         text = "How would you rate MovizNow?",
-                        fontSize = 13.sp,
+                        fontSize = if (isLandscape) 12.sp else 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
@@ -436,19 +458,21 @@ fun ReviewsScreen(
                         for (i in 1..5) {
                             IconButton(
                                 onClick = { userRating = i },
-                                modifier = Modifier.tvFocusTarget(
-                                    label = "Rate $i Star${if (i > 1) "s" else ""}",
-                                    category = "RATING",
-                                    actionHint = "OK • Select $i ★",
-                                    shape = CircleShape,
-                                    scaleOnFocus = 1.15f
-                                )
+                                modifier = Modifier
+                                    .let { if (i == 1) it.focusRequester(firstStarRequester) else it }
+                                    .tvFocusTarget(
+                                        label = "Rate $i Star${if (i > 1) "s" else ""}",
+                                        category = "RATING",
+                                        actionHint = "OK • Select $i ★",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.15f
+                                    )
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Star,
                                     contentDescription = "$i stars",
                                     tint = if (i <= userRating) amberGold else MaterialTheme.colorScheme.outlineVariant,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(if (isLandscape) 28.dp else 32.dp)
                                 )
                             }
                         }
@@ -476,8 +500,8 @@ fun ReviewsScreen(
                         onValueChange = { if (it.length <= 400) reviewText = it },
                         label = { Text("Your Review / Feedback") },
                         placeholder = { Text("Tell us what you liked about our movies and service...") },
-                        minLines = 3,
-                        maxLines = 5,
+                        minLines = if (isLandscape) 2 else 3,
+                        maxLines = if (isLandscape) 4 else 5,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -504,12 +528,14 @@ fun ReviewsScreen(
                         TextButton(
                             onClick = { showWriteDialog = false },
                             enabled = !isSubmitting,
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Cancel",
-                                category = "BUTTON",
-                                actionHint = "OK • Cancel",
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                            modifier = Modifier
+                                .heightIn(min = btnHeight)
+                                .tvFocusTarget(
+                                    label = "Cancel",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Cancel",
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                         ) {
                             Text("Cancel")
                         }
@@ -540,13 +566,15 @@ fun ReviewsScreen(
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Submit Review",
-                                category = "BUTTON",
-                                actionHint = "OK • Submit",
-                                shape = RoundedCornerShape(12.dp),
-                                scaleOnFocus = 1.03f
-                            )
+                            modifier = Modifier
+                                .heightIn(min = btnHeight)
+                                .tvFocusTarget(
+                                    label = "Submit Review",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Submit",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Text("Submit Review", fontWeight = FontWeight.Bold)
                         }

@@ -18,10 +18,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -34,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +48,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,6 +60,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
 
 @Composable
 fun TrailerDownloadDropdown(
@@ -67,6 +79,12 @@ fun TrailerDownloadDropdown(
     Box(
         modifier = modifier
             .size(38.dp)
+            .tvFocusTarget(
+                label = "Download Trailer",
+                category = "BUTTON",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.08f
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(Color.Black.copy(alpha = 0.6f))
             .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
@@ -87,22 +105,47 @@ fun TrailerDownloadDropdown(
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.78f).coerceIn(480f, 620f).dp else 460.dp
+        val modalMaxHeight = (screenHeightDp * 0.90f).dp
+        val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+        val scrollState = rememberScrollState()
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(showDialog) {
+            if (showDialog) {
+                kotlinx.coroutines.delay(90L)
+                runCatching { closeFocusRequester.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = modalMaxWidth)
+                    .heightIn(max = modalMaxHeight)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF18181B))
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
                     .clickable(enabled = false) {}
-                    .padding(20.dp)
+                    .padding(if (isLandscape) 16.dp else 20.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .remoteStepScroll(scrollState = scrollState, stepDp = 150.dp)
+                ) {
                     // Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -134,7 +177,17 @@ fun TrailerDownloadDropdown(
 
                         IconButton(
                             onClick = { showDialog = false },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(32.dp)
+                                .focusRequester(closeFocusRequester)
+                                .tvFocusTarget(
+                                    label = "Close Trailer Downloads",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -145,7 +198,7 @@ fun TrailerDownloadDropdown(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(if (isLandscape) 12.dp else 16.dp))
 
                     // Option 1: Clean Cobalt Download (No ads, direct)
                     DownloadOptionRow(
@@ -161,7 +214,7 @@ fun TrailerDownloadDropdown(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 10.dp))
 
                     // Option 2: YouTube Watch / Stream
                     DownloadOptionRow(
@@ -178,7 +231,7 @@ fun TrailerDownloadDropdown(
 
                     // Option 3: Sample Video Download (if available)
                     if (!sampleUrl.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 10.dp))
                         DownloadOptionRow(
                             icon = Icons.Default.Movie,
                             iconTint = Color(0xFF10B981),
@@ -193,20 +246,26 @@ fun TrailerDownloadDropdown(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(if (isLandscape) 12.dp else 16.dp))
 
                     // 1-Click Copy Trailer Link
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(actionBtnHeight)
+                            .tvFocusTarget(
+                                label = "Copy Trailer Link",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.White.copy(alpha = 0.06f))
                             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                             .clickable {
                                 copyLink(context, trailerUrl)
                                 Toast.makeText(context, "Trailer link copied", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(vertical = 11.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -243,6 +302,12 @@ private fun DownloadOptionRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = title,
+                category = "OPTION",
+                shape = RoundedCornerShape(14.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = 0.05f))
             .border(0.5.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))

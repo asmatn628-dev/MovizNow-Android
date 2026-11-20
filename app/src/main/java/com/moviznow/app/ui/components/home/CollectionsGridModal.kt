@@ -15,13 +15,17 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,10 +61,22 @@ fun CollectionsGridModal(
         backdropColor = Color.Black.copy(alpha = 0.72f),
         dismissOnBackdropClick = true
     ) { animateAndDismiss ->
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+        val closeFocusRequester = remember { FocusRequester() }
+
+        LaunchedEffect(isOpen) {
+            if (isOpen) {
+                kotlinx.coroutines.delay(90L)
+                runCatching { closeFocusRequester.requestFocus() }
+            }
+        }
+
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.85f),
+                .safeDrawingPadding()
+                .fillMaxHeight(if (isLandscape) 0.94f else 0.85f),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -70,7 +86,7 @@ fun CollectionsGridModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(horizontal = 18.dp, vertical = if (isLandscape) 12.dp else 20.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -80,7 +96,7 @@ fun CollectionsGridModal(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(if (isLandscape) 36.dp else 42.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color(0xFF9333EA).copy(alpha = 0.15f)),
                             contentAlignment = Alignment.Center
@@ -89,14 +105,14 @@ fun CollectionsGridModal(
                                 imageVector = Icons.Default.FolderOpen,
                                 contentDescription = null,
                                 tint = Color(0xFFC084FC),
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(if (isLandscape) 20.dp else 22.dp)
                             )
                         }
 
                         Column {
                             Text(
                                 text = "All Collections",
-                                fontSize = 18.sp,
+                                fontSize = if (isLandscape) 16.sp else 18.sp,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -113,6 +129,7 @@ fun CollectionsGridModal(
                         onClick = animateAndDismiss,
                         modifier = Modifier
                             .size(36.dp)
+                            .focusRequester(closeFocusRequester)
                             .tvFocusTarget(
                                 label = "Close All Collections",
                                 category = "BUTTON",
@@ -133,7 +150,7 @@ fun CollectionsGridModal(
                 // Collections Grid
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(minSize = 240.dp),
+                    columns = GridCells.Adaptive(minSize = if (isLandscape) 200.dp else 240.dp),
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),

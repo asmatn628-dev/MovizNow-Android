@@ -7,8 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -23,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -85,7 +88,14 @@ fun UserProfileMenu(
     }
 
     val profileListState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val closeFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val closeFocusRequester = remember { FocusRequester() }
+    val configuration = LocalConfiguration.current
+    val screenWidthDp = configuration.screenWidthDp
+    val screenHeightDp = configuration.screenHeightDp
+    val isLandscape = screenWidthDp > screenHeightDp
+    val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.88f).coerceIn(520f, 700f).dp else 520.dp
+    val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+    val compactBtnHeight = if (isLandscape) 32.dp else 36.dp
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(90L)
@@ -110,9 +120,9 @@ fun UserProfileMenu(
             modifier = modifier
                 .fillMaxWidth()
                 .safeDrawingPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .widthIn(max = 520.dp)
-                .fillMaxHeight(0.95f)
+                .padding(horizontal = 14.dp, vertical = if (isLandscape) 6.dp else 10.dp)
+                .widthIn(max = modalMaxWidth)
+                .fillMaxHeight(if (isLandscape) 0.94f else 0.95f)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -313,9 +323,16 @@ fun UserProfileMenu(
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                         shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(36.dp)
+                                            .height(compactBtnHeight)
+                                            .tvFocusTarget(
+                                                label = "Sign In / Register",
+                                                category = "BUTTON",
+                                                shape = RoundedCornerShape(10.dp),
+                                                scaleOnFocus = 1.03f
+                                            )
                                     ) {
                                         Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -354,7 +371,14 @@ fun UserProfileMenu(
                                     colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(28.dp)
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .tvFocusTarget(
+                                            label = "Top-Up",
+                                            category = "BUTTON",
+                                            shape = RoundedCornerShape(8.dp),
+                                            scaleOnFocus = 1.06f
+                                        )
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(12.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -397,11 +421,18 @@ fun UserProfileMenu(
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = Emerald500.copy(alpha = 0.15f),
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(28.dp)
                                     ) {
                                         IconButton(
                                             onClick = { showRequestDialog = true },
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .tvFocusTarget(
+                                                    label = "New Movie Request",
+                                                    category = "BUTTON",
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    scaleOnFocus = 1.12f
+                                                )
                                         ) {
                                             Icon(Icons.Default.Add, contentDescription = "New Request", tint = Emerald500, modifier = Modifier.size(16.dp))
                                         }
@@ -460,77 +491,100 @@ fun UserProfileMenu(
 
             // Navigation Section
             item {
+                val navItems = remember {
+                    listOf(
+                        Triple(Icons.Default.Home, "Home", "home"),
+                        Triple(Icons.Default.Movie, "Movies", "home"),
+                        Triple(Icons.Default.Tv, "Web Series", "home"),
+                        Triple(Icons.Default.PlayCircle, "Free Movies", "free"),
+                        Triple(Icons.Default.CardGiftcard, "Membership Plans", "membership"),
+                        Triple(Icons.Default.Star, "Reviews & Ratings", "reviews")
+                    )
+                }
                 SectionCard(title = "Navigation") {
-                    MenuLinkItem(
-                        icon = Icons.Default.Home,
-                        title = "Home",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("home")
+                    if (isLandscape) {
+                        navItems.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { (icon, title, route) ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        MenuLinkItem(
+                                            icon = icon,
+                                            title = title,
+                                            onClick = {
+                                                onDismiss()
+                                                onNavigate(route)
+                                            }
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Movie,
-                        title = "Movies",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("home")
+                    } else {
+                        navItems.forEach { (icon, title, route) ->
+                            MenuLinkItem(
+                                icon = icon,
+                                title = title,
+                                onClick = {
+                                    onDismiss()
+                                    onNavigate(route)
+                                }
+                            )
                         }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Tv,
-                        title = "Web Series",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("home")
-                        }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.PlayCircle,
-                        title = "Free Movies",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("free")
-                        }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.CardGiftcard,
-                        title = "Membership Plans",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("membership")
-                        }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Star,
-                        title = "Reviews & Ratings",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("reviews")
-                        }
-                    )
+                    }
                 }
             }
 
             // Saved Section
             item {
                 SectionCard(title = "Saved") {
-                    MenuLinkItem(
-                        icon = Icons.Default.Bookmark,
-                        title = "Watch Later",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("watch_later")
+                    if (isLandscape) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                MenuLinkItem(
+                                    icon = Icons.Default.Bookmark,
+                                    title = "Watch Later",
+                                    onClick = {
+                                        onDismiss()
+                                        onNavigate("watch_later")
+                                    }
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                MenuLinkItem(
+                                    icon = Icons.Default.Favorite,
+                                    title = "Favorites",
+                                    onClick = {
+                                        onDismiss()
+                                        onNavigate("favorites")
+                                    }
+                                )
+                            }
                         }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Favorite,
-                        title = "Favorites",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("favorites")
-                        }
-                    )
+                    } else {
+                        MenuLinkItem(
+                            icon = Icons.Default.Bookmark,
+                            title = "Watch Later",
+                            onClick = {
+                                onDismiss()
+                                onNavigate("watch_later")
+                            }
+                        )
+                        MenuLinkItem(
+                            icon = Icons.Default.Favorite,
+                            title = "Favorites",
+                            onClick = {
+                                onDismiss()
+                                onNavigate("favorites")
+                            }
+                        )
+                    }
                 }
             }
 
@@ -609,17 +663,27 @@ fun UserProfileMenu(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                            .tvFocusTarget(
+                                label = "Haptics ${if (isHapticsEnabled) "Enabled" else "Disabled"}",
+                                category = "SWITCH",
+                                actionHint = "OK • Toggle",
+                                shape = RoundedCornerShape(10.dp),
+                                scaleOnFocus = 1.02f
+                            )
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val next = !isHapticsEnabled
+                                isHapticsEnabled = next
+                                if (next) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Haptics", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Switch(
                             checked = isHapticsEnabled,
-                            onCheckedChange = {
-                                isHapticsEnabled = it
-                                if (it) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            },
+                            onCheckedChange = null,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = Emerald500
@@ -632,54 +696,55 @@ fun UserProfileMenu(
 
             // App & Account Section
             item {
+                val appAccountItems = remember {
+                    listOf(
+                        Triple(Icons.Default.Info, "About MovizNow", "about"),
+                        Triple(Icons.Default.Phone, "Contact Support", "contact"),
+                        Triple(Icons.Default.Description, "Terms of Service", "terms"),
+                        Triple(Icons.Default.Security, "Privacy Policy", "privacy"),
+                        Triple(Icons.Default.Settings, "Account Settings", "account_settings")
+                    )
+                }
                 SectionCard(title = "App & Account") {
-                    MenuLinkItem(
-                        icon = Icons.Default.Info,
-                        title = "About MovizNow",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("about")
+                    if (isLandscape) {
+                        appAccountItems.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { (icon, title, route) ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        MenuLinkItem(
+                                            icon = icon,
+                                            title = title,
+                                            onClick = {
+                                                onDismiss()
+                                                onNavigate(route)
+                                            }
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Phone,
-                        title = "Contact Support",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("contact")
+                    } else {
+                        appAccountItems.forEach { (icon, title, route) ->
+                            MenuLinkItem(
+                                icon = icon,
+                                title = title,
+                                onClick = {
+                                    onDismiss()
+                                    onNavigate(route)
+                                }
+                            )
                         }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Description,
-                        title = "Terms of Service",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("terms")
-                        }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Security,
-                        title = "Privacy Policy",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("privacy")
-                        }
-                    )
-                    MenuLinkItem(
-                        icon = Icons.Default.Settings,
-                        title = "Account Settings",
-                        onClick = {
-                            onDismiss()
-                            onNavigate("account_settings")
-                        }
-                    )
+                    }
                 }
             }
 
             // Bottom Actions: Refresh App Data & Sign Out
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Refresh App Data Button
+                val refreshBtn: @Composable (Modifier) -> Unit = { btnMod ->
                     OutlinedButton(
                         onClick = {
                             if (!isRefreshingData) {
@@ -690,9 +755,9 @@ fun UserProfileMenu(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald500),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = btnMod
+                            .height(actionBtnHeight)
                             .tvFocusTarget(
                                 label = "Refresh App Data & Sync",
                                 category = "BUTTON",
@@ -707,15 +772,16 @@ fun UserProfileMenu(
                                 strokeWidth = 2.dp
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Refreshing App Data...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Refreshing App Data...", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         } else {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Refresh App Data & Sync", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Refresh App Data & Sync", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
 
-                    // Sign Out / Sign In Button
+                val authBtn: @Composable (Modifier) -> Unit = { btnMod ->
                     if (userProfile != null && !userProfile.isGuest) {
                         Button(
                             onClick = {
@@ -728,9 +794,9 @@ fun UserProfileMenu(
                                 contentColor = Color(0xFFEF4444)
                             ),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = btnMod
+                                .height(actionBtnHeight)
                                 .tvFocusTarget(
                                     label = "Sign Out",
                                     category = "BUTTON",
@@ -740,7 +806,7 @@ fun UserProfileMenu(
                         ) {
                             Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Sign Out", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Sign Out", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     } else {
                         Button(
@@ -750,9 +816,9 @@ fun UserProfileMenu(
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = btnMod
+                                .height(actionBtnHeight)
                                 .tvFocusTarget(
                                     label = "Sign In / Register",
                                     category = "BUTTON",
@@ -762,8 +828,23 @@ fun UserProfileMenu(
                         ) {
                             Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Sign In / Register", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Sign In / Register", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+
+                if (isLandscape) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        refreshBtn(Modifier.weight(1f))
+                        authBtn(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        refreshBtn(Modifier.fillMaxWidth())
+                        authBtn(Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -788,25 +869,39 @@ fun UserProfileMenu(
             dismissOnBackPress = !isSubmitting
         )
     ) {
+        val reqScrollState = rememberScrollState()
+        val reqCloseRequester = remember { FocusRequester() }
+        LaunchedEffect(showRequestDialog) {
+            if (showRequestDialog) {
+                kotlinx.coroutines.delay(90L)
+                runCatching { reqCloseRequester.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                 tonalElevation = 8.dp,
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 460.dp)
-                    .wrapContentHeight()
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = if (isLandscape) 540.dp else 460.dp)
+                    .heightIn(max = (screenHeightDp * 0.90f).dp)
                     .clickable(enabled = false) {}
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .verticalScroll(reqScrollState)
+                        .remoteStepScroll(scrollState = reqScrollState, stepDp = 160.dp)
+                        .padding(if (isLandscape) 16.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -816,11 +911,24 @@ fun UserProfileMenu(
                         Text(
                             text = if (reqType == "series") "Request Series" else "Request Movie",
                             fontWeight = FontWeight.Black,
-                            fontSize = 17.sp,
+                            fontSize = if (isLandscape) 16.sp else 17.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        IconButton(onClick = { showRequestDialog = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
+                        IconButton(
+                            onClick = { showRequestDialog = false },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .focusRequester(reqCloseRequester)
+                                .tvFocusTarget(
+                                    label = "Close Request Dialog",
+                                    category = "BUTTON",
+                                    shape = CircleShape,
+                                    scaleOnFocus = 1.12f
+                                )
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -837,7 +945,7 @@ fun UserProfileMenu(
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                             .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Button(
                             onClick = { reqType = "movie" },
@@ -846,7 +954,16 @@ fun UserProfileMenu(
                                 contentColor = if (reqType == "movie") Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(if (isLandscape) 36.dp else 40.dp)
+                                .tvFocusTarget(
+                                    label = "Movie Type",
+                                    category = "TAB",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Text("Movie", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
@@ -857,34 +974,97 @@ fun UserProfileMenu(
                                 contentColor = if (reqType == "series") Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(if (isLandscape) 36.dp else 40.dp)
+                                .tvFocusTarget(
+                                    label = "Series Type",
+                                    category = "TAB",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Text("Series", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
 
-                    // Title Input
-                    OutlinedTextField(
-                        value = reqTitle,
-                        onValueChange = { reqTitle = it },
-                        label = { Text("Title") },
-                        placeholder = { Text("e.g. Inception, Avatar...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Year Input (if movie)
-                    if (reqType == "movie") {
+                    if (isLandscape && reqType == "movie") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = reqTitle,
+                                onValueChange = { reqTitle = it },
+                                label = { Text("Title") },
+                                placeholder = { Text("e.g. Inception, Avatar...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(2f)
+                                    .tvFocusTarget(
+                                        label = "Title Input",
+                                        category = "INPUT",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
+                            )
+                            OutlinedTextField(
+                                value = reqYear,
+                                onValueChange = { reqYear = it },
+                                label = { Text("Year (Optional)") },
+                                placeholder = { Text("e.g. 2024") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusTarget(
+                                        label = "Year Input",
+                                        category = "INPUT",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
+                            )
+                        }
+                    } else {
+                        // Title Input
                         OutlinedTextField(
-                            value = reqYear,
-                            onValueChange = { reqYear = it },
-                            label = { Text("Year (Optional)") },
-                            placeholder = { Text("e.g. 2024") },
+                            value = reqTitle,
+                            onValueChange = { reqTitle = it },
+                            label = { Text("Title") },
+                            placeholder = { Text("e.g. Inception, Avatar...") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusTarget(
+                                    label = "Title Input",
+                                    category = "INPUT",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.02f
+                                )
                         )
+
+                        // Year Input (if movie)
+                        if (reqType == "movie") {
+                            OutlinedTextField(
+                                value = reqYear,
+                                onValueChange = { reqYear = it },
+                                label = { Text("Year (Optional)") },
+                                placeholder = { Text("e.g. 2024") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Year Input",
+                                        category = "INPUT",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
+                            )
+                        }
                     }
 
                     // Actions
@@ -895,7 +1075,16 @@ fun UserProfileMenu(
                         OutlinedButton(
                             onClick = { showRequestDialog = false },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(actionBtnHeight)
+                                .tvFocusTarget(
+                                    label = "Cancel",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             Text("Cancel")
                         }
@@ -919,7 +1108,16 @@ fun UserProfileMenu(
                             enabled = !isSubmitting,
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(actionBtnHeight)
+                                .tvFocusTarget(
+                                    label = "Submit Request",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
                         ) {
                             if (isSubmitting) {
                                 CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

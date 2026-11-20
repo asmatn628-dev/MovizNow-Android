@@ -59,6 +59,19 @@ fun PlaybackOptionsModal(
     onPlayInApp: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+    val screenWidthDp = configuration.screenWidthDp.coerceAtLeast(320)
+
+    val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.88f).coerceIn(520f, 700f).dp else 520.dp
+    val modalMaxHeight = (screenHeightDp * 0.92f).dp
+    val primaryBtnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 48.dp
+    val secondaryBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 46.dp
+    val utilityBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 44f).dp else 48.dp
+    val compactBtnHeight = if (isLandscape) (screenHeightDp * 0.10f).coerceIn(36f, 42f).dp else 42.dp
+    val sectionSpacing = if (isLandscape) 8.dp else 10.dp
 
     // Sort candidates: Pixeldrain first (Server 1), then FSLv2 (Server 2), then FSL (Server 3), then others
     val sortedCandidates = remember(candidates, streamUrl) {
@@ -106,7 +119,7 @@ fun PlaybackOptionsModal(
         contentAlignment = Alignment.Center
     ) { animateAndDismiss ->
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(if (isLandscape) 20.dp else 22.dp),
             color = Color(0xFF141418),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
             tonalElevation = 8.dp,
@@ -114,280 +127,162 @@ fun PlaybackOptionsModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .safeDrawingPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .widthIn(max = 520.dp)
+                .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = if (isLandscape) 8.dp else 12.dp)
+                .widthIn(max = modalMaxWidth)
+                .heightIn(max = modalMaxHeight)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .remoteStepScroll(scrollState = sheetScrollState, stepDp = 160.dp)
                     .verticalScroll(sheetScrollState)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = if (isLandscape) 16.dp else 20.dp, vertical = if (isLandscape) 12.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(sectionSpacing)
             ) {
-                // Header Row matching web MovieDetails.tsx lines 5147-5166
+                // Header Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isZip) "Download Season Pack" else "Play Content",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = buildString {
-                                append(title)
-                                val resolvedLink = ContentFormatters.resolvePlaybackQuality(linkName)
-                                if (resolvedLink.isNotBlank() && !title.contains(resolvedLink, ignoreCase = true)) {
-                                    append(" - $resolvedLink")
-                                }
-                            },
-                            fontSize = 12.5.sp,
-                            color = Color(0xFFA1A1AA),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (linkSize.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF10B981).copy(alpha = 0.12f))
-                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = linkSize,
-                                    color = Color(0xFF34D399),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .tvFocusTarget(
-                            label = "Close",
-                            category = "BUTTON",
-                            shape = CircleShape,
-                            scaleOnFocus = 1.12f
-                        )
-                        .clip(CircleShape)
-                        .background(Color(0xFF27272A))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint = Color(0xFFA1A1AA),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            // Server Selector (Pixeldrain / FSL / Mirrors) matching web MovieDetails.tsx lines 5169-5190
-            if (sortedCandidates.size > 1) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Select Server",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFA1A1AA)
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsIndexed(sortedCandidates) { index, cand ->
-                            val isChosen = selectedUrl == cand.url
-                            val label = remember(cand.text, cand.url, index) {
-                                val lower = (cand.text + " " + cand.url).lowercase()
-                                val typeLabel = when {
-                                    lower.contains("pixeldrain") || lower.contains("pixelserver") -> "Pixeldrain"
-                                    lower.contains("fslv2") || lower.contains("fsl v2") -> "FSLv2"
-                                    lower.contains("fsl") || lower.contains("r2.cloudflarestorage") || lower.contains("r2.dev") -> "FSL"
-                                    cand.text.isNotBlank() -> cand.text
-                                    else -> "Direct"
-                                }
-                                "Server ${index + 1} ($typeLabel)"
-                            }
-                            Surface(
-                                onClick = { selectedUrl = cand.url },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isChosen) Emerald500 else Color(0xFF18181B),
-                                border = if (isChosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                                modifier = Modifier.tvFocusTarget(
-                                    label = label,
-                                    category = "BUTTON",
-                                    shape = RoundedCornerShape(10.dp),
-                                    scaleOnFocus = 1.05f
-                                )
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (isChosen) Color.Black else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!isZip) {
-                // 1. Primary Play Movie / Episode in MovizNow Player
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .focusRequester(primaryActionFocusRequester)
-                        .tvFocusTarget(
-                            label = when {
-                                isMkv -> "Play Full Season"
-                                isSeries -> "Play Episode"
-                                else -> "Play Movie"
-                            },
-                            category = "BUTTON",
-                            shape = RoundedCornerShape(12.dp),
-                            scaleOnFocus = 1.03f
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Emerald500)
-                        .clickable {
-                            onDismiss()
-                            onPlayInApp(selectedUrl)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                isMkv -> "Play Full Season"
-                                isSeries -> "Play Episode"
-                                else -> "Play Movie"
-                            },
-                            color = Color.Black,
+                            text = if (isZip) "Download Season Pack" else "Play Content",
+                            fontSize = if (isLandscape) 16.5.sp else 18.sp,
                             fontWeight = FontWeight.Black,
-                            fontSize = 14.5.sp
+                            color = Color.White
                         )
+                        Spacer(modifier = Modifier.height(if (isLandscape) 2.dp else 4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = buildString {
+                                    append(title)
+                                    val resolvedLink = ContentFormatters.resolvePlaybackQuality(linkName)
+                                    if (resolvedLink.isNotBlank() && !title.contains(resolvedLink, ignoreCase = true)) {
+                                        append(" - $resolvedLink")
+                                    }
+                                },
+                                fontSize = if (isLandscape) 12.sp else 12.5.sp,
+                                color = Color(0xFFA1A1AA),
+                                maxLines = if (isLandscape) 1 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (linkSize.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF10B981).copy(alpha = 0.12f))
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = linkSize,
+                                        color = Color(0xFF34D399),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
 
-            // 2. Play in Video Player (System Chooser)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .tvFocusTarget(
-                        label = "Play in Video Player",
-                        category = "BUTTON",
-                        shape = RoundedCornerShape(12.dp),
-                        scaleOnFocus = 1.03f
-                    )
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Emerald500.copy(alpha = 0.14f))
-                    .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                    .clickable {
-                        onDismiss()
-                        launchGenericPlayer(context, selectedUrl, title)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircleOutline,
-                        contentDescription = null,
-                        tint = Color(0xFF34D399),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Play in Video Player",
-                        color = Color(0xFF34D399),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
-                    )
-                }
-            }
-
-            // 3. MX Player & VLC Player 2-Column Row (Matching web MovieDetails.tsx lines 5212-5234)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // MX Player
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .tvFocusTarget(
-                            label = "MX Player",
-                            category = "BUTTON",
-                            shape = RoundedCornerShape(12.dp),
-                            scaleOnFocus = 1.04f
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF3B82F6).copy(alpha = 0.16f))
-                        .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .clickable {
-                            onDismiss()
-                            launchMxPlayer(context, selectedUrl, title)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .tvFocusTarget(
+                                label = "Close",
+                                category = "BUTTON",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
+                            .clip(CircleShape)
+                            .background(Color(0xFF27272A))
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = Color(0xFF60A5FA),
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = Color(0xFFA1A1AA),
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "MX Player",
-                            color = Color(0xFF60A5FA),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp
-                        )
                     }
                 }
 
-                    // VLC Player
+                // Server Selector (Pixeldrain / FSL / Mirrors)
+                if (sortedCandidates.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 6.dp)) {
+                        Text(
+                            text = "Select Server",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFA1A1AA)
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(sortedCandidates) { index, cand ->
+                                val isChosen = selectedUrl == cand.url
+                                val label = remember(cand.text, cand.url, index) {
+                                    val lower = (cand.text + " " + cand.url).lowercase()
+                                    val typeLabel = when {
+                                        lower.contains("pixeldrain") || lower.contains("pixelserver") -> "Pixeldrain"
+                                        lower.contains("fslv2") || lower.contains("fsl v2") -> "FSLv2"
+                                        lower.contains("fsl") || lower.contains("r2.cloudflarestorage") || lower.contains("r2.dev") -> "FSL"
+                                        cand.text.isNotBlank() -> cand.text
+                                        else -> "Direct"
+                                    }
+                                    "Server ${index + 1} ($typeLabel)"
+                                }
+                                Surface(
+                                    onClick = { selectedUrl = cand.url },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isChosen) Emerald500 else Color(0xFF18181B),
+                                    border = if (isChosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = label,
+                                        category = "BUTTON",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isChosen) Color.Black else Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = if (isLandscape) 6.dp else 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val playLabel = when {
+                    isMkv -> "Play Full Season"
+                    isSeries -> "Play Episode"
+                    else -> "Play Movie"
+                }
+
+                @Composable
+                fun PrimaryPlayButton(btnModifier: Modifier) {
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
+                        modifier = btnModifier
+                            .height(primaryBtnHeight)
+                            .focusRequester(primaryActionFocusRequester)
                             .tvFocusTarget(
-                                label = "VLC Player",
+                                label = playLabel,
                                 category = "BUTTON",
                                 shape = RoundedCornerShape(12.dp),
-                                scaleOnFocus = 1.04f
+                                scaleOnFocus = 1.03f
                             )
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFF97316).copy(alpha = 0.16f))
-                            .border(1.dp, Color(0xFFF97316).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .background(Emerald500)
                             .clickable {
                                 onDismiss()
-                                launchVlc(context, selectedUrl, title)
+                                onPlayInApp(selectedUrl)
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -395,202 +290,354 @@ fun PlaybackOptionsModal(
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                tint = Color(0xFFFB923C),
+                                tint = Color.Black,
+                                modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = playLabel,
+                                color = Color.Black,
+                                fontWeight = FontWeight.Black,
+                                fontSize = if (isLandscape) 13.sp else 14.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                @Composable
+                fun SystemPlayerButton(btnModifier: Modifier) {
+                    Box(
+                        modifier = btnModifier
+                            .height(if (isLandscape) primaryBtnHeight else secondaryBtnHeight)
+                            .tvFocusTarget(
+                                label = "Play in Video Player",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Emerald500.copy(alpha = 0.14f))
+                            .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                onDismiss()
+                                launchGenericPlayer(context, selectedUrl, title)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.PlayCircleOutline,
+                                contentDescription = null,
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Play in Video Player",
+                                color = Color(0xFF34D399),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (isLandscape) 12.5.sp else 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                @Composable
+                fun ExternalPlayersRow() {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // MX Player
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(if (isLandscape) compactBtnHeight else 44.dp)
+                                .tvFocusTarget(
+                                    label = "MX Player",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.04f
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF3B82F6).copy(alpha = 0.16f))
+                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onDismiss()
+                                    launchMxPlayer(context, selectedUrl, title)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color(0xFF60A5FA),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "MX Player",
+                                    color = Color(0xFF60A5FA),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                        }
+
+                        // VLC Player
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(if (isLandscape) compactBtnHeight else 44.dp)
+                                .tvFocusTarget(
+                                    label = "VLC Player",
+                                    category = "BUTTON",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.04f
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFF97316).copy(alpha = 0.16f))
+                                .border(1.dp, Color(0xFFF97316).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onDismiss()
+                                    launchVlc(context, selectedUrl, title)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFB923C),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "VLC Player",
+                                    color = Color(0xFFFB923C),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!isZip) {
+                    if (isLandscape) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PrimaryPlayButton(Modifier.weight(1f))
+                            SystemPlayerButton(Modifier.weight(1f))
+                        }
+                    } else {
+                        PrimaryPlayButton(Modifier.fillMaxWidth())
+                        SystemPlayerButton(Modifier.fillMaxWidth())
+                    }
+                    ExternalPlayersRow()
+                }
+
+                // Report Link & Copy Link 2-Column Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(utilityBtnHeight)
+                            .tvFocusTarget(
+                                label = if (reportedLocal) "Link Reported" else "Report Link",
+                                category = "BUTTON",
+                                actionHint = if (reportedLocal) "Reported" else "OK • Report",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.04f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.16f)
+                                else Color(0xFF27272A)
+                            )
+                            .border(
+                                1.dp,
+                                if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.35f)
+                                else Color.White.copy(alpha = 0.1f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable(enabled = !reportedLocal) {
+                                reportedLocal = true
+                                onReportLink?.invoke()
+                                Toast.makeText(context, "Link reported to admin for verification", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.ReportProblem,
+                                    contentDescription = null,
+                                    tint = if (reportedLocal) Color(0xFFFBBF24) else Color(0xFFA1A1AA),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (reportedLocal) "Link Reported" else "Report Link",
+                                    color = if (reportedLocal) Color(0xFFFBBF24) else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            Text(
+                                text = if (reportedLocal) "(Pending)" else "(if not Working)",
+                                color = if (reportedLocal) Color(0xFFFBBF24).copy(alpha = 0.8f) else Color(0xFF71717A),
+                                fontSize = 9.5.sp
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(utilityBtnHeight)
+                            .tvFocusTarget(
+                                label = "Copy Link",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.04f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF27272A))
+                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                copyToClipboard(context, selectedUrl)
+                                copied = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (copied) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                tint = if (copied) Color(0xFF34D399) else Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "VLC Player",
-                                color = Color(0xFFFB923C),
+                                text = if (copied) "Copied!" else "Copy Link",
+                                color = if (copied) Color(0xFF34D399) else Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp
                             )
                         }
                     }
                 }
-            }
 
-            // 4. Report Link & Copy Link 2-Column Row (Matching web MovieDetails.tsx lines 5236-5276)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Report Link (if not Working)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .then(
-                            if (!reportedLocal) {
-                                Modifier.tvFocusTarget(
-                                    label = "Report Link",
-                                    category = "BUTTON",
-                                    shape = RoundedCornerShape(12.dp),
-                                    scaleOnFocus = 1.04f
-                                )
-                            } else Modifier
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.16f)
-                            else Color(0xFF27272A)
-                        )
-                        .border(
-                            1.dp,
-                            if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.35f)
-                            else Color.White.copy(alpha = 0.1f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable(enabled = !reportedLocal) {
-                            reportedLocal = true
-                            onReportLink?.invoke()
-                            Toast.makeText(context, "Link reported to admin for verification", Toast.LENGTH_SHORT).show()
-                        }
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val downloadGradient = remember {
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFF2563EB), Color(0xFF4F46E5))
+                    )
+                }
+
+                @Composable
+                fun DirectDownloadButton(btnModifier: Modifier) {
+                    Box(
+                        modifier = btnModifier
+                            .height(if (isLandscape) primaryBtnHeight else 48.dp)
+                            .then(if (isZip) Modifier.focusRequester(primaryActionFocusRequester) else Modifier)
+                            .tvFocusTarget(
+                                label = if (isZip) "Download Zip" else "Download",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(downloadGradient)
+                            .clickable {
+                                onDismiss()
+                                downloadVideo(context, selectedUrl, title, linkName)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Default.ReportProblem,
+                                imageVector = Icons.Default.Download,
                                 contentDescription = null,
-                                tint = if (reportedLocal) Color(0xFFFBBF24) else Color(0xFFA1A1AA),
-                                modifier = Modifier.size(14.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (reportedLocal) "Link Reported" else "Report Link",
-                                color = if (reportedLocal) Color(0xFFFBBF24) else Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp
+                                text = if (isZip) "Download Zip" else "Download",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = if (isLandscape) 13.sp else 14.sp
                             )
                         }
-                        Text(
-                            text = if (reportedLocal) "(Pending)" else "(if not Working)",
-                            color = if (reportedLocal) Color(0xFFFBBF24).copy(alpha = 0.8f) else Color(0xFF71717A),
-                            fontSize = 9.5.sp
-                        )
                     }
                 }
 
-                // Copy Link
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .tvFocusTarget(
-                            label = "Copy Link",
-                            category = "BUTTON",
-                            shape = RoundedCornerShape(12.dp),
-                            scaleOnFocus = 1.04f
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF27272A))
-                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-                        .clickable {
-                            copyToClipboard(context, selectedUrl)
-                            copied = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (copied) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
-                            contentDescription = null,
-                            tint = if (copied) Color(0xFF34D399) else Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (copied) "Copied!" else "Copy Link",
-                            color = if (copied) Color(0xFF34D399) else Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp
-                        )
+                @Composable
+                fun TelegramShareButton(btnModifier: Modifier) {
+                    Box(
+                        modifier = btnModifier
+                            .height(if (isLandscape) primaryBtnHeight else compactBtnHeight)
+                            .tvFocusTarget(
+                                label = "Share / Open in Telegram",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TelegramBlue.copy(alpha = 0.15f))
+                            .border(1.dp, TelegramBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                onDismiss()
+                                launchTelegram(context, selectedUrl, title)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Send,
+                                contentDescription = null,
+                                tint = TelegramBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Share / Open in Telegram",
+                                color = TelegramBlue,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (isLandscape) 12.sp else 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-            }
 
-            // 5. Direct Download Button (Matching web MovieDetails.tsx lines 5278-5295)
-            val downloadGradient = remember {
-                Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF2563EB), Color(0xFF4F46E5))
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .then(if (isZip) Modifier.focusRequester(primaryActionFocusRequester) else Modifier)
-                    .tvFocusTarget(
-                        label = if (isZip) "Download Zip" else "Download",
-                        category = "BUTTON",
-                        shape = RoundedCornerShape(12.dp),
-                        scaleOnFocus = 1.03f
-                    )
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(downloadGradient)
-                    .clickable {
-                        onDismiss()
-                        downloadVideo(context, selectedUrl, title, linkName)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isZip) "Download Zip" else "Download",
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 14.sp
-                    )
+                if (isLandscape) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        DirectDownloadButton(Modifier.weight(1f))
+                        TelegramShareButton(Modifier.weight(1f))
+                    }
+                } else {
+                    DirectDownloadButton(Modifier.fillMaxWidth())
+                    TelegramShareButton(Modifier.fillMaxWidth())
                 }
-            }
 
-            // 6. Open in Telegram Option
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .tvFocusTarget(
-                        label = "Share / Open in Telegram",
-                        category = "BUTTON",
-                        shape = RoundedCornerShape(12.dp),
-                        scaleOnFocus = 1.03f
-                    )
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(TelegramBlue.copy(alpha = 0.15f))
-                    .border(1.dp, TelegramBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                    .clickable {
-                        onDismiss()
-                        launchTelegram(context, selectedUrl, title)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Send,
-                        contentDescription = null,
-                        tint = TelegramBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Share / Open in Telegram",
-                        color = TelegramBlue,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp
-                    )
-                }
-            }
-
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(if (isLandscape) 2.dp else 4.dp))
             }
         }
     }

@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,8 +27,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
@@ -65,6 +69,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.moviznow.app.ui.components.LocalTvFocusController
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -1792,10 +1797,17 @@ fun MovieDetailsScreen(
             style = ModalAnimationStyle.CONTAINER,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val configuration = LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+            val trailerScrollState = rememberScrollState()
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .safeDrawingPadding()
+                    .padding(if (isLandscape) 10.dp else 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val firstTrailerRequester = remember { FocusRequester() }
@@ -1806,16 +1818,20 @@ fun MovieDetailsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 460.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .widthIn(max = if (isLandscape) 600.dp else 460.dp)
+                        .heightIn(max = (screenHeightDp * 0.88f).dp)
+                        .clip(RoundedCornerShape(if (isLandscape) 18.dp else 22.dp))
                         .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(22.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(if (isLandscape) 18.dp else 22.dp))
                         .pointerInput(Unit) { detectTapGestures {} }
-                        .padding(20.dp)
+                        .padding(if (isLandscape) 16.dp else 20.dp)
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(trailerScrollState)
+                            .remoteStepScroll(trailerScrollState, focusRequester = firstTrailerRequester),
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1833,7 +1849,7 @@ fun MovieDetailsScreen(
                                 Text(
                                     text = "Select Trailer",
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 17.sp,
+                                    fontSize = if (isLandscape) 16.sp else 17.sp,
                                     fontWeight = FontWeight.Black
                                 )
                             }
@@ -1858,73 +1874,91 @@ fun MovieDetailsScreen(
                             }
                         }
 
-                        allTrailers.forEachIndexed { index, trailer ->
-                            val isYt = trailer.url.contains("youtube.com", true) || trailer.url.contains("youtu.be", true)
-                            val trailerLabel = trailer.title.ifBlank { "Official Trailer" }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .let { if (index == 0) it.focusRequester(firstTrailerRequester) else it }
-                                    .tvFocusTarget(
-                                        label = trailerLabel,
-                                        category = "TRAILER",
-                                        actionHint = "OK • Watch",
-                                        shape = RoundedCornerShape(14.dp),
-                                        scaleOnFocus = 1.02f
-                                    )
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        showTrailerSelectionModal = false
-                                        activeTrailerUrl = trailer.url
-                                        activeTrailerTitle = "${currentContent.title} - ${trailer.title}"
-                                        showTrailerPopup = true
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                        val rows = if (isLandscape && allTrailers.size > 1) {
+                            allTrailers.chunked(2)
+                        } else {
+                            allTrailers.map { listOf(it) }
+                        }
+
+                        rows.forEachIndexed { rowIdx, rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                rowItems.forEachIndexed { colIdx, trailer ->
+                                    val globalIdx = if (isLandscape && allTrailers.size > 1) rowIdx * 2 + colIdx else rowIdx
+                                    val isYt = trailer.url.contains("youtube.com", true) || trailer.url.contains("youtu.be", true)
+                                    val trailerLabel = trailer.title.ifBlank { "Official Trailer" }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .let { if (globalIdx == 0) it.focusRequester(firstTrailerRequester) else it }
+                                            .tvFocusTarget(
+                                                label = trailerLabel,
+                                                category = "TRAILER",
+                                                actionHint = "OK • Watch",
+                                                shape = RoundedCornerShape(14.dp),
+                                                scaleOnFocus = 1.02f
+                                            )
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                showTrailerSelectionModal = false
+                                                activeTrailerUrl = trailer.url
+                                                activeTrailerTitle = "${currentContent.title} - ${trailer.title}"
+                                                showTrailerPopup = true
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = if (isLandscape) 10.dp else 12.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isYt) Color(0xFFEF4444).copy(alpha = 0.2f)
-                                                    else Color(0xFF10B981).copy(alpha = 0.2f)
-                                                ),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = null,
-                                                tint = if (isYt) Color(0xFFEF4444) else Color(0xFF10B981),
-                                                modifier = Modifier.size(18.dp)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(if (isLandscape) 30.dp else 34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isYt) Color(0xFFEF4444).copy(alpha = 0.2f)
+                                                            else Color(0xFF10B981).copy(alpha = 0.2f)
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayArrow,
+                                                        contentDescription = null,
+                                                        tint = if (isYt) Color(0xFFEF4444) else Color(0xFF10B981),
+                                                        modifier = Modifier.size(17.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Text(
+                                                    text = trailerLabel,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontSize = if (isLandscape) 12.5.sp else 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Watch",
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text(
-                                            text = trailerLabel,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
-                                    Text(
-                                        text = "Watch",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                }
+                                if (isLandscape && allTrailers.size > 1 && rowItems.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -1983,6 +2017,12 @@ fun MovieDetailsScreen(
             style = ModalAnimationStyle.CONTAINER,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val configuration = LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+            val btnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+            val lockedScrollState = rememberScrollState()
             val actionBtnRequester = remember { FocusRequester() }
             LaunchedEffect(Unit) {
                 delay(80)
@@ -1991,41 +2031,46 @@ fun MovieDetailsScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .safeDrawingPadding()
+                    .padding(if (isLandscape) 10.dp else 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 420.dp)
-                        .clip(RoundedCornerShape(24.dp))
+                        .widthIn(max = if (isLandscape) 500.dp else 420.dp)
+                        .heightIn(max = (screenHeightDp * 0.88f).dp)
+                        .clip(RoundedCornerShape(if (isLandscape) 20.dp else 24.dp))
                         .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(24.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(if (isLandscape) 20.dp else 24.dp))
                         .pointerInput(Unit) { detectTapGestures {} }
-                        .padding(22.dp)
+                        .padding(if (isLandscape) 16.dp else 22.dp)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(lockedScrollState)
+                            .remoteStepScroll(lockedScrollState, focusRequester = actionBtnRequester)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
                             tint = Color(0xFF10B981),
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(if (isLandscape) 28.dp else 34.dp)
                         )
                         Text(
                             text = lockedDialogTitle.ifBlank { "Content Locked" },
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
+                            fontSize = if (isLandscape) 16.sp else 18.sp
                         )
                         Text(
                             text = lockedDialogMessage,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp
+                            fontSize = if (isLandscape) 13.sp else 14.sp,
+                            lineHeight = if (isLandscape) 18.sp else 20.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
@@ -2035,13 +2080,15 @@ fun MovieDetailsScreen(
                         ) {
                             TextButton(
                                 onClick = { showLockedDialog = false },
-                                modifier = Modifier.tvFocusTarget(
-                                    label = "Close",
-                                    category = "DIALOG",
-                                    actionHint = "OK • Close",
-                                    shape = RoundedCornerShape(10.dp),
-                                    scaleOnFocus = 1.05f
-                                )
+                                modifier = Modifier
+                                    .heightIn(min = btnHeight)
+                                    .tvFocusTarget(
+                                        label = "Close",
+                                        category = "DIALOG",
+                                        actionHint = "OK • Close",
+                                        shape = RoundedCornerShape(10.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
                             ) {
                                 Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -2063,6 +2110,7 @@ fun MovieDetailsScreen(
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
+                                    .heightIn(min = btnHeight)
                                     .focusRequester(actionBtnRequester)
                                     .tvFocusTarget(
                                         label = lockedDialogActionLabel.ifBlank { "OK" },

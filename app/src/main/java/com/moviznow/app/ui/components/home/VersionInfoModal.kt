@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +33,7 @@ import com.moviznow.app.BuildConfig
 import com.moviznow.app.data.repository.RemoteCatalogTransport
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
@@ -71,10 +73,21 @@ fun VersionInfoModal(
         backdropColor = Color.Black.copy(alpha = 0.72f),
         dismissOnBackdropClick = true
     ) { animateAndDismiss ->
+        val configuration = LocalConfiguration.current
+        val screenWidthDp = configuration.screenWidthDp
+        val screenHeightDp = configuration.screenHeightDp
+        val isLandscape = screenWidthDp > screenHeightDp
+        val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.84f).coerceIn(520f, 660f).dp else 460.dp
+        val modalMaxHeight = (screenHeightDp * 0.90f).dp
+        val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+        val scrollState = rememberScrollState()
+
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .wrapContentHeight(),
+                .fillMaxWidth(0.94f)
+                .safeDrawingPadding()
+                .widthIn(max = modalMaxWidth)
+                .heightIn(max = modalMaxHeight),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -82,9 +95,10 @@ fun VersionInfoModal(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .verticalScroll(scrollState)
+                    .remoteStepScroll(scrollState = scrollState, stepDp = 160.dp)
+                    .padding(if (isLandscape) 16.dp else 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 16.dp)
             ) {
                 // Header
                 Row(
@@ -249,29 +263,62 @@ fun VersionInfoModal(
                 }
 
                 // Explanations
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VersionTierCard(
-                        title = "Major ($major)",
-                        description = "Core application architecture, unified web layout integration, and major feature updates.",
-                        icon = Icons.Default.Layers,
-                        accent = Color(0xFF818CF8)
-                    )
-                    VersionTierCard(
-                        title = "Minor ($minor)",
-                        description = "Catalog sync improvements, enhanced streaming links, and newly added OTT categories.",
-                        icon = Icons.Default.Build,
-                        accent = Color(0xFF38BDF8)
-                    )
-                    VersionTierCard(
-                        title = "Patch ($patch)",
-                        description = "Bug fixes, memory optimizations, and fast offline asset caching.",
-                        icon = Icons.Default.Schedule,
-                        accent = Color(0xFFFBBF24)
-                    )
+                if (isLandscape) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            VersionTierCard(
+                                title = "Major ($major)",
+                                description = "Core architecture, unified layout integration & major features.",
+                                icon = Icons.Default.Layers,
+                                accent = Color(0xFF818CF8)
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            VersionTierCard(
+                                title = "Minor ($minor)",
+                                description = "Catalog sync improvements, streaming links & OTT categories.",
+                                icon = Icons.Default.Build,
+                                accent = Color(0xFF38BDF8)
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            VersionTierCard(
+                                title = "Patch ($patch)",
+                                description = "Bug fixes, memory optimizations & fast offline caching.",
+                                icon = Icons.Default.Schedule,
+                                accent = Color(0xFFFBBF24)
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VersionTierCard(
+                            title = "Major ($major)",
+                            description = "Core application architecture, unified web layout integration, and major feature updates.",
+                            icon = Icons.Default.Layers,
+                            accent = Color(0xFF818CF8)
+                        )
+                        VersionTierCard(
+                            title = "Minor ($minor)",
+                            description = "Catalog sync improvements, enhanced streaming links, and newly added OTT categories.",
+                            icon = Icons.Default.Build,
+                            accent = Color(0xFF38BDF8)
+                        )
+                        VersionTierCard(
+                            title = "Patch ($patch)",
+                            description = "Bug fixes, memory optimizations, and fast offline asset caching.",
+                            icon = Icons.Default.Schedule,
+                            accent = Color(0xFFFBBF24)
+                        )
+                    }
                 }
 
                 val gotItFocusRequester = remember { FocusRequester() }
                 LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(80L)
                     runCatching { gotItFocusRequester.requestFocus() }
                 }
 
@@ -282,8 +329,11 @@ fun VersionInfoModal(
                         contentColor = Color.Black
                     ),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth(if (isLandscape) 0.5f else 1f)
+                        .align(Alignment.CenterHorizontally)
+                        .height(actionBtnHeight)
                         .focusRequester(gotItFocusRequester)
                         .tvFocusTarget(
                             label = "Got It",

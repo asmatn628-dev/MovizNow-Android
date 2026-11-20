@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,9 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,10 +154,27 @@ fun NotificationMenu(
             dismissOnBackdropClick = true,
             contentAlignment = Alignment.TopCenter
         ) { animateAndDismiss ->
+            val configuration = LocalConfiguration.current
+            val screenWidthDp = configuration.screenWidthDp
+            val screenHeightDp = configuration.screenHeightDp
+            val isLandscape = screenWidthDp > screenHeightDp
+            val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.80f).coerceIn(480f, 640f).dp else 480.dp
+            val modalMaxHeight = (screenHeightDp * 0.88f).coerceAtMost(560f).dp
+            val notifListState = rememberLazyListState()
+            val closeFocusRequester = remember { FocusRequester() }
+
+            LaunchedEffect(isOpen) {
+                if (isOpen) {
+                    kotlinx.coroutines.delay(90L)
+                    runCatching { closeFocusRequester.requestFocus() }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 48.dp),
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp, vertical = if (isLandscape) 10.dp else 44.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
                 Surface(
@@ -166,8 +187,8 @@ fun NotificationMenu(
                     shadowElevation = 16.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 480.dp)
-                        .heightIn(max = 560.dp)
+                        .widthIn(max = modalMaxWidth)
+                        .heightIn(max = modalMaxHeight)
                         .pointerInput(Unit) { detectTapGestures {} }
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -178,7 +199,7 @@ fun NotificationMenu(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                                .padding(horizontal = 18.dp, vertical = if (isLandscape) 10.dp else 14.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
@@ -222,7 +243,17 @@ fun NotificationMenu(
 
                             IconButton(
                                 onClick = animateAndDismiss,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .focusRequester(closeFocusRequester)
+                                    .tvFocusTarget(
+                                        label = "Close Notifications",
+                                        category = "BUTTON",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.12f
+                                    )
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -273,7 +304,10 @@ fun NotificationMenu(
                             }
                         } else {
                             LazyColumn(
-                                modifier = Modifier.weight(1f),
+                                state = notifListState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .remoteStepScroll(listState = notifListState, stepDp = 180.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp)
                             ) {
                                 items(
@@ -336,6 +370,14 @@ private fun NotificationItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = notification.title,
+                category = "NOTIFICATION",
+                actionHint = "OK • Open",
+                shape = RoundedCornerShape(10.dp),
+                scaleOnFocus = 1.015f
+            )
+            .clip(RoundedCornerShape(10.dp))
             .clickable { onItemClick() }
             .background(if (isNew) Emerald500.copy(alpha = 0.06f) else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 10.dp),
