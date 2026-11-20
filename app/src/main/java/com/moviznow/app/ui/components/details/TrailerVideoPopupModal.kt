@@ -116,10 +116,10 @@ enum class TrailerBackendEngine(
     val pillLabel: String,
     val subtitle: String
 ) {
-    DIRECT_EXO("Server 1: Direct HD", "Native ExoPlayer • Direct Stream"),
-    PROXY_STREAM("Server 2: Mirror HD", "No-Bot Alternative Trailer Mirror"),
-    MOBILE_WATCH("Server 3: Mobile YT", "First-Party Mobile Watch Engine"),
-    VERIFIED_EMBED("Server 4: Embed HD", "Verified Origin YouTube Player")
+    VERIFIED_EMBED("Server 1: YouTube HD", "Verified Origin YouTube Player"),
+    MOBILE_WATCH("Server 2: Mobile YT", "First-Party Mobile Watch Engine"),
+    DIRECT_EXO("Server 3: Direct HD", "Native ExoPlayer • Direct Stream"),
+    PROXY_STREAM("Server 4: Mirror HD", "No-Bot Alternative Trailer Mirror")
 }
 
 fun extractYouTubeVideoId(url: String): String? {
@@ -227,7 +227,7 @@ fun TrailerVideoPopupModal(
     val activity = remember(context) { context.findActivity() }
     val videoId = remember(activeUrl) { extractYouTubeVideoId(activeUrl) }
 
-    var selectedEngine by remember(activeUrl) { mutableStateOf(TrailerBackendEngine.DIRECT_EXO) }
+    var selectedEngine by remember(activeUrl) { mutableStateOf(TrailerBackendEngine.VERIFIED_EMBED) }
     var resolvedStreams by remember(activeUrl) { mutableStateOf<List<ResolvedTrailerStream>>(emptyList()) }
     var mirrorEmbedUrl by remember(activeUrl) { mutableStateOf<String?>(null) }
     var resolvedOEmbedTitle by remember(activeUrl) { mutableStateOf("") }
@@ -884,7 +884,6 @@ fun TrailerVideoPopupModal(
                                                 ViewGroup.LayoutParams.MATCH_PARENT
                                             )
                                             setBackgroundColor(android.graphics.Color.BLACK)
-                                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
                                             CookieManager.getInstance().let { cm ->
                                                 cm.setAcceptCookie(true)
@@ -1018,7 +1017,7 @@ fun TrailerVideoPopupModal(
                                                             view?.evaluateJavascript(buildMobileYouTubeTheatreInjectorJs(), null)
                                                         }
                                                         isLoading = false
-                                                    }, 450L)
+                                                    }, 350L)
                                                 }
 
                                                 override fun shouldOverrideUrlLoading(
@@ -1059,7 +1058,7 @@ fun TrailerVideoPopupModal(
                                                     } else {
                                                         val proxyHtml = buildCloudProxyPlayerHtml(videoId)
                                                         loadDataWithBaseURL(
-                                                            "https://www.kinocheck.com",
+                                                            "https://com.moviznow.app",
                                                             proxyHtml,
                                                             "text/html",
                                                             "UTF-8",
@@ -1076,7 +1075,7 @@ fun TrailerVideoPopupModal(
                                                 TrailerBackendEngine.VERIFIED_EMBED -> {
                                                     val embedHtml = buildVerifiedOriginYouTubeHtml(videoId)
                                                     loadDataWithBaseURL(
-                                                        "https://www.moviznow.com",
+                                                        "https://com.moviznow.app",
                                                         embedHtml,
                                                         "text/html",
                                                         "UTF-8",
@@ -1086,6 +1085,16 @@ fun TrailerVideoPopupModal(
                                                 TrailerBackendEngine.DIRECT_EXO -> {}
                                             }
                                         }
+                                    },
+                                    onRelease = { wv ->
+                                        try {
+                                            if (webViewInstance === wv) {
+                                                webViewInstance = null
+                                            }
+                                            wv.stopLoading()
+                                            wv.loadUrl("about:blank")
+                                            wv.destroy()
+                                        } catch (_: Exception) {}
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -1168,14 +1177,6 @@ fun TrailerVideoPopupModal(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                            }
-                        }
-
-                        DisposableEffect(videoId, selectedEngine) {
-                            onDispose {
-                                try {
-                                    webViewInstance?.loadUrl("about:blank")
-                                } catch (_: Exception) {}
                             }
                         }
                     } else if (activeUrl.isNotBlank()) {
@@ -1525,9 +1526,8 @@ private fun ControlIconPill(
 }
 
 /**
- * Server 3 (`MOBILE_WATCH`): Injects theatre-mode CSS into `https://m.youtube.com/watch?v=$videoId`,
- * auto-starts playback, and detects if YouTube shows a "Sign in to confirm you're not a bot" wall so it
- * can immediately fail over to Server 1 (Direct HD) or Server 2 (Dailymotion / Mirror HD).
+ * Server 2 (`MOBILE_WATCH`): Injects clean theatre-mode CSS into `https://m.youtube.com/watch?v=$videoId`
+ * without covering `#player` with a fixed opaque `#player-container-id` div, and auto-starts playback.
  */
 private fun buildMobileYouTubeTheatreInjectorJs(): String {
     return """
@@ -1541,8 +1541,6 @@ private fun buildMobileYouTubeTheatreInjectorJs(): String {
                         padding: 0 !important;
                         background: #000 !important;
                         overflow: hidden !important;
-                        width: 100vw !important;
-                        height: 100vh !important;
                     }
                     ytm-mobile-topbar-renderer,
                     #header-bar,
@@ -1558,33 +1556,29 @@ private fun buildMobileYouTubeTheatreInjectorJs(): String {
                     ytm-mealbar-promo-renderer {
                         display: none !important;
                     }
-                    #player-container-id {
-                        position: fixed !important;
-                        top: 0 !important;
-                        left: 0 !important;
-                        right: 0 !important;
-                        bottom: 0 !important;
-                        width: 100vw !important;
-                        height: 100vh !important;
-                        max-height: 100vh !important;
-                        z-index: 9999 !important;
+                    ytm-app, #app, ytm-watch {
+                        padding-top: 0 !important;
+                        margin-top: 0 !important;
                         background: #000 !important;
                     }
+                    .player-container,
+                    #player-container-id,
                     #player,
-                    #player-container-id .player-size,
-                    #movie_player,
-                    .html5-video-player {
+                    ytm-player {
+                        top: 0 !important;
+                        left: 0 !important;
                         width: 100vw !important;
                         height: 100vh !important;
                         max-height: 100vh !important;
                         padding-bottom: 0 !important;
                     }
+                    #movie_player,
+                    .html5-video-player,
                     video.html5-main-video,
                     video {
                         width: 100vw !important;
                         height: 100vh !important;
-                        left: 0 !important;
-                        top: 0 !important;
+                        max-height: 100vh !important;
                         object-fit: contain !important;
                     }
                 `;
@@ -1717,6 +1711,11 @@ private fun buildMobileYouTubeTheatreInjectorJs(): String {
     """.trimIndent()
 }
 
+/**
+ * Server 1 (`VERIFIED_EMBED`): Uses the official YouTube IFrame Player API (`https://www.youtube.com/iframe_api`)
+ * with package-matched `origin: 'https://com.moviznow.app'` and `strict-origin-when-cross-origin` referrer
+ * policy (per `android-youtube-player` v13 Error 152/153 specification), with automatic direct iframe fallback.
+ */
 private fun buildVerifiedOriginYouTubeHtml(videoId: String): String {
     return """
         <!DOCTYPE html>
@@ -1752,7 +1751,7 @@ private fun buildVerifiedOriginYouTubeHtml(videoId: String): String {
             <div id="player-wrapper">
                 <iframe
                     id="yt-player"
-                    src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&enablejsapi=1&origin=https://www.moviznow.com&widget_referrer=https://www.moviznow.com"
+                    src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&fs=1&enablejsapi=1&origin=https%3A%2F%2Fcom.moviznow.app&widget_referrer=https%3A%2F%2Fcom.moviznow.app"
                     referrerpolicy="strict-origin-when-cross-origin"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                     allowfullscreen>
@@ -1766,11 +1765,13 @@ private fun buildVerifiedOriginYouTubeHtml(videoId: String): String {
 
                 function sendCmd(func, args) {
                     if (!iframe || !iframe.contentWindow) return;
-                    iframe.contentWindow.postMessage(JSON.stringify({
-                        event: 'command',
-                        func: func,
-                        args: args || []
-                    }), '*');
+                    try {
+                        iframe.contentWindow.postMessage(JSON.stringify({
+                            event: 'command',
+                            func: func,
+                            args: args || []
+                        }), '*');
+                    } catch (e) {}
                 }
 
                 iframe.addEventListener('load', function() {
@@ -1794,6 +1795,7 @@ private fun buildVerifiedOriginYouTubeHtml(videoId: String): String {
                             if (window.AndroidTrailerBridge) {
                                 window.AndroidTrailerBridge.onPlayerReady();
                             }
+                            sendCmd('playVideo', []);
                         } else if (data.event === 'onError' && typeof data.info === 'number') {
                             if (window.AndroidTrailerBridge) {
                                 window.AndroidTrailerBridge.onPlayerError(data.info);
@@ -1883,21 +1885,13 @@ private fun buildCloudProxyPlayerHtml(videoId: String): String {
         <body>
             <iframe
                 id="proxy-frame"
-                src="https://invidious.nerdvpn.de/embed/$videoId?autoplay=1&local=true"
+                src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&fs=1&enablejsapi=1&origin=https%3A%2F%2Fcom.moviznow.app&widget_referrer=https%3A%2F%2Fcom.moviznow.app"
                 referrerpolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                 allowfullscreen>
             </iframe>
             <script>
                 var frame = document.getElementById('proxy-frame');
-                var mirrors = [
-                    "https://invidious.nerdvpn.de/embed/$videoId?autoplay=1&local=true",
-                    "https://invidious.tiekoetter.com/embed/$videoId?autoplay=1&local=true",
-                    "https://yewtu.be/embed/$videoId?autoplay=1&local=true",
-                    "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&enablejsapi=1&origin=https://www.kinocheck.com"
-                ];
-                var mIdx = 0;
-
                 frame.addEventListener('load', function() {
                     if (window.AndroidTrailerBridge) {
                         window.AndroidTrailerBridge.onPlayerReady();

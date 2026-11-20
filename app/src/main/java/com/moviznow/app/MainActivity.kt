@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -1021,24 +1022,25 @@ class MainActivity : AppCompatActivity() {
                     },
                     containerColor = MaterialTheme.colorScheme.background
                 ) { innerPadding ->
+                    val isShowingDetails = isUserLoggedIn &&
+                        isCatalogLoaded &&
+                        currentRoute == "details" &&
+                        !selectedContentId.isNullOrBlank()
+
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(top = if (isLandscape) 0.dp else innerPadding.calculateTopPadding())
                     ) {
-                        if (isLandscape) {
+                        if (isLandscape && !isShowingDetails) {
                             renderAppHeader(true)
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .clipToBounds()
                         ) {
-                        val isShowingDetails = isUserLoggedIn &&
-                            isCatalogLoaded &&
-                            currentRoute == "details" &&
-                            !selectedContentId.isNullOrBlank()
-
                         val baseRoute = remember(currentRoute, navigationBackStack.size) {
                             if (currentRoute == "details") {
                                 navigationBackStack.lastOrNull { it != "details" } ?: "home"
@@ -1097,6 +1099,7 @@ class MainActivity : AppCompatActivity() {
                             .graphicsLayer {
                                 if (detailsParallaxProgress > 0f) {
                                     translationX = -size.width * 0.14f * detailsParallaxProgress
+                                    alpha = (1f - detailsParallaxProgress).coerceIn(0f, 1f)
                                 }
                             }
 

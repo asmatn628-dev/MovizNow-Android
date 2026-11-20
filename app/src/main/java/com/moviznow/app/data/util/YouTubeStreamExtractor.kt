@@ -536,10 +536,20 @@ object YouTubeStreamExtractor {
     }
 
     /**
-     * Performs a fast ranged GET request (first 2 KB) to confirm the URL returns HTTP 200/206
-     * and a binary/video Content-Type (rejecting Cloudflare/Anubis HTML pages or 403 errors).
+     * Performs a fast ranged GET request (first 2 KB) for third-party proxy URLs to confirm
+     * the URL returns HTTP 200/206 and a binary/video Content-Type (rejecting Cloudflare/Anubis HTML pages).
+     * Direct CDN URLs (googlevideo.com, imdb-video.media-imdb.com, itunes.apple.com) are passed directly
+     * to ExoPlayer so single-use range tokens are not consumed before playback starts.
      */
     private fun verifyPlayableStreamUrl(stream: ResolvedTrailerStream): Boolean {
+        val lowerUrl = stream.url.lowercase()
+        if (lowerUrl.contains("googlevideo.com") ||
+            lowerUrl.contains("imdb-video.media-imdb.com") ||
+            lowerUrl.contains("itunes.apple.com") ||
+            lowerUrl.contains("mzstatic.com")
+        ) {
+            return true
+        }
         return try {
             val reqBuilder = Request.Builder()
                 .url(stream.url)
@@ -605,7 +615,8 @@ object YouTubeStreamExtractor {
                     if (client.androidSdkVersion != null) {
                         put("androidSdkVersion", client.androidSdkVersion)
                     }
-                    if (!visitorData.isNullOrBlank()) {
+                    // Only attach WEB visitorData to web-embedded clients to avoid client-type mismatch
+                    if (client.isEmbedded && !visitorData.isNullOrBlank()) {
                         put("visitorData", visitorData)
                     }
                 }
@@ -642,6 +653,19 @@ object YouTubeStreamExtractor {
                     if (bodyStr.isBlank()) return@use
                     val json = JSONObject(bodyStr)
                     val streamingData = json.optJSONObject("streamingData") ?: return@use
+
+                    val hlsManifestUrl = streamingData.optString("hlsManifestUrl")
+                    if (hlsManifestUrl.isNotBlank()) {
+                        found.add(
+                            ResolvedTrailerStream(
+                                url = hlsManifestUrl,
+                                sourceLabel = "Direct YT HLS (${client.clientName})",
+                                qualityLabel = "Adaptive HD",
+                                userAgent = client.userAgent,
+                                isHls = true
+                            )
+                        )
+                    }
 
                     val formats = streamingData.optJSONArray("formats") ?: JSONArray()
                     val candidateFormats = mutableListOf<Pair<Int, ResolvedTrailerStream>>()
