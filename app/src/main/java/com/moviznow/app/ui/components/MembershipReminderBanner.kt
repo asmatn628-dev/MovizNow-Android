@@ -32,9 +32,12 @@ import com.moviznow.app.data.model.UnifiedMembershipPlan
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.model.VIP_PLANS
 import com.moviznow.app.data.model.formatPkrPrice
+import androidx.compose.ui.platform.LocalContext
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.data.util.RoleUtils
 import kotlinx.coroutines.delay
+
+private const val THIRTY_HOURS_MS = 30L * 60L * 60L * 1000L
 
 @Composable
 fun MembershipReminderBanner(
@@ -54,10 +57,9 @@ fun MembershipReminderBanner(
     if (isStaff) return
 
     val resolvedStatus = userProfile.effectiveStatus.lowercase().trim()
-    val isRoleMember = role == "vip" || role == "basic" || role == "trial"
     val isStatusActive = resolvedStatus == "active"
     val isExpiredByDate = userProfile.isExpired
-    val hasActiveMembership = isRoleMember && isStatusActive && !isExpiredByDate
+    val hasActiveMembership = isStatusActive && !isExpiredByDate
 
     if (hasActiveMembership) return
 
@@ -67,13 +69,34 @@ fun MembershipReminderBanner(
     val isMembershipExpired = !isTrial && isExpired
     val isPending = resolvedStatus == "pending"
 
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("moviznow_safe_storage", android.content.Context.MODE_PRIVATE)
+    }
+    val dismissalKey = remember(userProfile.uid) {
+        "membership_popup_dismissed_at_${userProfile.uid}"
+    }
+
+    fun isDismissedWithin30Hours(): Boolean {
+        val lastDismissed = prefs.getLong(dismissalKey, prefs.getLong("membership_popup_dismissed_at", 0L))
+        return lastDismissed > 0L && (System.currentTimeMillis() - lastDismissed) < THIRTY_HOURS_MS
+    }
+
+    fun dismissPopupFor30Hours() {
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .putLong(dismissalKey, now)
+            .putLong("membership_popup_dismissed_at", now)
+            .apply()
+    }
+
     val currentLang by languageManager.currentLanguage.collectAsState()
     fun t(key: String): String = languageManager.getString(key)
 
     var selectedTier by remember { mutableStateOf("vip") } // "vip" or "basic"
     var isPopupOpen by remember { mutableStateOf(false) }
     var isPillReady by remember(userProfile.uid, isProfileSyncing) { mutableStateOf(false) }
-    var hasDismissedInSession by remember { mutableStateOf(false) }
+    var hasDismissedInSession by remember(userProfile.uid) { mutableStateOf(isDismissedWithin30Hours()) }
 
     val isExcludedRoute = currentRoute in listOf("membership", "top_up", "login", "admin", "admin_content", "admin_users")
 
@@ -85,9 +108,9 @@ fun MembershipReminderBanner(
         }
         delay(3500)
         isPillReady = true
-        if (!hasDismissedInSession) {
+        if (!hasDismissedInSession && !isDismissedWithin30Hours()) {
             delay(4500)
-            if (!hasDismissedInSession && !isProfileSyncing) {
+            if (!hasDismissedInSession && !isDismissedWithin30Hours() && !isProfileSyncing) {
                 isPopupOpen = true
             }
         }
@@ -165,6 +188,7 @@ fun MembershipReminderBanner(
         onDismissRequest = {
             isPopupOpen = false
             hasDismissedInSession = true
+            dismissPopupFor30Hours()
         },
         style = ModalAnimationStyle.CONTAINER,
         backdropColor = Color.Black.copy(alpha = 0.85f),
@@ -229,6 +253,7 @@ fun MembershipReminderBanner(
                             onClick = {
                                 isPopupOpen = false
                                 hasDismissedInSession = true
+                                dismissPopupFor30Hours()
                             },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -493,6 +518,7 @@ fun MembershipReminderBanner(
                                         .clickable {
                                             isPopupOpen = false
                                             hasDismissedInSession = true
+                                            dismissPopupFor30Hours()
                                         }
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )

@@ -105,6 +105,9 @@ object UsersUtils {
         }
 
         if (trimmedExpiry == null) {
+            if (normalizedRole == "selected_content") {
+                return profile.copy(expiryDate = null)
+            }
             if (normalizedStatus != "suspended" && normalizedStatus != "pending") {
                 return profile.copy(status = "pending", expiryDate = null)
             }

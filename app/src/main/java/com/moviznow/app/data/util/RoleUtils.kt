@@ -118,10 +118,31 @@ object RoleUtils {
     }
 
     /**
+     * Assigned / Selected content is accessible for all roles and statuses EXCEPT:
+     * - role 'user' with 'pending' status
+     * - role 'selected_content' with 'expired' status
+     */
+    fun canAccessAssignedContent(profile: UserProfile?): Boolean {
+        if (profile == null || profile.isGuest) return false
+        if (canManageContent(profile)) return true
+        val role = profile.role.trim().lowercase()
+        val rawStatus = profile.status.trim().lowercase()
+        val effStatus = profile.effectiveStatus.trim().lowercase()
+        if (role == "user" && (rawStatus == "pending" || effStatus == "pending")) {
+            return false
+        }
+        if (role == "selected_content" && (rawStatus == "expired" || effStatus == "expired")) {
+            return false
+        }
+        return true
+    }
+
+    /**
      * Returns true if the content (whole item or any specific season like "contentId:s2")
-     * is explicitly assigned to the user via assignedContent.
+     * is explicitly assigned to the user via assignedContent and accessible for their role/status.
      */
     fun isContentAssigned(profile: UserProfile?, contentId: String): Boolean {
+        if (!canAccessAssignedContent(profile)) return false
         val cleanId = contentId.trim()
         if (cleanId.isBlank()) return false
         return normalizeAssignedEntries(profile).any { entry ->
@@ -135,6 +156,7 @@ object RoleUtils {
      * to the user via assignedContent (entry without ":season" or with ":all" / ":*").
      */
     fun hasFullContentAssignment(profile: UserProfile?, contentId: String): Boolean {
+        if (!canAccessAssignedContent(profile)) return false
         val cleanId = contentId.trim()
         if (cleanId.isBlank()) return false
         return normalizeAssignedEntries(profile).any { entry ->
@@ -195,7 +217,8 @@ object RoleUtils {
      */
     fun sortAccessibleFirst(items: List<ContentItem>, profile: UserProfile?): List<ContentItem> {
         if (items.size <= 1) return items
-        val normalizedAssigned = normalizeAssignedEntries(profile)
+        val canUseAssigned = canAccessAssignedContent(profile)
+        val normalizedAssigned = if (canUseAssigned) normalizeAssignedEntries(profile) else emptyList()
         val role = profile?.role?.lowercase()?.trim() ?: ""
         val email = profile?.email?.lowercase()?.trim() ?: ""
         val isStaffOrAdmin = profile != null &&
@@ -294,6 +317,7 @@ object RoleUtils {
      * Returns list of allowed season numbers or IDs explicitly assigned to the user
      */
     fun getAllowedSeasonIdentifiers(profile: UserProfile?, contentId: String): List<String> {
+        if (!canAccessAssignedContent(profile)) return emptyList()
         val cleanId = contentId.trim()
         if (profile == null || cleanId.isBlank()) return emptyList()
         return normalizeAssignedEntries(profile)

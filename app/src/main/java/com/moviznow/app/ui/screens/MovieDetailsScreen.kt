@@ -157,6 +157,10 @@ fun MovieDetailsScreen(
     onPlayFuInApp: ((url: String, title: String) -> Unit)? = null,
     onRecommendedClick: (String) -> Unit,
     onLoginPrompt: () -> Unit = {},
+    cartItems: List<com.moviznow.app.data.model.OrderItemRecord> = emptyList(),
+    movieFee: Int = 50,
+    seasonFee: Int = 100,
+    onAddToCart: (com.moviznow.app.data.model.OrderItemRecord) -> Unit = {},
     onNavigateToMembership: () -> Unit = {},
     onNavigateToCart: () -> Unit = {},
     onNavigateToContact: () -> Unit = {},
@@ -477,6 +481,11 @@ fun MovieDetailsScreen(
         }
     }
 
+    var lockedDialogSeasonNumber by remember { mutableStateOf<Int?>(null) }
+    val isUserStatusActive = remember(userProfile?.status, userProfile?.expiryDate) {
+        userProfile != null && userProfile.effectiveStatus.equals("active", ignoreCase = true) && !userProfile.isExpired
+    }
+
     // Access check helper
     fun verifyAccess(link: StreamLink? = null, seasonNumber: Int? = null): Boolean {
         val eligibility = RoleUtils.checkEligibility(
@@ -491,6 +500,7 @@ fun MovieDetailsScreen(
         lockedDialogMessage = eligibility.message
         lockedDialogActionLabel = eligibility.actionLabel
         lockedDialogActionType = eligibility.actionType
+        lockedDialogSeasonNumber = seasonNumber
         showLockedDialog = true
         return false
     }
@@ -1199,7 +1209,9 @@ fun MovieDetailsScreen(
                             val prompt = remember(userProfile, currentContent) {
                                 RoleUtils.checkEligibility(userProfile, currentContent)
                             }
-                            val priceLabel = if (currentContent.type.equals("movie", ignoreCase = true)) "Rs 50" else "Rs 100"
+                            val isSCO = currentContent.status.equals("selected_content", ignoreCase = true)
+                            val finalMoviePrice = if (isSCO) movieFee * 2 else movieFee
+                            val isMovieInCart = cartItems.any { it.contentId == currentContent.id && it.type == "movie" }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1279,71 +1291,96 @@ fun MovieDetailsScreen(
                                             )
                                         }
 
-                                        // Add to Cart button
-                                        Box(
-                                            modifier = Modifier
-                                                .tvFocusTarget(
-                                                    label = "Add to Cart ($priceLabel)",
-                                                    category = "BUTTON",
-                                                    actionHint = "OK • Cart",
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    scaleOnFocus = 1.05f
-                                                )
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0xFF10B981).copy(alpha = 0.16f))
-                                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                                                .clickable { onNavigateToCart() }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Default.ShoppingCart,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFF10B981),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text(
-                                                    text = "Add to Cart ($priceLabel)",
-                                                    color = Color(0xFF10B981),
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.5.sp
-                                                )
+                                        // Always show Add to Cart / View Cart button for restricted movies regardless of role or status
+                                        if (!isSeriesContent) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvFocusTarget(
+                                                        label = if (isMovieInCart) "View Cart" else "Add to Cart (Rs $finalMoviePrice)",
+                                                        category = "BUTTON",
+                                                        actionHint = "OK • Cart",
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        scaleOnFocus = 1.05f
+                                                    )
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (isMovieInCart) Color(0xFF10B981) else Color(0xFF10B981).copy(alpha = 0.16f))
+                                                    .border(1.dp, if (isMovieInCart) Color(0xFF10B981) else Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        if (isMovieInCart) {
+                                                            onNavigateToCart()
+                                                        } else {
+                                                            onAddToCart(
+                                                                com.moviznow.app.data.model.OrderItemRecord(
+                                                                    contentId = currentContent.id,
+                                                                    title = currentContent.title,
+                                                                    type = "movie",
+                                                                    price = finalMoviePrice
+                                                                )
+                                                            )
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.ShoppingCart,
+                                                        contentDescription = null,
+                                                        tint = if (isMovieInCart) Color.White else Color(0xFF10B981),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = if (isMovieInCart) "View Cart" else "Add to Cart (Rs $finalMoviePrice)",
+                                                        color = if (isMovieInCart) Color.White else Color(0xFF10B981),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
                                             }
                                         }
 
-                                        // Get Membership / Renew Now button
-                                        Box(
-                                            modifier = Modifier
-                                                .tvFocusTarget(
-                                                    label = "Get Membership",
-                                                    category = "BUTTON",
-                                                    actionHint = "OK • Membership",
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    scaleOnFocus = 1.05f
-                                                )
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
-                                                .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                                                .clickable { onNavigateToMembership() }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Star,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFFD97706),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text(
-                                                    text = "Get Membership",
-                                                    color = Color(0xFFD97706),
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.5.sp
-                                                )
+                                        // Get Membership / Renew Now button (hidden when status is active or for SCO)
+                                        if (!isUserStatusActive && !isSCO) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvFocusTarget(
+                                                        label = "Get Membership",
+                                                        category = "BUTTON",
+                                                        actionHint = "OK • Membership",
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        scaleOnFocus = 1.05f
+                                                    )
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f))
+                                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                                    .clickable { onNavigateToMembership() }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Star,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFFD97706),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Get Membership",
+                                                        color = Color(0xFFD97706),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
                                             }
                                         }
+                                    }
+
+                                    if (isSeriesContent) {
+                                        Text(
+                                            text = "Scroll down to add specific seasons to your cart.",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.5.sp
+                                        )
                                     }
                                 }
                             }
@@ -1455,8 +1492,11 @@ fun MovieDetailsScreen(
                             isSeasonAccessible = { season ->
                                 RoleUtils.isSeasonAccessible(season, userProfile, currentContent)
                             },
+                            cartItems = cartItems,
+                            seasonFee = seasonFee,
+                            onAddToCart = onAddToCart,
                             onNavigateToCart = onNavigateToCart,
-                            onNavigateToMembership = onNavigateToMembership
+                            onNavigateToMembership = if (isUserStatusActive || currentContent.status.equals("selected_content", ignoreCase = true)) null else onNavigateToMembership
                         )
                     }
                 }
@@ -2073,10 +2113,54 @@ fun MovieDetailsScreen(
                             lineHeight = if (isLandscape) 18.sp else 20.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Row(
+                        val isGuestOrUnauth = userProfile == null || userProfile.isGuest
+                        val isSCO = currentContent.status.equals("selected_content", ignoreCase = true)
+                        val lockedTargetSeason = remember(lockedDialogSeasonNumber, currentContent.seasons) {
+                            lockedDialogSeasonNumber?.let { sNum ->
+                                currentContent.seasons.firstOrNull { it.seasonNumber == sNum }
+                            }
+                        }
+                        val lockedCartCandidate = remember(currentContent.id, isSeriesContent, lockedTargetSeason, movieFee, seasonFee) {
+                            if (!isSeriesContent) {
+                                val price = if (isSCO) movieFee * 2 else movieFee
+                                com.moviznow.app.data.model.OrderItemRecord(
+                                    contentId = currentContent.id,
+                                    title = currentContent.title,
+                                    type = "movie",
+                                    price = price
+                                )
+                            } else if (lockedTargetSeason != null) {
+                                val price = if (isSCO) seasonFee * 2 else seasonFee
+                                val sId = lockedTargetSeason.id.ifBlank { "s${lockedTargetSeason.seasonNumber}" }
+                                val sTitle = buildString {
+                                    append("${currentContent.title} - Season ${lockedTargetSeason.seasonNumber}")
+                                    if (lockedTargetSeason.title.isNotBlank() && !lockedTargetSeason.title.equals("Season ${lockedTargetSeason.seasonNumber}", true)) {
+                                        append(" (${lockedTargetSeason.title})")
+                                    }
+                                }
+                                com.moviznow.app.data.model.OrderItemRecord(
+                                    contentId = currentContent.id,
+                                    title = sTitle,
+                                    type = "season",
+                                    seasonNumber = lockedTargetSeason.seasonNumber,
+                                    seasonId = sId,
+                                    price = price
+                                )
+                            } else null
+                        }
+                        val isLockedCandidateInCart = remember(lockedCartCandidate, cartItems) {
+                            val cand = lockedCartCandidate ?: return@remember false
+                            cartItems.any { item ->
+                                item.contentId == cand.contentId &&
+                                    item.type == cand.type &&
+                                    (cand.type == "movie" || item.seasonNumber == cand.seasonNumber || (!item.seasonId.isNullOrBlank() && item.seasonId == cand.seasonId))
+                            }
+                        }
+
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             TextButton(
                                 onClick = { showLockedDialog = false },
@@ -2092,38 +2176,74 @@ fun MovieDetailsScreen(
                             ) {
                                 Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(
-                                onClick = {
-                                    showLockedDialog = false
-                                    when (lockedDialogActionType) {
-                                        RoleUtils.ActionType.LOGIN -> onLoginPrompt()
-                                        RoleUtils.ActionType.MEMBERSHIP -> onNavigateToMembership()
-                                        RoleUtils.ActionType.CART -> onNavigateToCart()
-                                        RoleUtils.ActionType.CONTACT -> onNavigateToContact()
-                                        RoleUtils.ActionType.NONE -> {}
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF10B981),
-                                    contentColor = Color.Black
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .heightIn(min = btnHeight)
-                                    .focusRequester(actionBtnRequester)
-                                    .tvFocusTarget(
-                                        label = lockedDialogActionLabel.ifBlank { "OK" },
-                                        category = "DIALOG",
-                                        actionHint = "OK • Select",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.05f
+
+                            if (!isGuestOrUnauth && lockedCartCandidate != null) {
+                                Button(
+                                    onClick = {
+                                        showLockedDialog = false
+                                        if (isLockedCandidateInCart) {
+                                            onNavigateToCart()
+                                        } else {
+                                            onAddToCart(lockedCartCandidate)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF10B981),
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = btnHeight)
+                                        .focusRequester(actionBtnRequester)
+                                        .tvFocusTarget(
+                                            label = if (isLockedCandidateInCart) "View Cart" else "Add to Cart (Rs ${lockedCartCandidate.price})",
+                                            category = "DIALOG",
+                                            actionHint = "OK • Cart",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.05f
+                                        )
+                                ) {
+                                    Text(
+                                        text = if (isLockedCandidateInCart) "View Cart" else "Add to Cart (Rs ${lockedCartCandidate.price})",
+                                        fontWeight = FontWeight.Bold
                                     )
-                            ) {
-                                Text(
-                                    text = lockedDialogActionLabel.ifBlank { "OK" },
-                                    fontWeight = FontWeight.Bold
-                                )
+                                }
+                            }
+
+                            val showPrimaryAction = !(isUserStatusActive && lockedDialogActionType == RoleUtils.ActionType.MEMBERSHIP)
+                            if (showPrimaryAction) {
+                                Button(
+                                    onClick = {
+                                        showLockedDialog = false
+                                        when (lockedDialogActionType) {
+                                            RoleUtils.ActionType.LOGIN -> onLoginPrompt()
+                                            RoleUtils.ActionType.MEMBERSHIP -> onNavigateToMembership()
+                                            RoleUtils.ActionType.CART -> onNavigateToCart()
+                                            RoleUtils.ActionType.CONTACT -> onNavigateToContact()
+                                            RoleUtils.ActionType.NONE -> {}
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (!isGuestOrUnauth && lockedCartCandidate != null) Color(0xFFF59E0B) else Color(0xFF10B981),
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = btnHeight)
+                                        .let { if (isGuestOrUnauth || lockedCartCandidate == null) it.focusRequester(actionBtnRequester) else it }
+                                        .tvFocusTarget(
+                                            label = lockedDialogActionLabel.ifBlank { "OK" },
+                                            category = "DIALOG",
+                                            actionHint = "OK • Select",
+                                            shape = RoundedCornerShape(12.dp),
+                                            scaleOnFocus = 1.05f
+                                        )
+                                ) {
+                                    Text(
+                                        text = lockedDialogActionLabel.ifBlank { "OK" },
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

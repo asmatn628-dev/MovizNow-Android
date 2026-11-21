@@ -745,4 +745,45 @@ class SafeStorage private constructor(context: Context) {
             createdAt = o.optString("createdAt", "")
         )
     }
+
+    fun getCartItems(context: Context): List<OrderItemRecord> {
+        val raw = prefs(context).getString("cart", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<OrderItemRecord>()
+            for (i in 0 until arr.length()) {
+                val io = arr.optJSONObject(i) ?: continue
+                result.add(
+                    OrderItemRecord(
+                        contentId = io.optString("contentId", "").ifBlank { io.optString("id", "") },
+                        title = io.optString("title", ""),
+                        type = io.optString("type", "movie"),
+                        seasonNumber = if (io.has("seasonNumber") && !io.isNull("seasonNumber")) io.optInt("seasonNumber") else null,
+                        seasonId = if (io.has("seasonId") && !io.isNull("seasonId")) io.optString("seasonId") else null,
+                        price = io.optInt("price", 50)
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveCartItems(context: Context, items: List<OrderItemRecord>) {
+        try {
+            val arr = JSONArray()
+            items.forEach { item ->
+                val io = JSONObject()
+                io.put("contentId", item.contentId)
+                io.put("title", item.title)
+                io.put("type", item.type)
+                if (item.seasonNumber != null) io.put("seasonNumber", item.seasonNumber)
+                if (item.seasonId != null) io.put("seasonId", item.seasonId)
+                io.put("price", item.price)
+                arr.put(io)
+            }
+            prefs(context).edit().putString("cart", arr.toString()).apply()
+        } catch (_: Exception) {}
+    }
 }

@@ -181,14 +181,32 @@ fun HomeScreen(
     val context = LocalContext.current
 
     val effectiveUserStatus = userProfile?.effectiveStatus?.lowercase()?.trim()
+    val statusPrefs = remember(context) {
+        context.getSharedPreferences("moviznow_safe_storage", android.content.Context.MODE_PRIVATE)
+    }
+    val statusBannerDismissKey = remember(userProfile?.uid) {
+        "account_status_banner_dismissed_at_${userProfile?.uid.orEmpty()}"
+    }
+    fun isStatusBannerDismissedWithin30Hours(): Boolean {
+        val lastDismissed = statusPrefs.getLong(statusBannerDismissKey, statusPrefs.getLong("account_status_banner_dismissed_at", 0L))
+        return lastDismissed > 0L && (System.currentTimeMillis() - lastDismissed) < 30L * 60L * 60L * 1000L
+    }
     var showAccountStatusAlert by remember(userProfile?.uid, isProfileSyncing) { mutableStateOf(false) }
+    fun dismissAccountStatusBannerFor30Hours() {
+        showAccountStatusAlert = false
+        val now = System.currentTimeMillis()
+        statusPrefs.edit()
+            .putLong(statusBannerDismissKey, now)
+            .putLong("account_status_banner_dismissed_at", now)
+            .apply()
+    }
     LaunchedEffect(userProfile?.uid, effectiveUserStatus, isProfileSyncing) {
-        if (isProfileSyncing || userProfile == null || (effectiveUserStatus != "pending" && effectiveUserStatus != "expired")) {
+        if (isProfileSyncing || userProfile == null || (effectiveUserStatus != "pending" && effectiveUserStatus != "expired") || isStatusBannerDismissedWithin30Hours()) {
             showAccountStatusAlert = false
             return@LaunchedEffect
         }
         delay(5000)
-        if (!isProfileSyncing) {
+        if (!isProfileSyncing && !isStatusBannerDismissedWithin30Hours()) {
             showAccountStatusAlert = true
         }
     }
@@ -715,8 +733,14 @@ fun HomeScreen(
         }
     }
 
+    val isPendingStandardUser = userProfile?.isPendingStandardUser == true
+
     // Load TMDB Coming Soon items above LazyColumn so scrolling never triggers re-fetch or height jumps
-    LaunchedEffect(homeUiState.comingSoonFilterType) {
+    LaunchedEffect(homeUiState.comingSoonFilterType, isPendingStandardUser) {
+        if (isPendingStandardUser) {
+            homeUiState.isComingSoonLoading = false
+            return@LaunchedEffect
+        }
         val targetFilter = homeUiState.comingSoonFilterType
         if (homeUiState.comingSoonLoadedFilter == targetFilter &&
             (homeUiState.comingSoonItems.isNotEmpty() || homeUiState.comingSoonError != null)
@@ -869,6 +893,138 @@ fun HomeScreen(
                 )
             }
 
+            if (isPendingStandardUser) {
+                item(key = "home_pending_standard_user_gate", contentType = "pending_gate") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(22.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.5.dp,
+                            Color(0xFFD97706).copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFD97706).copy(alpha = 0.18f))
+                                    .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.4f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = "Account Pending",
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+
+                            Text(
+                                text = "Account is Pending",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFFBBF24),
+                                textAlign = TextAlign.Center
+                            )
+
+                            Text(
+                                text = "Your account status is currently pending. Please subscribe to a membership or order any content to unlock and stream movies & series.",
+                                fontSize = 13.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 20.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Button(
+                                onClick = onNavigateToMembership,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Emerald500,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Subscribe Membership",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Subscribe",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.04f
+                                    )
+                            ) {
+                                Text(
+                                    text = "Subscribe Membership",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val userDetails = if (userProfile != null && !userProfile.isGuest) {
+                                        "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
+                                    } else ""
+                                    val msg = Uri.encode("Hi, my MovizNow account is pending. I want to subscribe to a membership or order any content.$userDetails")
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")))
+                                    } catch (_: Exception) {}
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Order Content via WhatsApp",
+                                        category = "BUTTON",
+                                        actionHint = "OK • WhatsApp",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.04f
+                                    )
+                            ) {
+                                Text(
+                                    text = "Order Any Content (WhatsApp)",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF25D366)
+                                )
+                            }
+
+                            TextButton(
+                                onClick = onRefresh,
+                                enabled = !isRefreshing,
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Refresh Account Status",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Refresh",
+                                    shape = RoundedCornerShape(10.dp),
+                                    scaleOnFocus = 1.04f
+                                )
+                            ) {
+                                Text(
+                                    text = if (isRefreshing) "Checking Status..." else "Already Subscribed? Refresh Status",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
             // 4. Pending / Expired Account Alerts (delayed so freshly signed-in users never see transient status flashes)
             if (showAccountStatusAlert && !isProfileSyncing && userProfile != null && !userProfile.isGuest) {
             if (effectiveUserStatus == "pending") {
@@ -898,6 +1054,25 @@ fun HomeScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Account Pending Approval", fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24), fontSize = 13.5.sp)
                                 Text("Your subscription request is being reviewed by the team. Access will unlock shortly.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                            }
+                            IconButton(
+                                onClick = { dismissAccountStatusBannerFor30Hours() },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .tvFocusTarget(
+                                        label = "Dismiss Pending Alert",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Dismiss",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.1f
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -944,6 +1119,25 @@ fun HomeScreen(
                                 )
                             ) {
                                 Text("Renew", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(
+                                onClick = { dismissAccountStatusBannerFor30Hours() },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .tvFocusTarget(
+                                        label = "Dismiss Expired Alert",
+                                        category = "BUTTON",
+                                        actionHint = "OK • Dismiss",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.1f
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -1462,6 +1656,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
 
         // 12. Unified Support, WhatsApp Channels, Reviews & Version Footer (matching web Home.tsx)

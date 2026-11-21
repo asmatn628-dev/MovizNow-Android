@@ -95,6 +95,9 @@ fun SeasonProgressCard(
     onDownloadSeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = onDownloadSeasonPack,
     onTelegramSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
     isSeasonAccessible: (SeasonItem) -> Boolean = { true },
+    cartItems: List<com.moviznow.app.data.model.OrderItemRecord> = emptyList(),
+    seasonFee: Int = 100,
+    onAddToCart: ((com.moviznow.app.data.model.OrderItemRecord) -> Unit)? = null,
     onNavigateToCart: (() -> Unit)? = null,
     onNavigateToMembership: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -342,8 +345,15 @@ fun SeasonProgressCard(
                 }
             }
 
-            // 3. Restricted Season Actions Banner (Matching web MovieDetails.tsx lines 4312-4361)
+            // 3. Restricted Season Actions Banner (Always show Add to Cart for restricted individual seasons regardless of role or status)
             if (!seasonAccessible) {
+                val finalSeasonPrice = if (content.status.equals("selected_content", ignoreCase = true)) seasonFee * 2 else seasonFee
+                val resolvedSeasonId = currentSeason.id.ifBlank { "s${currentSeason.seasonNumber}" }
+                val isSeasonInCart = cartItems.any { item ->
+                    item.contentId == content.id &&
+                        item.type == "season" &&
+                        (item.seasonNumber == currentSeason.seasonNumber || (!item.seasonId.isNullOrBlank() && item.seasonId == resolvedSeasonId))
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Box(
                     modifier = Modifier
@@ -358,33 +368,56 @@ fun SeasonProgressCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (onNavigateToCart != null) {
+                        if (onAddToCart != null || onNavigateToCart != null) {
                             Box(
                                 modifier = Modifier
                                     .tvFocusTarget(
-                                        label = "Add to Cart (Rs 100)",
+                                        label = if (isSeasonInCart) "View Cart" else "Add to Cart (Rs $finalSeasonPrice)",
                                         category = "BUTTON",
                                         actionHint = "OK • Cart",
                                         shape = RoundedCornerShape(10.dp),
                                         scaleOnFocus = 1.05f
                                     )
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF10B981).copy(alpha = 0.16f))
-                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                                    .clickable { onNavigateToCart() }
+                                    .background(if (isSeasonInCart) Color(0xFF10B981) else Color(0xFF10B981).copy(alpha = 0.16f))
+                                    .border(1.dp, if (isSeasonInCart) Color(0xFF10B981) else Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (isSeasonInCart) {
+                                            onNavigateToCart?.invoke()
+                                        } else if (onAddToCart != null) {
+                                            val seasonTitle = buildString {
+                                                append("${content.title} - Season ${currentSeason.seasonNumber}")
+                                                if (currentSeason.title.isNotBlank() && !currentSeason.title.equals("Season ${currentSeason.seasonNumber}", true)) {
+                                                    append(" (${currentSeason.title})")
+                                                }
+                                            }
+                                            onAddToCart(
+                                                com.moviznow.app.data.model.OrderItemRecord(
+                                                    contentId = content.id,
+                                                    title = seasonTitle,
+                                                    type = "season",
+                                                    seasonNumber = currentSeason.seasonNumber,
+                                                    seasonId = resolvedSeasonId,
+                                                    price = finalSeasonPrice
+                                                )
+                                            )
+                                        } else {
+                                            onNavigateToCart?.invoke()
+                                        }
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.ShoppingCart,
                                         contentDescription = null,
-                                        tint = Color(0xFF10B981),
+                                        tint = if (isSeasonInCart) Color.White else Color(0xFF10B981),
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Add to Cart (Rs 100)",
-                                        color = Color(0xFF10B981),
+                                        text = if (isSeasonInCart) "View Cart" else "Add to Cart (Rs $finalSeasonPrice)",
+                                        color = if (isSeasonInCart) Color.White else Color(0xFF10B981),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )

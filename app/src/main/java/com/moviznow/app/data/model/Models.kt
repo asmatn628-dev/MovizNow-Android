@@ -191,6 +191,11 @@ data class UserProfile(
             val cleanRole = role.lowercase().trim()
             return (cleanRole == "vip" || cleanRole == "basic" || cleanRole == "owner" || cleanRole == "admin") && effectiveStatus == "active"
         }
+
+    val isPendingStandardUser: Boolean
+        get() = !isGuest &&
+            role.trim().equals("user", ignoreCase = true) &&
+            (status.trim().equals("pending", ignoreCase = true) || effectiveStatus.trim().equals("pending", ignoreCase = true))
 }
 
 @Serializable

@@ -71,6 +71,18 @@ class CatalogRepository(private val context: Context) {
         return cachedProfile != null && !cachedProfile.isGuest && cachedProfile.uid.isNotBlank()
     }
 
+    private fun isPendingStandardUser(): Boolean {
+        val cachedProfile = com.moviznow.app.data.util.SafeStorage.getInstance(context).getCachedProfile()
+        return cachedProfile?.isPendingStandardUser == true
+    }
+
+    fun clearCatalogForPendingUser() {
+        contentMap.clear()
+        _contentItems.value = emptyList()
+        _collections.value = emptyList()
+        _isLoaded.value = true
+    }
+
     private fun recordContentCheckTime(now: Long = System.currentTimeMillis()) {
         prefs.edit().putLong("last_content_check_timestamp", now).apply()
         _lastContentCheckTime.value = now
@@ -79,6 +91,11 @@ class CatalogRepository(private val context: Context) {
     suspend fun loadCatalog() = withContext(Dispatchers.IO) {
         // Do not check or load catalog, collections, or reviews until user is logged in
         if (!hasSignedInUser()) {
+            return@withContext
+        }
+        // Do not load or fetch content.json for role 'user' with status 'pending'
+        if (isPendingStandardUser()) {
+            clearCatalogForPendingUser()
             return@withContext
         }
         if (_isLoaded.value && _contentItems.value.isNotEmpty()) return@withContext
@@ -364,6 +381,14 @@ class CatalogRepository(private val context: Context) {
         // Strictly do not check or download catalog, collections, or reviews until user is logged in
         if (!hasSignedInUser()) {
             return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Sign in required")
+        }
+        if (isPendingStandardUser()) {
+            clearCatalogForPendingUser()
+            return@withContext com.moviznow.app.data.model.CatalogSyncResult(
+                false,
+                0,
+                "Account is pending. Please subscribe to a membership or order any content."
+            )
         }
         if (_isSyncing.value) {
             return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Sync already in progress")

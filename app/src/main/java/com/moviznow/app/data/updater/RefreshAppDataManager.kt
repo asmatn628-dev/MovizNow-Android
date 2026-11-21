@@ -197,9 +197,16 @@ object RefreshAppDataManager {
 
             // =========================================================================
             // STEP 3: SYNC CATALOG IF NEW VERSION ON GITHUB (strictly GitHub, NO Firestore)
+            // Do not fetch content.json for role 'user' with status 'pending'
             // =========================================================================
+            val refreshedProfile = safeStorage.getCachedProfile() ?: latestProfile
             try {
-                app?.catalogRepository?.checkAndSyncCatalog(force = isManualTrigger)
+                if (refreshedProfile?.isPendingStandardUser == true) {
+                    app?.catalogRepository?.clearCatalogForPendingUser()
+                } else {
+                    app?.catalogRepository?.loadCatalog()
+                    app?.catalogRepository?.checkAndSyncCatalog(force = isManualTrigger)
+                }
             } catch (e: Exception) {
                 // Non-fatal for unified refresh
             }

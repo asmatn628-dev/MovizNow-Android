@@ -408,6 +408,38 @@ class MainActivity : AppCompatActivity() {
 
                 var selectedTopUpPlanId by remember { mutableStateOf("1m") }
 
+                var cartItems by remember {
+                    mutableStateOf(com.moviznow.app.data.util.SafeStorage.getCartItems(this@MainActivity))
+                }
+                fun addToCart(newItem: com.moviznow.app.data.model.OrderItemRecord) {
+                    val alreadyExists = cartItems.any { existing ->
+                        existing.contentId == newItem.contentId &&
+                            existing.type == newItem.type &&
+                            (newItem.type == "movie" || existing.seasonNumber == newItem.seasonNumber || (!existing.seasonId.isNullOrBlank() && existing.seasonId == newItem.seasonId))
+                    }
+                    if (!alreadyExists) {
+                        val updated = cartItems + newItem
+                        cartItems = updated
+                        com.moviznow.app.data.util.SafeStorage.saveCartItems(this@MainActivity, updated)
+                        Toast.makeText(this@MainActivity, "Added to Cart: ${newItem.title}", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "Already in Cart", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                fun removeFromCart(target: com.moviznow.app.data.model.OrderItemRecord) {
+                    val updated = cartItems.filterNot { existing ->
+                        existing.contentId == target.contentId &&
+                            existing.type == target.type &&
+                            (target.type == "movie" || existing.seasonNumber == target.seasonNumber || (!existing.seasonId.isNullOrBlank() && existing.seasonId == target.seasonId))
+                    }
+                    cartItems = updated
+                    com.moviznow.app.data.util.SafeStorage.saveCartItems(this@MainActivity, updated)
+                }
+                fun clearCart() {
+                    cartItems = emptyList()
+                    com.moviznow.app.data.util.SafeStorage.saveCartItems(this@MainActivity, emptyList())
+                }
+
                 // Active Streaming & Modal state
                 var isExtracting by remember { mutableStateOf(false) }
                 var activeStreamUrl by remember { mutableStateOf<String?>(null) }
@@ -637,28 +669,11 @@ class MainActivity : AppCompatActivity() {
                     executeDeepLink(event.destination)
                 }
 
-                // Immediately load and sync catalog, collections, and reviews from GitHub ONLY after user is logged in or signed up
+                // Refresh Firestore settings, notifications, and user profile on sign-in / app open
                 LaunchedEffect(activeAuthUid) {
                     val uid = activeAuthUid
                     if (uid.isNullOrBlank()) return@LaunchedEffect
 
-                    catalogRepo.loadCatalog()
-
-                    // Immediately check & get latest catalog, collections, and reviews from GitHub
-                    launch {
-                        try {
-                            val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
-                            if (syncResult.isSuccess && !syncResult.isUpToDate) {
-                                val msg = "Catalog updated!" +
-                                        if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
-                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        } catch (e: Exception) {
-                            // Non-blocking background sync
-                        }
-                    }
-
-                    // Refresh Firestore settings, notifications, and user profile
                     launch {
                         try {
                             settingsManager.refreshSettings(force = false)
@@ -677,10 +692,37 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Check content_version.json on foreground resume ONLY when logged in
-                DisposableEffect(isUserLoggedIn, isCatalogLoaded) {
+                // Load and sync catalog from GitHub ONLY when userProfile is resolved and is NOT role='user' with status='pending'
+                LaunchedEffect(activeAuthUid, userProfile?.uid, userProfile?.role, userProfile?.status, userProfile?.expiryDate) {
+                    val uid = activeAuthUid
+                    if (uid.isNullOrBlank()) return@LaunchedEffect
+                    val profile = userProfile
+                    if (profile == null || profile.uid != uid) return@LaunchedEffect
+
+                    if (profile.isPendingStandardUser) {
+                        catalogRepo.clearCatalogForPendingUser()
+                        return@LaunchedEffect
+                    }
+
+                    catalogRepo.loadCatalog()
+
+                    try {
+                        val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                        if (syncResult.isSuccess && !syncResult.isUpToDate) {
+                            val msg = "Catalog updated!" +
+                                    if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        // Non-blocking background sync
+                    }
+                }
+
+                // Check content_version.json on foreground resume ONLY when logged in and not a pending 'user'
+                DisposableEffect(isUserLoggedIn, isCatalogLoaded, userProfile?.isPendingStandardUser) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn && isCatalogLoaded) {
+                        val canSyncCatalog = userProfile != null && !userProfile!!.isPendingStandardUser
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn && isCatalogLoaded && canSyncCatalog) {
                             coroutineScope.launch {
                                 try {
                                     val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
@@ -958,7 +1000,7 @@ class MainActivity : AppCompatActivity() {
                                     isSearchActive = false
                                     navigateTo("login")
                                 },
-                                cartItemCount = 0,
+                                cartItemCount = cartItems.size,
                                 onCartClick = {
                                     isSearchActive = false
                                     navigateTo("cart")
@@ -1011,10 +1053,11 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        val baseTransitionState = remember(isUserLoggedIn, isCatalogLoaded, baseRoute) {
+                        val isPendingStandardUser = userProfile?.isPendingStandardUser == true
+                        val baseTransitionState = remember(isUserLoggedIn, isCatalogLoaded, isPendingStandardUser, baseRoute) {
                             when {
                                 !isUserLoggedIn -> "auth_login"
-                                !isCatalogLoaded -> "catalog_loading"
+                                !isCatalogLoaded && !isPendingStandardUser -> "catalog_loading"
                                 else -> baseRoute
                             }
                         }
@@ -1375,6 +1418,9 @@ class MainActivity : AppCompatActivity() {
                                     CartScreen(
                                         userProfile = userProfile,
                                         settings = appSettings,
+                                        cartItems = cartItems,
+                                        onRemoveItem = { item -> removeFromCart(item) },
+                                        onClearCart = { clearCart() },
                                         onBackClick = { navigateBack() },
                                         onBrowseContent = { navigateTo("home") },
                                         onSubmitOrder = { order, callback ->
@@ -1602,6 +1648,10 @@ class MainActivity : AppCompatActivity() {
                                                 openContentDetails(recId)
                                             },
                                             onLoginPrompt = { navigateTo("login") },
+                                            cartItems = cartItems,
+                                            movieFee = appSettings.movieFee.takeIf { it > 0 } ?: 50,
+                                            seasonFee = appSettings.seasonFee.takeIf { it > 0 } ?: 100,
+                                            onAddToCart = { cartItem -> addToCart(cartItem) },
                                             onNavigateToMembership = { navigateTo("membership") },
                                             onNavigateToCart = { navigateTo("cart") },
                                             onNavigateToContact = { navigateTo("contact") },
@@ -1698,7 +1748,7 @@ class MainActivity : AppCompatActivity() {
                             lastCatalogSyncTime > 0 && (System.currentTimeMillis() - lastCatalogSyncTime > 30L * 3600L * 1000L)
                         }
                         var dismiss30hWarning by remember { mutableStateOf(false) }
-                        if (isOver30HoursOffline && !dismiss30hWarning) {
+                        if (isOver30HoursOffline && !dismiss30hWarning && !isPendingStandardUser) {
                             val lastSyncDateStr = remember(lastCatalogSyncTime) {
                                 val sdf = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault())
                                 sdf.format(java.util.Date(lastCatalogSyncTime))

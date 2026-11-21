@@ -39,6 +39,7 @@ fun CartScreen(
     settings: AppSettings,
     cartItems: List<OrderItemRecord> = emptyList(),
     onRemoveItem: (OrderItemRecord) -> Unit = {},
+    onClearCart: () -> Unit = {},
     onBackClick: () -> Unit = {},
     onBrowseContent: () -> Unit = {},
     onSubmitOrder: (OrderRecord, (Boolean, String?) -> Unit) -> Unit = { _, _ -> },
@@ -329,7 +330,7 @@ fun CartScreen(
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Text(
-                                                    text = if (item.type == "season") "Season ${item.seasonNumber ?: 1}" else "Movie (PKR 50)",
+                                                    text = if (item.type == "season") "Season ${item.seasonNumber ?: 1} (PKR ${item.price})" else "Movie (PKR ${item.price})",
                                                     fontSize = 11.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -459,6 +460,7 @@ fun CartScreen(
                         items = cartItems,
                         onOrderCompleted = { order ->
                             completedOrder = order
+                            onClearCart()
                         },
                         onSubmitOrder = onSubmitOrder
                     )
