@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.MovieRequestRecord
@@ -458,7 +459,7 @@ class FirestoreRepository(private val context: Context) {
             val itemsList = (map["items"] as? List<*>)?.mapNotNull { itm ->
                 val iMap = itm as? Map<*, *> ?: return@mapNotNull null
                 OrderItemRecord(
-                    contentId = (iMap["contentId"] as? String).orEmpty(),
+                    contentId = ((iMap["id"] as? String) ?: (iMap["contentId"] as? String)).orEmpty(),
                     title = (iMap["title"] as? String).orEmpty(),
                     type = (iMap["type"] as? String) ?: "movie",
                     seasonNumber = (iMap["seasonNumber"] as? Number)?.toInt(),
@@ -467,29 +468,32 @@ class FirestoreRepository(private val context: Context) {
                 )
             } ?: emptyList()
 
+            val orderStatus = (map["status"] as? String) ?: "pending"
+            val screenshotRaw = (map["ps"] as? String) ?: (map["paymentScreenshotUrl"] as? String)
+
             OrderRecord(
                 id = (map["id"] as? String).orEmpty(),
-                userId = (map["userId"] as? String).orEmpty(),
+                userId = ((map["userId"] as? String) ?: uid).orEmpty(),
                 userName = (map["userName"] as? String).orEmpty(),
                 userEmail = (map["userEmail"] as? String).orEmpty(),
                 userRole = (map["userRole"] as? String) ?: "user",
                 phone = (map["phone"] as? String).orEmpty(),
                 type = (map["type"] as? String) ?: "membership",
-                planRole = (map["planRole"] as? String) ?: "vip",
-                amount = (map["amount"] as? Number)?.toInt() ?: 0,
-                months = (map["months"] as? Number)?.toInt() ?: 1,
-                planName = (map["planName"] as? String).orEmpty(),
-                status = (map["status"] as? String) ?: "pending",
-                trxId = (map["trxId"] as? String).orEmpty(),
-                accountTitle = (map["accountTitle"] as? String).orEmpty(),
-                accountNumberLast4 = (map["accountNumberLast4"] as? String).orEmpty(),
-                paymentDateTime = (map["paymentDateTime"] as? String).orEmpty(),
-                paymentScreenshotUrl = map["paymentScreenshotUrl"] as? String,
-                senderBank = (map["senderBank"] as? String).orEmpty(),
+                planRole = ((map["role"] as? String) ?: (map["planRole"] as? String)) ?: "vip",
+                amount = ((map["amt"] as? Number) ?: (map["amount"] as? Number))?.toInt() ?: 0,
+                months = ((map["m"] as? Number) ?: (map["months"] as? Number))?.toInt() ?: 1,
+                planName = ((map["plan"] as? String) ?: (map["planName"] as? String)).orEmpty(),
+                status = orderStatus,
+                trxId = ((map["trx"] as? String) ?: (map["trxId"] as? String)).orEmpty(),
+                accountTitle = ((map["acc"] as? String) ?: (map["accountTitle"] as? String)).orEmpty(),
+                accountNumberLast4 = ((map["acc4"] as? String) ?: (map["accountNumberLast4"] as? String)).orEmpty(),
+                paymentDateTime = ((map["dt"] as? String) ?: (map["paymentDateTime"] as? String)).orEmpty(),
+                paymentScreenshotUrl = if (orderStatus == "pending") screenshotRaw else null,
+                senderBank = ((map["bank"] as? String) ?: (map["senderBank"] as? String)).orEmpty(),
                 paymentMethodId = map["paymentMethodId"] as? String,
                 paymentMethodName = (map["paymentMethodName"] as? String).orEmpty(),
                 items = itemsList,
-                createdAt = (map["createdAt"] as? String).orEmpty()
+                createdAt = ((map["cat"] as? String) ?: (map["createdAt"] as? String)).orEmpty()
             )
         }
 
@@ -893,49 +897,36 @@ class FirestoreRepository(private val context: Context) {
         }
 
         val nowIso = ChunkMetaUtils.getUtcVersion()
-        val orderMap = mutableMapOf<String, Any?>(
-            "id" to order.id,
-            "userId" to user.uid,
-            "userName" to (order.userName.ifBlank { user.displayName }),
-            "userEmail" to (order.userEmail.ifBlank { user.email }),
-            "userRole" to user.role,
-            "phone" to order.phone,
-            "type" to order.type,
-            "planRole" to order.planRole,
-            "amount" to order.amount,
-            "months" to order.months,
-            "planName" to order.planName,
-            "status" to order.status,
-            "trxId" to order.trxId,
-            "accountTitle" to order.accountTitle,
-            "accountNumberLast4" to order.accountNumberLast4,
-            "paymentDateTime" to order.paymentDateTime,
-            "paymentScreenshotUrl" to order.paymentScreenshotUrl,
-            "senderBank" to order.senderBank,
-            "paymentMethodId" to order.paymentMethodId,
-            "paymentMethodName" to order.paymentMethodName,
-            "items" to order.items.map { item ->
-                mapOf(
-                    "contentId" to item.contentId,
-                    "title" to item.title,
-                    "type" to item.type,
-                    "seasonNumber" to item.seasonNumber,
-                    "seasonId" to item.seasonId,
-                    "price" to item.price
-                )
-            },
-            "createdAt" to (order.createdAt.ifBlank { nowIso })
+        val pendingOrder = order.copy(
+            userId = user.uid,
+            userName = order.userName.ifBlank { user.displayName },
+            userEmail = order.userEmail.ifBlank { user.email },
+            userRole = user.role,
+            phone = order.phone.ifBlank { user.phone },
+            status = "pending",
+            createdAt = order.createdAt.ifBlank { nowIso }
         )
 
+        // Minimal order object stored inside users/{uid}.orders
+        val minimalOrderMap = toMinimalOrderMap(pendingOrder)
+
+        // Order collection document retains customer metadata for admin cross-lookup
+        val ordersDocMap = minimalOrderMap.toMutableMap().apply {
+            put("userId", user.uid)
+            if (pendingOrder.userName.isNotBlank()) put("userName", pendingOrder.userName)
+            if (pendingOrder.userEmail.isNotBlank()) put("userEmail", pendingOrder.userEmail)
+            if (pendingOrder.userRole.isNotBlank()) put("userRole", pendingOrder.userRole)
+            if (pendingOrder.phone.isNotBlank()) put("phone", pendingOrder.phone)
+        }
+
         // Update local user profile state immediately
-        val updatedOrders = listOf(order) + user.orders.filter { it.id != order.id }
+        val updatedOrders = listOf(pendingOrder) + user.orders.filter { it.id != pendingOrder.id }
         val updatedProfile = user.copy(orders = updatedOrders)
         _currentUserProfile.value = updatedProfile
         safeStorage.setCachedProfile(updatedProfile)
 
-        val nonNullOrderMap = orderMap.filterValues { it != null } as Map<String, Any>
         val pendingList = safeStorage.getPendingOrders() ?: emptyList()
-        safeStorage.setPendingOrders(listOf(nonNullOrderMap) + pendingList.filter { it["id"] != order.id })
+        safeStorage.setPendingOrders(listOf(minimalOrderMap) + pendingList.filter { it["id"] != pendingOrder.id })
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -943,9 +934,12 @@ class FirestoreRepository(private val context: Context) {
                 val userRef = firestore.collection("users").document(user.uid)
                 val snapshot = userRef.get().await()
                 val currentRaw = (snapshot.get("orders") as? List<*>) ?: emptyList<Any>()
-                val newRaw = listOf(orderMap) + currentRaw.filter { (it as? Map<*, *>)?.get("id") != order.id }
+                val cleanedExisting = currentRaw
+                    .filter { (it as? Map<*, *>)?.get("id") != pendingOrder.id }
+                    .mapNotNull { (it as? Map<*, *>)?.let { raw -> toMinimalOrderMapFromRaw(raw) } }
+                val newRaw = listOf(minimalOrderMap) + cleanedExisting
                 batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
-                batch.set(firestore.collection("orders").document(order.id), orderMap)
+                batch.set(firestore.collection("orders").document(pendingOrder.id), ordersDocMap)
                 batch.set(
                     firestore.collection("chunk_meta").document("versions"),
                     mapOf("users" to mapOf(user.uid to nowIso)),
@@ -956,6 +950,9 @@ class FirestoreRepository(private val context: Context) {
                 safeStorage.clearPendingOrders()
                 safeStorage.setUserProfileVersion(user.uid, nowIso)
                 ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowIso)))
+
+                // Notify owner (asmatn628@gmail.com) via backend FCM + Email endpoint
+                notifyOwnerNewOrder(pendingOrder)
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
@@ -971,8 +968,9 @@ class FirestoreRepository(private val context: Context) {
             return
         }
 
+        // Automatically delete compressed payment screenshot when cancelled
         val updatedOrders = user.orders.map {
-            if (it.id == orderId) it.copy(status = "cancelled") else it
+            if (it.id == orderId) it.copy(status = "cancelled", paymentScreenshotUrl = null) else it
         }
         val updatedProfile = user.copy(orders = updatedOrders)
         _currentUserProfile.value = updatedProfile
@@ -984,25 +982,34 @@ class FirestoreRepository(private val context: Context) {
                 val userRef = firestore.collection("users").document(user.uid)
                 val snapshot = userRef.get().await()
                 val currentRaw = (snapshot.get("orders") as? List<*>) ?: emptyList<Any>()
-                val newRaw = currentRaw.map { item ->
-                    val map = (item as? Map<*, *>)?.toMutableMap() ?: return@map item
+                val newRaw = currentRaw.mapNotNull { item ->
+                    val map = (item as? Map<*, *>)?.toMutableMap() ?: return@mapNotNull null
                     if (map["id"] == orderId) {
                         map["status"] = "cancelled"
+                        map.remove("ps")
+                        map.remove("paymentScreenshotUrl")
                     }
-                    map
+                    toMinimalOrderMapFromRaw(map)
                 }
 
                 val batch = firestore.batch()
                 batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
-                try {
-                    batch.update(firestore.collection("orders").document(orderId), "status", "cancelled")
-                } catch (_: Exception) {}
                 batch.set(
                     firestore.collection("chunk_meta").document("versions"),
                     mapOf("users" to mapOf(user.uid to nowUtc)),
                     com.google.firebase.firestore.SetOptions.merge()
                 )
                 batch.commit().await()
+
+                runCatching {
+                    firestore.collection("orders").document(orderId).update(
+                        mapOf(
+                            "status" to "cancelled",
+                            "ps" to FieldValue.delete(),
+                            "paymentScreenshotUrl" to FieldValue.delete()
+                        )
+                    ).await()
+                }
 
                 safeStorage.setUserProfileVersion(user.uid, nowUtc)
                 ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowUtc)))
@@ -1815,6 +1822,138 @@ class FirestoreRepository(private val context: Context) {
                 return Pair(if (std.isNotBlank()) std else trimmed, null)
             }
             return Pair("", null)
+        }
+
+        fun toMinimalOrderMap(order: OrderRecord): Map<String, Any> {
+            val status = order.status.ifBlank { "pending" }
+            val out = mutableMapOf<String, Any>(
+                "id" to order.id,
+                "amt" to order.amount,
+                "type" to order.type.ifBlank { "membership" },
+                "status" to status,
+                "cat" to order.createdAt.ifBlank { ChunkMetaUtils.getUtcVersion() }
+            )
+            if (order.type == "membership" || order.months > 1) out["m"] = order.months
+            if (order.planName.isNotBlank()) out["plan"] = order.planName
+            if (order.planRole.isNotBlank()) out["role"] = order.planRole
+            if (order.trxId.isNotBlank()) out["trx"] = order.trxId.trim()
+            if (order.paymentDateTime.isNotBlank()) out["dt"] = order.paymentDateTime.trim()
+            if (order.accountTitle.isNotBlank()) out["acc"] = order.accountTitle.trim()
+            if (order.accountNumberLast4.isNotBlank()) out["acc4"] = order.accountNumberLast4.trim()
+            if (order.senderBank.isNotBlank()) out["bank"] = order.senderBank.trim()
+            // Keep compressed screenshot ONLY while status is pending
+            if (status == "pending" && !order.paymentScreenshotUrl.isNullOrBlank()) {
+                out["ps"] = order.paymentScreenshotUrl
+            }
+            if (order.items.isNotEmpty()) {
+                out["items"] = order.items.map { item ->
+                    val iMap = mutableMapOf<String, Any>(
+                        "id" to item.contentId,
+                        "title" to item.title,
+                        "type" to item.type,
+                        "price" to item.price
+                    )
+                    if (item.seasonNumber != null) iMap["seasonNumber"] = item.seasonNumber
+                    if (!item.seasonId.isNullOrBlank()) iMap["seasonId"] = item.seasonId
+                    iMap
+                }
+            }
+            return out
+        }
+
+        fun toMinimalOrderMapFromRaw(raw: Map<*, *>): Map<String, Any> {
+            val status = (raw["status"] as? String)?.ifBlank { "pending" } ?: "pending"
+            val type = (raw["type"] as? String)?.ifBlank { "membership" } ?: "membership"
+            val out = mutableMapOf<String, Any>(
+                "id" to (raw["id"]?.toString().orEmpty()),
+                "amt" to (((raw["amt"] as? Number) ?: (raw["amount"] as? Number))?.toInt() ?: 0),
+                "type" to type,
+                "status" to status,
+                "cat" to ((raw["cat"] as? String) ?: (raw["createdAt"] as? String)).orEmpty()
+            )
+            val mVal = ((raw["m"] as? Number) ?: (raw["months"] as? Number))?.toInt()
+            if (mVal != null && (type == "membership" || mVal != 1)) out["m"] = mVal
+            val plan = ((raw["plan"] as? String) ?: (raw["planName"] as? String)).orEmpty().trim()
+            if (plan.isNotBlank()) out["plan"] = plan
+            val role = ((raw["role"] as? String) ?: (raw["planRole"] as? String)).orEmpty().trim()
+            if (role.isNotBlank()) out["role"] = role
+            val trx = ((raw["trx"] as? String) ?: (raw["trxId"] as? String)).orEmpty().trim()
+            if (trx.isNotBlank()) out["trx"] = trx
+            val dt = ((raw["dt"] as? String) ?: (raw["paymentDateTime"] as? String)).orEmpty().trim()
+            if (dt.isNotBlank()) out["dt"] = dt
+            val acc = ((raw["acc"] as? String) ?: (raw["accountTitle"] as? String)).orEmpty().trim()
+            if (acc.isNotBlank()) out["acc"] = acc
+            val acc4 = ((raw["acc4"] as? String) ?: (raw["accountNumberLast4"] as? String)).orEmpty().trim()
+            if (acc4.isNotBlank()) out["acc4"] = acc4
+            val bank = ((raw["bank"] as? String) ?: (raw["senderBank"] as? String)).orEmpty().trim()
+            if (bank.isNotBlank()) out["bank"] = bank
+            // Keep screenshot ONLY while status is pending
+            val ps = ((raw["ps"] as? String) ?: (raw["paymentScreenshotUrl"] as? String)).orEmpty().trim()
+            if (status == "pending" && ps.isNotBlank()) {
+                out["ps"] = ps
+            }
+            val rawItems = raw["items"] as? List<*>
+            if (!rawItems.isNullOrEmpty()) {
+                out["items"] = rawItems.mapNotNull { itm ->
+                    val iMap = itm as? Map<*, *> ?: return@mapNotNull null
+                    val clean = mutableMapOf<String, Any>(
+                        "id" to ((iMap["id"] as? String) ?: (iMap["contentId"] as? String)).orEmpty(),
+                        "title" to (iMap["title"] as? String).orEmpty(),
+                        "type" to ((iMap["type"] as? String) ?: "movie"),
+                        "price" to ((iMap["price"] as? Number)?.toInt() ?: 50)
+                    )
+                    (iMap["seasonNumber"] as? Number)?.toInt()?.let { clean["seasonNumber"] = it }
+                    (iMap["seasonId"] as? String)?.takeIf { it.isNotBlank() }?.let { clean["seasonId"] = it }
+                    clean
+                }
+            }
+            return out
+        }
+
+        fun notifyOwnerNewOrder(order: OrderRecord) {
+            try {
+                val url = java.net.URL("https://moviznow.com/api/orders/notify-new-order")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                val payload = org.json.JSONObject().apply {
+                    put("orderId", order.id)
+                    put("userId", order.userId)
+                    put("userName", order.userName)
+                    put("userEmail", order.userEmail)
+                    put("phone", order.phone)
+                    put("type", order.type)
+                    put("amount", order.amount)
+                    put("months", order.months)
+                    put("planName", order.planName)
+                    put("senderBank", order.senderBank)
+                    put("trxId", order.trxId)
+                    put("accountTitle", order.accountTitle)
+                    put("accountNumberLast4", order.accountNumberLast4)
+                    put("paymentDateTime", order.paymentDateTime)
+                    put("hasScreenshot", !order.paymentScreenshotUrl.isNullOrBlank())
+                    val itemsArr = org.json.JSONArray()
+                    order.items.forEach { itm ->
+                        itemsArr.put(org.json.JSONObject().apply {
+                            put("id", itm.contentId)
+                            put("title", itm.title)
+                            put("type", itm.type)
+                            if (itm.seasonNumber != null) put("seasonNumber", itm.seasonNumber)
+                            put("price", itm.price)
+                        })
+                    }
+                    put("items", itemsArr)
+                }
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Exception) {}
         }
     }
 

@@ -28,6 +28,7 @@ class MovizPlaybackService : MediaSessionService() {
                     .build(),
                 true
             )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build()
         localPlayer = exoPlayer

@@ -1,10 +1,15 @@
 package com.moviznow.app.ui.components.payment
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,25 +26,100 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.moviznow.app.data.context.AppSettings
-import com.moviznow.app.data.context.BankAccount
 import com.moviznow.app.data.model.OrderItemRecord
 import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
-import com.moviznow.app.ui.theme.Emerald700
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.random.Random
+
+/**
+ * Compresses an image Uri to a lightweight JPEG Base64 data URI (<= ~800px, quality 55, fallback 40 if > 140 KB).
+ */
+private suspend fun compressImageUriToDataUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    try {
+        val resolver = context.contentResolver
+        // First pass: decode bounds only
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val origW = boundsOpts.outWidth
+        val origH = boundsOpts.outHeight
+        if (origW <= 0 || origH <= 0) return@withContext null
+
+        val maxDim = 800
+        var sampleSize = 1
+        while (origW / (sampleSize * 2) >= maxDim && origH / (sampleSize * 2) >= maxDim) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val decoded = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return@withContext null
+
+        val maxSide = max(decoded.width, decoded.height)
+        val scaledBitmap = if (maxSide > maxDim) {
+            val scale = maxDim.toFloat() / maxSide.toFloat()
+            val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                if (it != decoded) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+
+        val baos = ByteArrayOutputStream()
+        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 55, baos)
+        var bytes = baos.toByteArray()
+
+        if (bytes.size > 140 * 1024) {
+            baos.reset()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 40, baos)
+            bytes = baos.toByteArray()
+        }
+        scaledBitmap.recycle()
+
+        "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun decodeDataUriBitmap(dataUri: String?): Bitmap? {
+    if (dataUri.isNullOrBlank() || !dataUri.startsWith("data:image")) return null
+    return try {
+        val commaIdx = dataUri.indexOf(',')
+        if (commaIdx <= 0) return null
+        val base64Part = dataUri.substring(commaIdx + 1)
+        val decodedBytes = Base64.decode(base64Part, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+    } catch (_: Exception) {
+        null
+    }
+}
 
 @Composable
 fun PaymentVerificationForm(
@@ -51,11 +131,12 @@ fun PaymentVerificationForm(
     planRole: String = "vip",
     months: Int = 1,
     items: List<OrderItemRecord> = emptyList(),
-    onOrderCompleted: (OrderRecord, Boolean) -> Unit,
+    onOrderCompleted: (OrderRecord) -> Unit,
     onSubmitOrder: (OrderRecord, (Boolean, String?) -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     // Current Date and Time
     val now = remember { Calendar.getInstance() }
@@ -73,6 +154,8 @@ fun PaymentVerificationForm(
 
     // Screenshot state
     var screenshotUri by remember { mutableStateOf<Uri?>(null) }
+    var compressedScreenshotData by remember { mutableStateOf<String?>(null) }
+    var isCompressingScreenshot by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -81,18 +164,34 @@ fun PaymentVerificationForm(
     ) { uri ->
         if (uri != null) {
             screenshotUri = uri
-            Toast.makeText(context, "Screenshot attached successfully!", Toast.LENGTH_SHORT).show()
+            isCompressingScreenshot = true
+            errorMessage = null
+            scope.launch {
+                val compressed = compressImageUriToDataUri(context, uri)
+                isCompressingScreenshot = false
+                if (compressed != null) {
+                    compressedScreenshotData = compressed
+                    Toast.makeText(context, "Screenshot compressed & attached!", Toast.LENGTH_SHORT).show()
+                } else {
+                    screenshotUri = null
+                    compressedScreenshotData = null
+                    errorMessage = "Could not process selected screenshot. Please choose a valid PNG or JPG image."
+                }
+            }
         }
     }
 
     val activeBank = remember(selectedBankId, settings.bankAccounts) {
         settings.bankAccounts.firstOrNull { it.id == selectedBankId } ?: settings.bankAccounts.firstOrNull()
     }
-    val isAutoApprovalSupported = activeBank?.allowAutoApproval != false
+
+    val previewBitmap = remember(compressedScreenshotData) {
+        decodeDataUriBitmap(compressedScreenshotData)
+    }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
 
-        // 1. Payment Methods
+        // 1. Official Receiver Accounts
         if (settings.isPaymentEnabled) {
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -147,9 +246,6 @@ fun PaymentVerificationForm(
                         selectedBankId = selectedBankId,
                         onSelectBank = { bank ->
                             selectedBankId = bank.id
-                            if (senderBank.isBlank() || settings.bankAccounts.any { it.name == senderBank }) {
-                                senderBank = bank.name
-                            }
                         }
                     )
                 }
@@ -189,34 +285,37 @@ fun PaymentVerificationForm(
                         color = Emerald500.copy(alpha = 0.15f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.3f))
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Text(
+                            text = "Screenshot or TID Required",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Emerald500,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = Emerald500,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "AI Auto-Fill",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Emerald500
-                            )
-                        }
+                        )
                     }
                 }
 
                 Text(
-                    text = "Upload your transfer receipt. AI will automatically read and verify your payment.",
+                    text = "Upload your payment receipt screenshot (automatically compressed and removed after order approval or decline).",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (screenshotUri == null) {
+                if (isCompressingScreenshot) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(color = Emerald500, modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            Text("Compressing screenshot...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else if (compressedScreenshotData == null && screenshotUri == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -267,7 +366,7 @@ fun PaymentVerificationForm(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Supports PNG, JPG, or JPEG format",
+                                text = "Mandatory if Transaction ID is empty",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -281,15 +380,43 @@ fun PaymentVerificationForm(
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color.Black)
                     ) {
-                        AsyncImage(
-                            model = screenshotUri,
-                            contentDescription = "Receipt Screenshot",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (previewBitmap != null) {
+                            Image(
+                                bitmap = previewBitmap.asImageBitmap(),
+                                contentDescription = "Receipt Screenshot",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (screenshotUri != null) {
+                            AsyncImage(
+                                model = screenshotUri,
+                                contentDescription = "Receipt Screenshot",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Emerald500.copy(alpha = 0.9f),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = "Compressed & Ready",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
 
                         IconButton(
-                            onClick = { screenshotUri = null },
+                            onClick = {
+                                screenshotUri = null
+                                compressedScreenshotData = null
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(8.dp)
@@ -314,7 +441,7 @@ fun PaymentVerificationForm(
             }
         }
 
-        // 3. Transaction Details Form
+        // 3. Payment Details Form
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -335,7 +462,7 @@ fun PaymentVerificationForm(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Transaction Confirmation Details",
+                            text = "Payment Details",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
@@ -343,36 +470,22 @@ fun PaymentVerificationForm(
                     }
 
                     Text(
-                        text = "All fields required",
+                        text = "* Sender Bank mandatory",
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = Emerald500
                     )
                 }
 
-                // Row 1: TID & Sender Bank
-                OutlinedTextField(
-                    value = trxId,
-                    onValueChange = { trxId = it },
-                    label = { Text("Transaction ID (TID / Ref #) *") },
-                    placeholder = { Text("e.g. 2458910284") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvFocusTarget(
-                            label = "Transaction ID",
-                            category = "INPUT",
-                            actionHint = "OK • Edit",
-                            shape = RoundedCornerShape(14.dp),
-                            scaleOnFocus = 1.01f
-                        )
-                )
-
+                // Sender Bank (Mandatory)
                 OutlinedTextField(
                     value = senderBank,
-                    onValueChange = { senderBank = it },
-                    label = { Text("Sender Bank / App") },
-                    placeholder = { Text("e.g. EasyPaisa, JazzCash, SadaPay") },
+                    onValueChange = {
+                        senderBank = it
+                        errorMessage = null
+                    },
+                    label = { Text("Sender Bank / App * (Required)") },
+                    placeholder = { Text("e.g. EasyPaisa, JazzCash, SadaPay, HBL") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -386,11 +499,36 @@ fun PaymentVerificationForm(
                         )
                 )
 
-                // Row 2: Sender Account Title & Sender Account Last 4
+                // Transaction ID (Required if Screenshot is not provided)
+                OutlinedTextField(
+                    value = trxId,
+                    onValueChange = {
+                        trxId = it
+                        errorMessage = null
+                    },
+                    label = { Text("Transaction ID (TID / Ref #)") },
+                    placeholder = { Text("e.g. 2458910284 (Required if no screenshot)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    supportingText = {
+                        Text("Provide Transaction ID or upload a Payment Screenshot above (at least one required).")
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusTarget(
+                            label = "Transaction ID",
+                            category = "INPUT",
+                            actionHint = "OK • Edit",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.01f
+                        )
+                )
+
+                // Optional Helper Fields: Sender Account Title & Last 4 Digits
                 OutlinedTextField(
                     value = accountTitle,
                     onValueChange = { accountTitle = it },
-                    label = { Text("Sender Account Title (Name) *") },
+                    label = { Text("Sender Account Title (Optional)") },
                     placeholder = { Text("e.g. Muhammad Ali") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -410,14 +548,11 @@ fun PaymentVerificationForm(
                     onValueChange = {
                         accountNumberLast4 = it.filter { ch -> ch.isDigit() }.take(4)
                     },
-                    label = { Text("Sender Account No (Last 4 Digits) *") },
+                    label = { Text("Sender Account Last 4 Digits (Optional)") },
                     placeholder = { Text("e.g. 4567") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    supportingText = {
-                        Text("Last 4 digits of your account/wallet from which you sent payment")
-                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvFocusTarget(
@@ -429,7 +564,7 @@ fun PaymentVerificationForm(
                         )
                 )
 
-                // Row 3: Date & Time Pickers (inputs)
+                // Date & Time
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -471,7 +606,7 @@ fun PaymentVerificationForm(
             }
         }
 
-        // Error message if any
+        // Validation / Submission Error Banner
         if (errorMessage != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -480,41 +615,53 @@ fun PaymentVerificationForm(
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ErrorOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier
+                            .size(18.dp)
+                            .padding(top = 2.dp)
                     )
                     Text(
                         text = errorMessage!!,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
             }
         }
 
-        // 4. Submit Button
+        // 4. Confirm Order Button
         Button(
             onClick = {
                 if (userProfile == null || userProfile.isGuest) {
                     errorMessage = "Please sign in to complete your order."
                     return@Button
                 }
-                if (trxId.isBlank()) {
-                    errorMessage = "Please enter the Transaction ID (TID / Ref ID)."
+                if (isCompressingScreenshot) {
+                    errorMessage = "Please wait while your screenshot finishes compressing."
                     return@Button
                 }
-                if (accountTitle.isBlank()) {
-                    errorMessage = "Please enter the sender Account Title (Name)."
-                    return@Button
+
+                val cleanSenderBank = senderBank.trim()
+                val cleanTrxId = trxId.trim()
+                val hasScreenshot = !compressedScreenshotData.isNullOrBlank()
+
+                val missingList = mutableListOf<String>()
+                if (cleanSenderBank.isBlank()) {
+                    missingList.add("• Sender Bank / App is mandatory and cannot be kept empty.")
                 }
-                if (accountNumberLast4.length < 2) {
-                    errorMessage = "Please enter the last 4 digits of your sender account."
+                if (!hasScreenshot && cleanTrxId.isBlank()) {
+                    missingList.add("• Payment Screenshot OR Transaction ID (TID) — at least one is mandatory.")
+                }
+
+                if (missingList.isNotEmpty()) {
+                    errorMessage = "Please complete all mandatory details before confirming:\n" + missingList.joinToString("\n")
                     return@Button
                 }
 
@@ -525,7 +672,7 @@ fun PaymentVerificationForm(
                 val newOrder = OrderRecord(
                     id = orderId,
                     userId = userProfile.uid,
-                    userName = userProfile.displayName.ifBlank { accountTitle },
+                    userName = userProfile.displayName.ifBlank { accountTitle.trim() },
                     userEmail = userProfile.email,
                     userRole = userProfile.role,
                     phone = userProfile.phone,
@@ -534,15 +681,15 @@ fun PaymentVerificationForm(
                     amount = amount,
                     months = months,
                     planName = if (orderType == "membership") planName else "Content Pack",
-                    status = if (isAutoApprovalSupported) "approved" else "pending",
-                    trxId = trxId.trim(),
+                    status = "pending",
+                    trxId = cleanTrxId,
                     accountTitle = accountTitle.trim(),
                     accountNumberLast4 = accountNumberLast4.trim(),
                     paymentDateTime = "$paymentDate $paymentTime".trim(),
-                    paymentScreenshotUrl = screenshotUri?.toString(),
-                    senderBank = senderBank.ifBlank { activeBank?.name ?: "Direct Transfer" },
+                    paymentScreenshotUrl = compressedScreenshotData,
+                    senderBank = cleanSenderBank,
                     paymentMethodId = activeBank?.id,
-                    paymentMethodName = activeBank?.name ?: "EasyPaisa",
+                    paymentMethodName = activeBank?.name.orEmpty(),
                     items = items,
                     createdAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
                 )
@@ -550,13 +697,13 @@ fun PaymentVerificationForm(
                 onSubmitOrder(newOrder) { success, err ->
                     isSubmitting = false
                     if (success) {
-                        onOrderCompleted(newOrder, isAutoApprovalSupported)
+                        onOrderCompleted(newOrder)
                     } else {
                         errorMessage = err ?: "Failed to submit order. Please try again or contact support."
                     }
                 }
             },
-            enabled = !isSubmitting,
+            enabled = !isSubmitting && !isCompressingScreenshot,
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.Transparent,
@@ -567,55 +714,35 @@ fun PaymentVerificationForm(
                 .fillMaxWidth()
                 .height(56.dp)
                 .tvFocusTarget(
-                    label = if (isAutoApprovalSupported) "Confirm Order & Verify with AI" else "Submit Order for Approval",
+                    label = "Confirm Order",
                     category = "BUTTON",
-                    actionHint = "OK • Submit Order",
+                    actionHint = "OK • Confirm Order",
                     shape = RoundedCornerShape(18.dp),
                     scaleOnFocus = 1.02f
                 )
                 .clip(RoundedCornerShape(18.dp))
-                .background(
-                    if (isAutoApprovalSupported) {
-                        Brush.horizontalGradient(listOf(Emerald500, Color(0xFF0D9488), Emerald500))
-                    } else {
-                        Brush.horizontalGradient(listOf(Color(0xFF27272A), Color(0xFF18181B)))
-                    }
-                )
+                .background(Brush.horizontalGradient(listOf(Emerald500, Color(0xFF0D9488), Emerald500)))
         ) {
             if (isSubmitting) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text("AI Verifying Transaction...", fontWeight = FontWeight.Black, color = Color.White)
+                    Text("Submitting Order...", fontWeight = FontWeight.Black, color = Color.White)
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (isAutoApprovalSupported) {
-                        Icon(imageVector = Icons.Default.Bolt, contentDescription = null, tint = Color(0xFFFDE047), modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "Confirm Order & Verify with AI",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 15.sp,
-                            color = Color.White
-                        )
-                    } else {
-                        Icon(imageVector = Icons.Default.Send, contentDescription = null, tint = Emerald500, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "Submit Order for Approval",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 15.sp,
-                            color = Color.White
-                        )
-                    }
+                    Icon(imageVector = Icons.Default.Send, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Confirm Order",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = Color.White
+                    )
                 }
             }
         }
 
         Text(
-            text = if (isAutoApprovalSupported) {
-                "⚡ Orders matching bank receipts are approved immediately by AI."
-            } else {
-                "⏳ This payment method requires manual admin approval. Your order will be reviewed shortly."
-            },
+            text = "⏳ Your order will be reviewed manually by Admin. Payment screenshots are automatically deleted once your order is approved or declined.",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)

@@ -56,7 +56,6 @@ fun TopUpScreen(
     }
 
     var completedOrder by remember { mutableStateOf<OrderRecord?>(null) }
-    var wasAutoApproved by remember { mutableStateOf(false) }
 
     val isExpired = userProfile?.status == "expired"
     val actionText = if (isExpired && userProfile?.role == "user") "Renew" else "Top Up"
@@ -157,14 +156,14 @@ fun TopUpScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
+                                    imageVector = Icons.Default.WorkspacePremium,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "INSTANT MEMBERSHIP ACCESS",
+                                    text = "MEMBERSHIP PLANS",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Color.White
@@ -180,7 +179,7 @@ fun TopUpScreen(
                         )
 
                         Text(
-                            text = "Select your plan duration, send payment, and submit for instant AI auto-approval.",
+                            text = "Select your plan duration, send payment, and submit proof for admin verification and approval.",
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -188,13 +187,13 @@ fun TopUpScreen(
                 }
             }
 
-            // 2. Completion Celebration Card
-            if (completedOrder != null && wasAutoApproved) {
+            // 2. Order Submitted Card
+            if (completedOrder != null && pendingMembershipOrder == null) {
                 item {
                     Card(
                         shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = Emerald500.copy(alpha = 0.12f)),
-                        border = androidx.compose.foundation.BorderStroke(2.dp, Emerald500.copy(alpha = 0.5f)),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.12f)),
+                        border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -208,11 +207,11 @@ fun TopUpScreen(
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(CircleShape)
-                                    .background(Emerald500),
+                                    .background(Color(0xFFF59E0B)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.CheckCircle,
+                                    imageVector = Icons.Default.Schedule,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(32.dp)
@@ -221,26 +220,26 @@ fun TopUpScreen(
 
                             Surface(
                                 shape = CircleShape,
-                                color = Emerald500.copy(alpha = 0.2f)
+                                color = Color(0xFFF59E0B).copy(alpha = 0.2f)
                             ) {
                                 Text(
-                                    text = "⚡ AI AUTO-APPROVED",
+                                    text = "⏳ PENDING ADMIN APPROVAL",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 10.sp,
-                                    color = Emerald500,
+                                    color = Color(0xFFD97706),
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                 )
                             }
 
                             Text(
-                                text = "🎉 Order Approved Instantly!",
+                                text = "Order Submitted Successfully!",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
                             Text(
-                                text = "Your payment was verified securely with the bank. Your ${activePlan.name} membership is now active!",
+                                text = "Your payment proof for ${activePlan.name} has been received. Admin has been notified and will approve your membership shortly.",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -281,14 +280,14 @@ fun TopUpScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .tvFocusTarget(
-                                        label = "Start Watching Now",
+                                        label = "Back to Home",
                                         category = "BUTTON",
-                                        actionHint = "OK • Watch",
+                                        actionHint = "OK • Home",
                                         shape = RoundedCornerShape(14.dp),
                                         scaleOnFocus = 1.02f
                                     )
                             ) {
-                                Text("Start Watching Now 🍿", fontWeight = FontWeight.Black)
+                                Text("Back to Home", fontWeight = FontWeight.Black)
                             }
                         }
                     }
@@ -296,7 +295,7 @@ fun TopUpScreen(
             }
 
             // 3. Pending Order Active Alert
-            if (pendingMembershipOrder != null && !wasAutoApproved) {
+            if (pendingMembershipOrder != null) {
                 item {
                     Card(
                         shape = RoundedCornerShape(20.dp),
@@ -336,7 +335,7 @@ fun TopUpScreen(
             }
 
             // 4. Interactive Membership Plans Selector Card
-            if (!wasAutoApproved) {
+            if (completedOrder == null) {
                 item {
                     Card(
                         shape = RoundedCornerShape(24.dp),
@@ -657,9 +656,8 @@ fun TopUpScreen(
                         planName = activePlan.name,
                         planRole = activePlan.planRole,
                         months = activePlan.months,
-                        onOrderCompleted = { order, autoApproved ->
+                        onOrderCompleted = { order ->
                             completedOrder = order
-                            wasAutoApproved = autoApproved
                         },
                         onSubmitOrder = onSubmitOrder
                     )

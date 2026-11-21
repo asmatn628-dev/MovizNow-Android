@@ -508,44 +508,41 @@ class SafeStorage private constructor(context: Context) {
         }
         json.put("reported_links", rlArr)
 
-        // Orders
+        // Orders (minimal keys; keep compressed screenshot only while pending)
         val oArr = JSONArray()
         p.orders.forEach { ord ->
             val o = JSONObject()
             o.put("id", ord.id)
-            o.put("userId", ord.userId)
-            o.put("userName", ord.userName)
-            o.put("userEmail", ord.userEmail)
-            o.put("userRole", ord.userRole)
-            o.put("phone", ord.phone)
+            o.put("amt", ord.amount)
             o.put("type", ord.type)
-            o.put("planRole", ord.planRole)
-            o.put("amount", ord.amount)
-            o.put("months", ord.months)
-            o.put("planName", ord.planName)
             o.put("status", ord.status)
-            o.put("trxId", ord.trxId)
-            o.put("accountTitle", ord.accountTitle)
-            o.put("accountNumberLast4", ord.accountNumberLast4)
-            o.put("paymentDateTime", ord.paymentDateTime)
-            if (ord.paymentScreenshotUrl != null) o.put("paymentScreenshotUrl", ord.paymentScreenshotUrl)
-            o.put("senderBank", ord.senderBank)
-            if (ord.paymentMethodId != null) o.put("paymentMethodId", ord.paymentMethodId)
-            o.put("paymentMethodName", ord.paymentMethodName)
-            o.put("createdAt", ord.createdAt)
-
-            val itmArr = JSONArray()
-            ord.items.forEach { itm ->
-                val io = JSONObject()
-                io.put("contentId", itm.contentId)
-                io.put("title", itm.title)
-                io.put("type", itm.type)
-                if (itm.seasonNumber != null) io.put("seasonNumber", itm.seasonNumber)
-                if (itm.seasonId != null) io.put("seasonId", itm.seasonId)
-                io.put("price", itm.price)
-                itmArr.put(io)
+            o.put("cat", ord.createdAt)
+            if (ord.type == "membership" || ord.months != 1) o.put("m", ord.months)
+            if (ord.planName.isNotBlank()) o.put("plan", ord.planName)
+            if (ord.planRole.isNotBlank()) o.put("role", ord.planRole)
+            if (ord.trxId.isNotBlank()) o.put("trx", ord.trxId)
+            if (ord.accountTitle.isNotBlank()) o.put("acc", ord.accountTitle)
+            if (ord.accountNumberLast4.isNotBlank()) o.put("acc4", ord.accountNumberLast4)
+            if (ord.paymentDateTime.isNotBlank()) o.put("dt", ord.paymentDateTime)
+            if (ord.senderBank.isNotBlank()) o.put("bank", ord.senderBank)
+            if (ord.status == "pending" && !ord.paymentScreenshotUrl.isNullOrBlank()) {
+                o.put("ps", ord.paymentScreenshotUrl)
             }
-            o.put("items", itmArr)
+
+            if (ord.items.isNotEmpty()) {
+                val itmArr = JSONArray()
+                ord.items.forEach { itm ->
+                    val io = JSONObject()
+                    io.put("id", itm.contentId)
+                    io.put("title", itm.title)
+                    io.put("type", itm.type)
+                    if (itm.seasonNumber != null) io.put("seasonNumber", itm.seasonNumber)
+                    if (itm.seasonId != null) io.put("seasonId", itm.seasonId)
+                    io.put("price", itm.price)
+                    itmArr.put(io)
+                }
+                o.put("items", itmArr)
+            }
             oArr.put(o)
         }
         json.put("orders", oArr)
@@ -621,7 +618,7 @@ class SafeStorage private constructor(context: Context) {
                         val io = itmArr.getJSONObject(j)
                         itmList.add(
                             OrderItemRecord(
-                                contentId = io.optString("contentId", ""),
+                                contentId = io.optString("id", "").ifBlank { io.optString("contentId", "") },
                                 title = io.optString("title", ""),
                                 type = io.optString("type", "movie"),
                                 seasonNumber = if (io.has("seasonNumber") && !io.isNull("seasonNumber")) io.optInt("seasonNumber") else null,
@@ -632,30 +629,37 @@ class SafeStorage private constructor(context: Context) {
                     }
                 }
 
+                val ordStatus = o.optString("status", "pending")
+                val rawPs = when {
+                    o.has("ps") && !o.isNull("ps") -> o.optString("ps")
+                    o.has("paymentScreenshotUrl") && !o.isNull("paymentScreenshotUrl") -> o.optString("paymentScreenshotUrl")
+                    else -> null
+                }
+
                 ordList.add(
                     OrderRecord(
                         id = o.optString("id", ""),
-                        userId = o.optString("userId", ""),
+                        userId = o.optString("userId", obj.optString("uid", "")),
                         userName = o.optString("userName", ""),
                         userEmail = o.optString("userEmail", ""),
                         userRole = o.optString("userRole", "user"),
                         phone = o.optString("phone", ""),
                         type = o.optString("type", "membership"),
-                        planRole = o.optString("planRole", "vip"),
-                        amount = o.optInt("amount", 0),
-                        months = o.optInt("months", 1),
-                        planName = o.optString("planName", ""),
-                        status = o.optString("status", "pending"),
-                        trxId = o.optString("trxId", ""),
-                        accountTitle = o.optString("accountTitle", ""),
-                        accountNumberLast4 = o.optString("accountNumberLast4", ""),
-                        paymentDateTime = o.optString("paymentDateTime", ""),
-                        paymentScreenshotUrl = if (o.has("paymentScreenshotUrl") && !o.isNull("paymentScreenshotUrl")) o.optString("paymentScreenshotUrl") else null,
-                        senderBank = o.optString("senderBank", ""),
+                        planRole = o.optString("role", "").ifBlank { o.optString("planRole", "vip") },
+                        amount = if (o.has("amt")) o.optInt("amt", 0) else o.optInt("amount", 0),
+                        months = if (o.has("m")) o.optInt("m", 1) else o.optInt("months", 1),
+                        planName = o.optString("plan", "").ifBlank { o.optString("planName", "") },
+                        status = ordStatus,
+                        trxId = o.optString("trx", "").ifBlank { o.optString("trxId", "") },
+                        accountTitle = o.optString("acc", "").ifBlank { o.optString("accountTitle", "") },
+                        accountNumberLast4 = o.optString("acc4", "").ifBlank { o.optString("accountNumberLast4", "") },
+                        paymentDateTime = o.optString("dt", "").ifBlank { o.optString("paymentDateTime", "") },
+                        paymentScreenshotUrl = if (ordStatus == "pending") rawPs else null,
+                        senderBank = o.optString("bank", "").ifBlank { o.optString("senderBank", "") },
                         paymentMethodId = if (o.has("paymentMethodId") && !o.isNull("paymentMethodId")) o.optString("paymentMethodId") else null,
                         paymentMethodName = o.optString("paymentMethodName", ""),
                         items = itmList,
-                        createdAt = o.optString("createdAt", "")
+                        createdAt = o.optString("cat", "").ifBlank { o.optString("createdAt", "") }
                     )
                 )
             }

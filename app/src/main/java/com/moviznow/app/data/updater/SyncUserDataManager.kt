@@ -49,11 +49,13 @@ object SyncUserDataManager {
             if (pendingWatched != null) updatesToPush["watched"] = pendingWatched.take(50)
             if (pendingOrders != null && pendingOrders.isNotEmpty()) {
                 val existingOrders = currentProfile?.orders ?: emptyList()
-                val orderMap = mutableMapOf<String, Any>()
-                existingOrders.forEach { o -> if (o.id.isNotBlank()) orderMap[o.id] = o }
+                val orderMap = mutableMapOf<String, Map<String, Any>>()
+                existingOrders.forEach { o ->
+                    if (o.id.isNotBlank()) orderMap[o.id] = com.moviznow.app.data.repository.FirestoreRepository.toMinimalOrderMap(o)
+                }
                 pendingOrders.forEach { o ->
                     val id = o["id"] as? String
-                    if (!id.isNullOrBlank()) orderMap[id] = o
+                    if (!id.isNullOrBlank()) orderMap[id] = com.moviznow.app.data.repository.FirestoreRepository.toMinimalOrderMapFromRaw(o)
                 }
                 updatesToPush["orders"] = orderMap.values.toList()
             }

@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -139,7 +137,6 @@ fun PaymentMethods(
             ) {
                 rowAccounts.forEach { bank ->
                     val isSelected = bank.id == currentBank?.id
-                    val isAuto = bank.allowAutoApproval
 
                     val baseBgColorStr = bank.labelColor.ifBlank { bank.color }.ifBlank { "#10b981" }
                     val isBgLight = isLightColorStr(baseBgColorStr)
@@ -156,12 +153,6 @@ fun PaymentMethods(
 
                     val baseBgColor = parseHexColor(baseBgColorStr, Emerald500)
                     val textColor = parseHexColor(textColorStr, if (isBgLight) Color.Black else Color.White)
-                    val badgeTextColor = if (isBgLight) Color.Black else Color.White
-                    val badgeBgColor = if (isAuto) {
-                        if (isBgLight) Color.Black.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.20f)
-                    } else {
-                        if (isBgLight) Color.Black.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.30f)
-                    }
 
                     Box(
                         modifier = Modifier
@@ -189,12 +180,11 @@ fun PaymentMethods(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f, fill = false)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (bank.iconUrl.isNotBlank()) {
                                     AsyncImage(
@@ -212,47 +202,6 @@ fun PaymentMethods(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            }
-
-                            Spacer(modifier = Modifier.width(4.dp))
-
-                            if (isAuto) {
-                                Surface(
-                                    color = badgeBgColor,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Bolt,
-                                            contentDescription = null,
-                                            tint = badgeTextColor,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        Text(
-                                            text = "Auto",
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 9.sp,
-                                            color = badgeTextColor
-                                        )
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    color = badgeBgColor,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Manual",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp,
-                                        color = badgeTextColor,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -396,59 +345,6 @@ fun PaymentMethods(
                                 )
                             }
                         }
-                    }
-                }
-
-                // Verification Capability Indicator footer
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    if (currentBank?.allowAutoApproval != false) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = Emerald500,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "⚡ Instant AI Auto-Approval Supported",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Emerald500
-                            )
-                        }
-                        Text(
-                            text = "Verified via Bank API",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Manual Admin Review Required",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = "Manual verification",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }

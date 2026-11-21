@@ -23,8 +23,7 @@ data class BankAccount(
     val color: String = "#00c652",
     val labelColor: String = "#00c652",
     val textColor: String = "#ffffff",
-    val iconUrl: String = "",
-    val allowAutoApproval: Boolean = true
+    val iconUrl: String = ""
 )
 
 data class AppSettings(
@@ -54,8 +53,7 @@ data class AppSettings(
             color = "#ff6b00",
             labelColor = "#ffffff",
             textColor = "#e66b00",
-            iconUrl = "https://vectorseek.com/wp-content/uploads/2025/07/Nayapay-icon-New-Logo-PNG-SVG-Logo-01.png",
-            allowAutoApproval = true
+            iconUrl = "https://vectorseek.com/wp-content/uploads/2025/07/Nayapay-icon-New-Logo-PNG-SVG-Logo-01.png"
         ),
         BankAccount(
             id = "4",
@@ -65,8 +63,7 @@ data class AppSettings(
             color = "#00e6b8",
             labelColor = "#ffffff",
             textColor = "#197300",
-            iconUrl = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQuqtHd4ShORHxOyrbXLI8bMVwjm3Cy8y7PSw&s",
-            allowAutoApproval = true
+            iconUrl = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQuqtHd4ShORHxOyrbXLI8bMVwjm3Cy8y7PSw&s"
         ),
         BankAccount(
             id = "1776354130666",
@@ -76,8 +73,7 @@ data class AppSettings(
             color = "#3b82f6",
             labelColor = "#ffffff",
             textColor = "#028500",
-            iconUrl = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSi9tFNvv8pCABFwyVCbBZh58j_X-19NR6tHagHA-aJPQ&s=10",
-            allowAutoApproval = false
+            iconUrl = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSi9tFNvv8pCABFwyVCbBZh58j_X-19NR6tHagHA-aJPQ&s=10"
         ),
         BankAccount(
             id = "1776354131250",
@@ -87,8 +83,7 @@ data class AppSettings(
             color = "#3b82f6",
             labelColor = "#ffffff",
             textColor = "#ff0000",
-            iconUrl = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSOH4d35QnlwVb9kfU5flVG-_SbLuxTW535OmZ52ziFIw&s=10",
-            allowAutoApproval = false
+            iconUrl = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSOH4d35QnlwVb9kfU5flVG-_SbLuxTW535OmZ52ziFIw&s=10"
         )
     ),
     val whatsappChannelLink: String = "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n",
@@ -187,8 +182,7 @@ class SettingsManager(private val context: Context) {
                                 color = item["color"]?.toString().orEmpty().ifBlank { "#10b981" },
                                 labelColor = item["labelColor"]?.toString().orEmpty(),
                                 textColor = item["textColor"]?.toString().orEmpty(),
-                                iconUrl = item["iconUrl"]?.toString().orEmpty(),
-                                allowAutoApproval = (item["allowAutoApproval"] as? Boolean) ?: true
+                                iconUrl = item["iconUrl"]?.toString().orEmpty()
                             )
                         )
                     }
@@ -264,8 +258,7 @@ class SettingsManager(private val context: Context) {
                         color = b.optString("color", "#10b981"),
                         labelColor = b.optString("labelColor", ""),
                         textColor = b.optString("textColor", ""),
-                        iconUrl = b.optString("iconUrl"),
-                        allowAutoApproval = b.optBoolean("allowAutoApproval", true)
+                        iconUrl = b.optString("iconUrl")
                     )
                 )
             }
@@ -340,7 +333,6 @@ class SettingsManager(private val context: Context) {
                         put("labelColor", b.labelColor)
                         put("textColor", b.textColor)
                         put("iconUrl", b.iconUrl)
-                        put("allowAutoApproval", b.allowAutoApproval)
                     }
                     bArr.put(bObj)
                 }

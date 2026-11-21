@@ -46,7 +46,6 @@ fun CartScreen(
     modifier: Modifier = Modifier
 ) {
     var completedOrder by remember { mutableStateOf<OrderRecord?>(null) }
-    var wasAutoApproved by remember { mutableStateOf(false) }
 
     val totalPrice = remember(cartItems) {
         if (cartItems.isNotEmpty()) cartItems.sumOf { it.price } else 50
@@ -199,13 +198,13 @@ fun CartScreen(
                 }
             }
 
-            // 2. Order Placed Celebration Card
-            if (completedOrder != null && wasAutoApproved) {
+            // 2. Order Submitted Card (Pending Manual Admin Approval)
+            if (completedOrder != null) {
                 item {
                     Card(
                         shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = Emerald500.copy(alpha = 0.12f)),
-                        border = androidx.compose.foundation.BorderStroke(2.dp, Emerald500.copy(alpha = 0.5f)),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.12f)),
+                        border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -219,36 +218,36 @@ fun CartScreen(
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(CircleShape)
-                                    .background(Emerald500),
+                                    .background(Color(0xFFF59E0B)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.CheckCircle,
+                                    imageVector = Icons.Default.Schedule,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
 
-                            Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.2f)) {
+                            Surface(shape = CircleShape, color = Color(0xFFF59E0B).copy(alpha = 0.2f)) {
                                 Text(
-                                    text = "⚡ AI AUTO-APPROVED",
+                                    text = "⏳ PENDING ADMIN APPROVAL",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 10.sp,
-                                    color = Emerald500,
+                                    color = Color(0xFFD97706),
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                 )
                             }
 
                             Text(
-                                text = "🎉 Order Approved Instantly!",
+                                text = "Order #${completedOrder!!.id} Submitted!",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
                             Text(
-                                text = "Your payment was verified with the bank. Your content has been unlocked for streaming and download!",
+                                text = "Your payment proof has been sent to the Admin. You will get access as soon as your order is verified.",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -445,8 +444,8 @@ fun CartScreen(
                 }
             }
 
-            // 4. Payment Verification Form (if cart has items or placing custom order)
-            if (cartItems.isNotEmpty() && !wasAutoApproved) {
+            // 4. Payment Verification Form (if cart has items)
+            if (cartItems.isNotEmpty() && completedOrder == null) {
                 item {
                     PaymentVerificationForm(
                         orderType = "content",
@@ -455,9 +454,8 @@ fun CartScreen(
                         settings = settings,
                         planName = "Content Pack",
                         items = cartItems,
-                        onOrderCompleted = { order, autoApproved ->
+                        onOrderCompleted = { order ->
                             completedOrder = order
-                            wasAutoApproved = autoApproved
                         },
                         onSubmitOrder = onSubmitOrder
                     )

@@ -457,7 +457,6 @@ fun MembershipScreen(
                             val rows = listOf(
                                 Triple("All Movies & Series", true, true),
                                 Triple("Full HD 1080p Streaming", true, true),
-                                Triple("Instant AI Auto-Approval", true, true),
                                 Triple("Titles & Description Translation", true, false),
                                 Triple("Free Demanding", true, false),
                                 Triple("Offline Access", true, false),
@@ -575,10 +574,6 @@ fun MembershipScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(14.dp))
                                     Text("Full HD 1080p quality", fontSize = 12.sp)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF0284C7), modifier = Modifier.size(14.dp))
-                                    Text("Instant AI Auto-Approval", fontSize = 12.sp)
                                 }
                             }
 

@@ -10,6 +10,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -156,8 +157,24 @@ private fun PlayerFuContent(
     var hasError by remember(streamUrl) { mutableStateOf(false) }
     var headerExpanded by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
+    var isActivityResumed by remember { mutableStateOf(true) }
 
-    // Immersive fullscreen system bars; restore bars & orientation when exiting PlayerFU
+    // Keep device screen awake & unlocked while watching in PlayerFU (cleared on error, pause, or exit)
+    val keepDisplayOn = isActivityResumed && !hasError
+
+    LaunchedEffect(keepDisplayOn, window, view, webViewRef) {
+        view.keepScreenOn = keepDisplayOn
+        webViewRef?.keepScreenOn = keepDisplayOn
+        if (window != null) {
+            if (keepDisplayOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    // Immersive fullscreen system bars; restore bars, keepScreenOn & orientation when exiting PlayerFU
     DisposableEffect(window, activity, view) {
         if (window != null) {
             WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -167,7 +184,10 @@ private fun PlayerFuContent(
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
+            view.keepScreenOn = false
+            webViewRef?.keepScreenOn = false
             if (window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val controller = WindowInsetsControllerCompat(window, view)
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
@@ -179,8 +199,14 @@ private fun PlayerFuContent(
     DisposableEffect(lifecycleOwner, webViewRef) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
-                Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
+                Lifecycle.Event.ON_PAUSE -> {
+                    isActivityResumed = false
+                    webViewRef?.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    isActivityResumed = true
+                    webViewRef?.onResume()
+                }
                 else -> Unit
             }
         }
@@ -311,6 +337,7 @@ private fun PlayerFuContent(
                     )
                     setBackgroundColor(android.graphics.Color.BLACK)
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    keepScreenOn = true
                     isLongClickable = false
                     isHapticFeedbackEnabled = false
                     setOnLongClickListener { true }
@@ -518,15 +545,18 @@ private fun PlayerFuContent(
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         setBackgroundColor(android.graphics.Color.BLACK)
+                        keepScreenOn = true
                         isLongClickable = false
                         isHapticFeedbackEnabled = false
                         setOnLongClickListener { true }
                     }
                 },
                 update = { container ->
+                    container.keepScreenOn = keepDisplayOn
                     container.removeAllViews()
                     customFullscreenView?.let { fsView ->
                         (fsView.parent as? ViewGroup)?.removeView(fsView)
+                        fsView.keepScreenOn = keepDisplayOn
                         fsView.isLongClickable = false
                         fsView.isHapticFeedbackEnabled = false
                         fsView.setOnLongClickListener { true }

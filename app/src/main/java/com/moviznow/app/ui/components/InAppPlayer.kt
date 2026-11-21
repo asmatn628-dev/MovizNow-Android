@@ -810,7 +810,23 @@ private fun InAppPlayerContent(
         }
     }
 
-    // Immersive fullscreen system bars + restore brightness & orientation on exit
+    // Keep device screen awake & unlocked while playing or buffering video (disabled in PiP or when paused/errored)
+    val keepDisplayOn = !isInPipMode &&
+        errorMessage == null &&
+        (isPlaying || isBuffering || isSwitchingQuality || isSwitchingEpisode || activePlayer?.playWhenReady == true)
+
+    LaunchedEffect(keepDisplayOn, dialogWindow, view) {
+        view.keepScreenOn = keepDisplayOn
+        if (dialogWindow != null) {
+            if (keepDisplayOn) {
+                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    // Immersive fullscreen system bars + restore brightness, keepScreenOn & orientation on exit
     LaunchedEffect(isInPipMode, dialogWindow, view) {
         if (!isInPipMode && dialogWindow != null) {
             WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
@@ -830,7 +846,9 @@ private fun InAppPlayerContent(
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
+            view.keepScreenOn = false
             if (dialogWindow != null) {
+                dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val controller = WindowInsetsControllerCompat(dialogWindow, view)
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 val lp = dialogWindow.attributes
