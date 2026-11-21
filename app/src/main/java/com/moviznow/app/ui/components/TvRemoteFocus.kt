@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import kotlin.math.hypot
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -94,6 +97,10 @@ class TvFocusController(
     val isTvDevice: Boolean
 ) {
     private val idGenerator = AtomicLong(1L)
+    private var suppressHoverUntilPointerMove = isTvDevice
+    private var lastRemoteKeyUptimeMs = 0L
+    private var lastHoverX = Float.NaN
+    private var lastHoverY = Float.NaN
 
     /**
      * True on Android TV at launch, or on ANY device (including mobile phones/tablets)
@@ -170,6 +177,16 @@ class TvFocusController(
     }
 
     fun claimHover(id: Long, isTarget: Boolean) {
+        // Never allow synthetic or stationary HoverInteraction.Enter (e.g., triggered by
+        // LazyColumn BringIntoView scroll, focus scale animation, or parked cursor on TV)
+        // to hijack visual highlight away from active D-pad focus.
+        val msSinceRemoteKey = SystemClock.uptimeMillis() - lastRemoteKeyUptimeMs
+        if (suppressHoverUntilPointerMove ||
+            msSinceRemoteKey < 1200L ||
+            (isRemoteMode && highlightMode == TvHighlightMode.FOCUS)
+        ) {
+            return
+        }
         activeHoverId = id
         activeHoverIsTarget = isTarget
         highlightMode = TvHighlightMode.HOVER
@@ -196,6 +213,36 @@ class TvFocusController(
         activeHoverId = 0L
         activeHoverIsTarget = false
         highlightMode = TvHighlightMode.NONE
+    }
+
+    fun onPointerMotionEvent(ev: MotionEvent) {
+        val isPointerSource = (ev.source and InputDevice.SOURCE_CLASS_POINTER) != 0
+        if (!isPointerSource) return
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER -> {
+                // Record cursor position without unsuppressing hover so spurious enter events don't steal focus
+                lastHoverX = ev.x
+                lastHoverY = ev.y
+            }
+            MotionEvent.ACTION_HOVER_MOVE -> {
+                if (lastHoverX.isNaN() || lastHoverY.isNaN()) {
+                    lastHoverX = ev.x
+                    lastHoverY = ev.y
+                    return
+                }
+                val distance = hypot((ev.x - lastHoverX).toDouble(), (ev.y - lastHoverY).toDouble())
+                if (distance >= 6.0) {
+                    lastHoverX = ev.x
+                    lastHoverY = ev.y
+                    if (SystemClock.uptimeMillis() - lastRemoteKeyUptimeMs > 250L) {
+                        suppressHoverUntilPointerMove = false
+                        if (highlightMode == TvHighlightMode.FOCUS) {
+                            highlightMode = TvHighlightMode.NONE
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun onRemoteKeyEvent(keyCode: Int): Boolean {
@@ -233,13 +280,14 @@ class TvFocusController(
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> true
             else -> false
         }
-        if (isNavigationKey && !isRemoteMode) {
-            isRemoteMode = true
+        if (isNavigationKey) {
+            enableRemoteMode()
         }
         return isNavigationKey
     }
 
     fun onTouchInteraction() {
+        suppressHoverUntilPointerMove = false
         if (isRemoteMode || highlightMode != TvHighlightMode.NONE || activeFocusTargetId != 0L || activeFocusIndicationId != 0L || activeHoverId != 0L) {
             isRemoteMode = false
             clearActiveHighlight()
@@ -247,8 +295,19 @@ class TvFocusController(
     }
 
     fun enableRemoteMode() {
+        lastRemoteKeyUptimeMs = SystemClock.uptimeMillis()
+        suppressHoverUntilPointerMove = true
+        activeHoverId = 0L
+        activeHoverIsTarget = false
         if (!isRemoteMode) {
             isRemoteMode = true
+        }
+        if (highlightMode == TvHighlightMode.HOVER) {
+            highlightMode = if (activeFocusTargetId != 0L || activeFocusIndicationId != 0L) {
+                TvHighlightMode.FOCUS
+            } else {
+                TvHighlightMode.NONE
+            }
         }
     }
 }

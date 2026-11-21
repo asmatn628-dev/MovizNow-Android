@@ -69,7 +69,6 @@ fun SettingsScreen(
     lastExportedAt: String = "",
     catalogItemCount: Int = 0,
     onUpdateProfile: ((String, String, String?, Map<String, Any>?, String?, String?, String?, (Boolean, String?) -> Unit) -> Unit)? = null,
-    onSyncGoogleProfile: (() -> Unit)? = null,
     onBackClick: () -> Unit = { onNavigate("more") },
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     modifier: Modifier = Modifier
@@ -82,8 +81,6 @@ fun SettingsScreen(
     var name by remember(userProfile?.displayName) { mutableStateOf(userProfile?.displayName.orEmpty()) }
     var phone by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone.orEmpty()) }
     var city by remember(userProfile?.city) { mutableStateOf(userProfile?.city.orEmpty()) }
-    var dateOfBirth by remember(userProfile?.dateOfBirth) { mutableStateOf(userProfile?.dateOfBirth.orEmpty()) }
-    var gender by remember(userProfile?.gender) { mutableStateOf(userProfile?.gender.orEmpty()) }
     val email = userProfile?.email.orEmpty()
     val isCityLocked = userProfile?.city?.isNotBlank() == true
 
@@ -141,8 +138,8 @@ fun SettingsScreen(
                     if (!isCityLocked && city.isNotBlank()) city.trim() else null,
                     notifMap,
                     if (newPassword.isNotBlank()) newPassword else null,
-                    dateOfBirth.trim(),
-                    gender.trim()
+                    null,
+                    null
                 ) { success, err ->
                     isSaving = false
                     if (success) {
@@ -163,8 +160,8 @@ fun SettingsScreen(
                         city = if (!isCityLocked && city.isNotBlank()) city.trim() else null,
                         notificationPreferences = notifMap,
                         newPassword = if (newPassword.isNotBlank()) newPassword else null,
-                        dateOfBirth = dateOfBirth.trim(),
-                        gender = gender.trim()
+                        dateOfBirth = null,
+                        gender = null
                     ) { success, err ->
                         isSaving = false
                         if (success) {
@@ -473,102 +470,6 @@ fun SettingsScreen(
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        // Date of Birth (synced from Google People API or editable)
-                        OutlinedTextField(
-                            value = dateOfBirth,
-                            onValueChange = { dateOfBirth = it },
-                            label = { Text("Date of Birth") },
-                            leadingIcon = { Icon(Icons.Default.Cake, contentDescription = null) },
-                            placeholder = { Text("YYYY-MM-DD (e.g. 1998-05-14)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .tvFocusTarget(
-                                    label = "Date of Birth",
-                                    category = "INPUT",
-                                    actionHint = "OK • Edit",
-                                    shape = RoundedCornerShape(12.dp),
-                                    scaleOnFocus = 1.01f
-                                )
-                        )
-
-                        // Gender Selection (synced from Google People API or selectable)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Gender",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf("Male", "Female", "Other").forEach { option ->
-                                    val isSelected = gender.equals(option, ignoreCase = true)
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (isSelected) Emerald500 else MaterialTheme.colorScheme.surface,
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (isSelected) Emerald500 else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .tvFocusTarget(
-                                                label = "Gender: $option",
-                                                category = "OPTION",
-                                                actionHint = "OK • Select",
-                                                shape = RoundedCornerShape(10.dp),
-                                                scaleOnFocus = 1.04f
-                                            )
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { gender = option }
-                                    ) {
-                                        Text(
-                                            text = option,
-                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(vertical = 10.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (onSyncGoogleProfile != null && userProfile != null && !userProfile.isGuest) {
-                            OutlinedButton(
-                                onClick = onSyncGoogleProfile,
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.5f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald500),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvFocusTarget(
-                                        label = "Sync Photo, DOB & Gender from Google",
-                                        category = "BUTTON",
-                                        actionHint = "OK • Sync",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.02f
-                                    )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Sync,
-                                    contentDescription = "Sync from Google",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Sync Photo, DOB & Gender from Google",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
                     }
                 }
             }

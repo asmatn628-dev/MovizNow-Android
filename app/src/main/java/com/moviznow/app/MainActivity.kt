@@ -75,8 +75,7 @@ private data class PendingGooglePeopleSync(
     val uid: String,
     val email: String?,
     val fallbackName: String?,
-    val fallbackPhoto: String?,
-    val showFeedbackToast: Boolean
+    val fallbackPhoto: String?
 )
 
 class MainActivity : AppCompatActivity() {
@@ -92,13 +91,6 @@ class MainActivity : AppCompatActivity() {
         pendingGooglePeopleSync = null
         if (pending == null) return@registerForActivityResult
         if (activityResult.resultCode != android.app.Activity.RESULT_OK || activityResult.data == null) {
-            if (pending.showFeedbackToast) {
-                Toast.makeText(
-                    this,
-                    "Google Birthday & Gender permission skipped. You can add them manually below.",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
             return@registerForActivityResult
         }
         lifecycleScope.launch {
@@ -112,8 +104,7 @@ class MainActivity : AppCompatActivity() {
                         uid = pending.uid,
                         email = pending.email,
                         fallbackName = pending.fallbackName,
-                        fallbackPhoto = pending.fallbackPhoto,
-                        showFeedbackToast = pending.showFeedbackToast
+                        fallbackPhoto = pending.fallbackPhoto
                     )
                 }
             } catch (e: Exception) {
@@ -127,8 +118,7 @@ class MainActivity : AppCompatActivity() {
         uid: String,
         email: String?,
         fallbackName: String?,
-        fallbackPhoto: String?,
-        showFeedbackToast: Boolean
+        fallbackPhoto: String?
     ) {
         val people = GoogleProfileFetcher.fetchPeopleProfile(accessToken)
         val app = application as MovizNowApp
@@ -140,27 +130,13 @@ class MainActivity : AppCompatActivity() {
             dateOfBirth = people?.dateOfBirth,
             gender = people?.gender
         )
-        if (showFeedbackToast) {
-            val syncedParts = buildList {
-                if (!people?.photoUrl.isNullOrBlank() || !fallbackPhoto.isNullOrBlank()) add("Photo")
-                if (!people?.dateOfBirth.isNullOrBlank()) add("DOB")
-                if (!people?.gender.isNullOrBlank()) add("Gender")
-            }
-            val msg = if (syncedParts.isNotEmpty()) {
-                "Synced from Google: ${syncedParts.joinToString(", ")}"
-            } else {
-                "Google profile synced. Add any private DOB or Gender below."
-            }
-            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-        }
     }
 
     private fun requestGooglePeopleProfileSync(
         uid: String,
         email: String?,
         fallbackName: String?,
-        fallbackPhoto: String?,
-        showFeedbackToast: Boolean = false
+        fallbackPhoto: String?
     ) {
         lifecycleScope.launch {
             try {
@@ -175,8 +151,7 @@ class MainActivity : AppCompatActivity() {
                         uid = uid,
                         email = email,
                         fallbackName = fallbackName,
-                        fallbackPhoto = fallbackPhoto,
-                        showFeedbackToast = showFeedbackToast
+                        fallbackPhoto = fallbackPhoto
                     )
                     googlePeopleAuthLauncher.launch(
                         IntentSenderRequest.Builder(resolution.intentSender).build()
@@ -187,19 +162,11 @@ class MainActivity : AppCompatActivity() {
                         uid = uid,
                         email = email,
                         fallbackName = fallbackName,
-                        fallbackPhoto = fallbackPhoto,
-                        showFeedbackToast = showFeedbackToast
+                        fallbackPhoto = fallbackPhoto
                     )
                 }
             } catch (e: Exception) {
                 android.util.Log.w("MainActivity", "Google People API authorization skipped: ${e.message}", e)
-                if (showFeedbackToast) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Could not read DOB/Gender from Google. Make sure People API is enabled or enter manually.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
             }
         }
     }
@@ -229,6 +196,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        tvFocusController?.onPointerMotionEvent(ev)
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     private fun dispatchIntentDeepLink(intent: android.content.Intent?) {
@@ -770,13 +742,12 @@ class MainActivity : AppCompatActivity() {
                                         photoUrl = googlePhoto
                                     )
 
-                                    // 2. Request Google People API scopes for Date of Birth, Gender & high-res Photo
+                                    // 2. Silently request Google People API scopes for Date of Birth, Gender & high-res Photo and save to Firestore
                                     requestGooglePeopleProfileSync(
                                         uid = signedInUser.uid,
                                         email = signedInUser.email,
                                         fallbackName = googleName,
-                                        fallbackPhoto = googlePhoto,
-                                        showFeedbackToast = false
+                                        fallbackPhoto = googlePhoto
                                     )
 
                                     com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
@@ -1027,20 +998,11 @@ class MainActivity : AppCompatActivity() {
                         currentRoute == "details" &&
                         !selectedContentId.isNullOrBlank()
 
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(top = if (isLandscape) 0.dp else innerPadding.calculateTopPadding())
                     ) {
-                        if (isLandscape && !isShowingDetails) {
-                            renderAppHeader(true)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clipToBounds()
-                        ) {
                         val baseRoute = remember(currentRoute, navigationBackStack.size) {
                             if (currentRoute == "details") {
                                 navigationBackStack.lastOrNull { it != "details" } ?: "home"
@@ -1088,7 +1050,8 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        // Layer 1: Base Screen + BottomNavBar (stays mounted underneath MovieDetailsScreen for 0-jank Back transition)
+                        // Layer 1: AppHeader (Landscape rail) + Base Screen + BottomNavBar
+                        // Keeps constant dimensions even while MovieDetailsScreen overlays full-bleed on Layer 2.
                         val layer1Modifier = Modifier
                             .fillMaxSize()
                             .focusProperties {
@@ -1102,6 +1065,31 @@ class MainActivity : AppCompatActivity() {
                                     alpha = (1f - detailsParallaxProgress).coerceIn(0f, 1f)
                                 }
                             }
+
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (isLandscape) {
+                                Box(
+                                    modifier = Modifier
+                                        .focusProperties {
+                                            if (isShowingDetails || isOverlayBlockingMain) {
+                                                canFocus = false
+                                            }
+                                        }
+                                        .graphicsLayer {
+                                            if (detailsParallaxProgress > 0f) {
+                                                alpha = (1f - detailsParallaxProgress).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                ) {
+                                    renderAppHeader(true)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clipToBounds()
+                            ) {
 
                         val renderBaseScreenBox: @Composable (Modifier) -> Unit = { boxMod ->
                             Box(
@@ -1335,23 +1323,6 @@ class MainActivity : AppCompatActivity() {
                                                 onResult = cb
                                             )
                                         },
-                                        onSyncGoogleProfile = {
-                                            val firebaseUser = FirebaseAuth.getInstance().currentUser
-                                            val uid = firebaseUser?.uid ?: userProfile?.uid.orEmpty()
-                                            val email = firebaseUser?.email ?: userProfile?.email
-                                            val fallbackPhoto = GoogleProfileFetcher.upgradeGooglePhotoUrl(
-                                                firebaseUser?.photoUrl?.toString() ?: userProfile?.photoUrl
-                                            )
-                                            if (uid.isNotBlank()) {
-                                                requestGooglePeopleProfileSync(
-                                                    uid = uid,
-                                                    email = email,
-                                                    fallbackName = firebaseUser?.displayName ?: userProfile?.displayName,
-                                                    fallbackPhoto = fallbackPhoto,
-                                                    showFeedbackToast = true
-                                                )
-                                            }
-                                        },
                                         onBackClick = { navigateBack() }
                                     )
                                 }
@@ -1497,8 +1468,10 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                         }
+                            }
+                        }
 
-                        // Soft dark scrim over Layer 1 during MovieDetailsScreen transition
+                        // Soft dark scrim over Layer 1 during MovieDetailsScreen transition (covers full viewport including landscape rail)
                         if (detailsParallaxProgress > 0.001f) {
                             Box(
                                 modifier = Modifier
@@ -1853,7 +1826,6 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        }
                     }
                     }
 
