@@ -22,9 +22,20 @@ object UsersUtils {
         val parts = cleanDateStr.split("-")
         if (parts.size != 3) return false
 
-        val year = parts[0].toIntOrNull() ?: return false
-        val month = parts[1].toIntOrNull()?.minus(1) ?: return false
-        val day = parts[2].toIntOrNull() ?: return false
+        val year: Int
+        val month: Int
+        val day: Int
+        if (parts[0].length == 4) {
+            year = parts[0].toIntOrNull() ?: return false
+            month = parts[1].toIntOrNull()?.minus(1) ?: return false
+            day = parts[2].toIntOrNull() ?: return false
+        } else if (parts[2].length == 4) {
+            day = parts[0].toIntOrNull() ?: return false
+            month = parts[1].toIntOrNull()?.minus(1) ?: return false
+            year = parts[2].toIntOrNull() ?: return false
+        } else {
+            return false
+        }
 
         val isMidnightBoundary = trimmed.contains("T00:00:00") && !trimmed.contains("23:59")
         val boundaryDay = if (isMidnightBoundary) day - 1 else day
@@ -87,7 +98,8 @@ object UsersUtils {
 
         if (trimmedExpiry != null && trimmedExpiry.equals("lifetime", ignoreCase = true)) {
             if (normalizedStatus != "suspended") {
-                return profile.copy(status = "active", expiryDate = "Lifetime")
+                val activeRole = if (normalizedRole == "user") "vip" else normalizedRole
+                return profile.copy(role = activeRole, status = "active", expiryDate = "Lifetime")
             }
             return profile
         }
@@ -104,8 +116,10 @@ object UsersUtils {
                 return profile.copy(status = "expired")
             }
         } else {
-            if (normalizedStatus != "suspended" && normalizedStatus != "pending") {
-                return profile.copy(status = "active")
+            // Valid non-expired future expiry date: user MUST be active (even if status was pending)
+            if (normalizedStatus != "suspended") {
+                val activeRole = if (normalizedRole == "user") "vip" else normalizedRole
+                return profile.copy(role = activeRole, status = "active")
             }
         }
 

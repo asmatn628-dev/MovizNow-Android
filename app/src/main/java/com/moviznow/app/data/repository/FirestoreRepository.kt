@@ -1592,12 +1592,26 @@ class FirestoreRepository(private val context: Context) {
                 }
 
                 var firebaseUser = auth.currentUser
+                val last10 = if (stdDigits.length >= 10) stdDigits.takeLast(10) else stdDigits
+                val signInCandidates = listOfNotNull(
+                    candidateEmail,
+                    "$stdDigits@moviznow.com",
+                    if (last10.length == 10) "0$last10@moviznow.com" else null,
+                    if (last10.length == 10) "$last10@moviznow.com" else null,
+                    if (last10.length == 10) "92$last10@moviznow.com" else null
+                ).distinct()
 
                 if (firebaseUser == null) {
-                    try {
-                        val res = auth.signInWithEmailAndPassword(candidateEmail, password).await()
-                        firebaseUser = res.user
-                    } catch (e: Exception) {
+                    for (cand in signInCandidates) {
+                        try {
+                            val res = auth.signInWithEmailAndPassword(cand, password).await()
+                            if (res.user != null) {
+                                firebaseUser = res.user
+                                break
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    if (firebaseUser == null) {
                         try {
                             val res = auth.createUserWithEmailAndPassword(candidateEmail, password).await()
                             firebaseUser = res.user
@@ -1621,23 +1635,53 @@ class FirestoreRepository(private val context: Context) {
                 val targetUid = record.uid ?: firebaseUser.uid
                 val isoNow = ChunkMetaUtils.getUtcVersion()
 
+                val existingSnap = try {
+                    firestore.collection("users").document(targetUid).get().await()
+                } catch (_: Exception) {
+                    null
+                }
+                val existingData = existingSnap?.data
+                val existingExpiry = (existingData?.get("expiryDate") as? String ?: record.phoneUser?.expiryDate)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                val hasValidFutureExpiry = existingExpiry != null &&
+                    (existingExpiry.equals("Lifetime", ignoreCase = true) || !UsersUtils.isUserExpired(existingExpiry))
+                val existingRole = (existingData?.get("role") as? String ?: record.phoneUser?.role)
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it.isNotEmpty() }
+                val existingStatus = (existingData?.get("status") as? String ?: record.phoneUser?.status)
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it.isNotEmpty() }
+
                 val userUpdates = mutableMapOf<String, Any?>(
                     "uid" to targetUid,
                     "hasPassword" to true,
                     "phone" to stdPhone,
-                    "displayName" to displayName.trim().ifBlank { "User ($stdPhone)" },
+                    "displayName" to displayName.trim().ifBlank {
+                        (existingData?.get("displayName") as? String)?.takeIf { it.isNotBlank() } ?: "User ($stdPhone)"
+                    },
                     "android" to true,
                     "updatedAt" to isoNow
                 )
                 if (cleanEmail.contains("@") && !cleanEmail.endsWith("@moviznow.com")) {
                     userUpdates["email"] = cleanEmail
+                } else if ((existingData?.get("email") as? String)?.isNotBlank() == true) {
+                    userUpdates["email"] = existingData["email"]
                 } else {
                     userUpdates["email"] = "$stdDigits@moviznow.com"
                 }
-                if (record.phoneUser == null) {
-                    userUpdates["role"] = "user"
-                    userUpdates["status"] = "pending"
-                    userUpdates["createdAt"] = isoNow
+
+                if (hasValidFutureExpiry) {
+                    userUpdates["status"] = if (existingStatus == "suspended") "suspended" else "active"
+                    userUpdates["role"] = if (existingRole == null || existingRole == "user") "vip" else existingRole
+                } else if (existingSnap == null || !existingSnap.exists()) {
+                    if (record.phoneUser == null) {
+                        userUpdates["role"] = "user"
+                        userUpdates["status"] = "pending"
+                        userUpdates["createdAt"] = isoNow
+                    }
                 }
 
                 val batch = firestore.batch()

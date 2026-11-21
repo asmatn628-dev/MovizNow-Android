@@ -74,12 +74,18 @@ object RoleUtils {
         if (rawStatus == "suspended") {
             return "suspended"
         }
-        if (rawStatus == "pending") {
-            return "pending"
+
+        val cleanExpiry = profile.expiryDate?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        if (cleanExpiry != null) {
+            return if (isUserExpired(cleanExpiry, profile.role, profile.email)) {
+                "expired"
+            } else {
+                "active"
+            }
         }
 
-        if (isUserExpired(profile.expiryDate, profile.role, profile.email)) {
-            return "expired"
+        if (rawStatus == "pending") {
+            return "pending"
         }
 
         return if (rawStatus.isNotBlank()) rawStatus else "active"
