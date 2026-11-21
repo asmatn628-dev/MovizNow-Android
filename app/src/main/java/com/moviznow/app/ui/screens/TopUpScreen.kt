@@ -295,7 +295,7 @@ fun TopUpScreen(
             }
 
             // 3. Pending Order Active Alert
-            if (pendingMembershipOrder != null) {
+            if (pendingMembershipOrder != null && completedOrder == null) {
                 item {
                     Card(
                         shape = RoundedCornerShape(20.dp),

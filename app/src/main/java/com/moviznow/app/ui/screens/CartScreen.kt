@@ -201,6 +201,9 @@ fun CartScreen(
             // 2. Order Submitted Card (Pending Manual Admin Approval)
             if (completedOrder != null) {
                 item {
+                    LaunchedEffect(completedOrder?.id) {
+                        listState.animateScrollToItem(0)
+                    }
                     Card(
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.12f)),

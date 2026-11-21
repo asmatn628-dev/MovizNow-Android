@@ -694,14 +694,9 @@ fun PaymentVerificationForm(
                     createdAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
                 )
 
-                onSubmitOrder(newOrder) { success, err ->
-                    isSubmitting = false
-                    if (success) {
-                        onOrderCompleted(newOrder)
-                    } else {
-                        errorMessage = err ?: "Failed to submit order. Please try again or contact support."
-                    }
-                }
+                // Immediately hide the payment form and continue saving/notifying in the background
+                onOrderCompleted(newOrder)
+                onSubmitOrder(newOrder) { _, _ -> }
             },
             enabled = !isSubmitting && !isCompressingScreenshot,
             shape = RoundedCornerShape(18.dp),
