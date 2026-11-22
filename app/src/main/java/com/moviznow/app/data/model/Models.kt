@@ -325,7 +325,9 @@ data class ContentVersionInfo(
     val reviewsVersion: String = "",
     val catalogUrl: String = "",
     val collectionsUrl: String = "",
-    val reviewsUrl: String = ""
+    val reviewsUrl: String = "",
+    val etag: String = "",
+    val notModified: Boolean = false
 )
 
 

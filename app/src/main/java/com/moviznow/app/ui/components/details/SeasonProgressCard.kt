@@ -2,8 +2,6 @@ package com.moviznow.app.ui.components.details
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,8 +17,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
@@ -48,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +70,29 @@ import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.UpcomingSubscriptionManager
 import com.moviznow.app.ui.components.tvFocusTarget
 
+private val SeasonCardBorderBrush = Brush.linearGradient(
+    colors = listOf(
+        Color(0xFF10B981).copy(alpha = 0.45f),
+        Color(0xFF14B8A6).copy(alpha = 0.35f),
+        Color(0xFF06B6D4).copy(alpha = 0.45f)
+    )
+)
+
+private val ComingSoonBannerBrush = Brush.horizontalGradient(
+    listOf(
+        Color(0xFFF59E0B).copy(alpha = 0.12f),
+        Color(0xFFF97316).copy(alpha = 0.12f)
+    )
+)
+
+private val PlayActiveBrush = Brush.horizontalGradient(
+    listOf(Color(0xFF10B981), Color(0xFF0D9488))
+)
+
+private val DownloadActiveBrush = Brush.horizontalGradient(
+    listOf(Color(0xFF0891B2), Color(0xFF2563EB))
+)
+
 private fun parseLinkSizeToMB(sizeStr: String, unit: String): Double {
     val value = sizeStr.trim().toDoubleOrNull() ?: 0.0
     if (value <= 0.0) return Double.MAX_VALUE
@@ -75,6 +101,124 @@ private fun parseLinkSizeToMB(sizeStr: String, unit: String): Double {
 
 fun sortStreamLinksBySize(links: List<StreamLink>): List<StreamLink> {
     return links.sortedBy { parseLinkSizeToMB(it.size, it.unit) }
+}
+
+fun LazyListScope.seasonProgressItems(
+    content: ContentItem,
+    sortedSeasons: List<SeasonItem>,
+    selectedSeasonNumber: Int,
+    onSelectSeason: (Int) -> Unit,
+    seasonTabsListState: LazyListState,
+    watchedEpisodeIds: Set<String>,
+    expandedEpisodeKeys: Set<String>,
+    onToggleEpisodeDescription: (String) -> Unit,
+    extractingLinkId: String? = null,
+    isLandscape: Boolean,
+    availableWidthDp: Int,
+    onToggleEpisodeWatched: (String) -> Unit,
+    onToggleSeasonWatched: ((List<String>, Boolean) -> Unit)? = null,
+    onPlayEpisode: (Int, EpisodeItem, StreamLink) -> Unit,
+    onDownloadEpisode: (Int, EpisodeItem, StreamLink) -> Unit = onPlayEpisode,
+    onTelegramEpisode: (Int, EpisodeItem, StreamLink) -> Unit = onPlayEpisode,
+    onPlaySeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onDownloadSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onDownloadSeasonZip: ((SeasonItem, StreamLink) -> Unit)? = onDownloadSeasonPack,
+    onPlaySeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = onPlaySeasonPack,
+    onDownloadSeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = onDownloadSeasonPack,
+    onTelegramSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    isSeasonAccessible: (SeasonItem) -> Boolean = { true },
+    cartItems: List<com.moviznow.app.data.model.OrderItemRecord> = emptyList(),
+    seasonFee: Int = 100,
+    onAddToCart: ((com.moviznow.app.data.model.OrderItemRecord) -> Unit)? = null,
+    onNavigateToCart: (() -> Unit)? = null,
+    onNavigateToMembership: (() -> Unit)? = null
+) {
+    if (sortedSeasons.isEmpty()) return
+    val currentSeason = sortedSeasons.find { it.seasonNumber == selectedSeasonNumber } ?: sortedSeasons.first()
+    val seasonAccessible = isSeasonAccessible(currentSeason)
+    val hasSeasonPackLinks = currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
+        currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+
+    item(key = "seasons_header_${content.id}", contentType = "seasons_header") {
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SeasonHeaderAndSummaryCard(
+                content = content,
+                sortedSeasons = sortedSeasons,
+                currentSeason = currentSeason,
+                selectedSeasonNumber = currentSeason.seasonNumber,
+                onSelectSeason = onSelectSeason,
+                seasonTabsListState = seasonTabsListState,
+                watchedEpisodeIds = watchedEpisodeIds,
+                extractingLinkId = extractingLinkId,
+                isLandscape = isLandscape,
+                availableWidthDp = availableWidthDp,
+                onToggleEpisodeWatched = onToggleEpisodeWatched,
+                onToggleSeasonWatched = onToggleSeasonWatched,
+                onDownloadSeasonZip = onDownloadSeasonZip,
+                onPlaySeasonMkv = onPlaySeasonMkv,
+                onDownloadSeasonMkv = onDownloadSeasonMkv,
+                onTelegramSeasonPack = onTelegramSeasonPack,
+                isSeasonAccessible = isSeasonAccessible,
+                cartItems = cartItems,
+                seasonFee = seasonFee,
+                onAddToCart = onAddToCart,
+                onNavigateToCart = onNavigateToCart,
+                onNavigateToMembership = onNavigateToMembership
+            )
+        }
+    }
+
+    if (currentSeason.episodes.isNotEmpty()) {
+        val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
+        val episodeRows = currentSeason.episodes.chunked(episodeColumns)
+
+        itemsIndexed(
+            items = episodeRows,
+            key = { rowIdx, rowEpisodes ->
+                "ep_row_${content.id}_s${currentSeason.seasonNumber}_${rowEpisodes.first().episodeNumber}_$rowIdx"
+            },
+            contentType = { _, _ -> "episode_row" }
+        ) { _, rowEpisodes ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                rowEpisodes.forEach { episode ->
+                    val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
+                    val isWatched = watchedEpisodeIds.contains(epKey)
+                    val isExpanded = expandedEpisodeKeys.contains(epKey)
+
+                    EpisodeItemRow(
+                        contentId = content.id,
+                        seasonNumber = currentSeason.seasonNumber,
+                        episode = episode,
+                        isWatched = isWatched,
+                        isSeasonAccessible = seasonAccessible,
+                        hasSeasonPackLinks = hasSeasonPackLinks,
+                        extractingLinkId = extractingLinkId,
+                        isMultiColumnEpisodeGrid = episodeColumns > 1,
+                        isLandscape = isLandscape,
+                        availableWidthDp = availableWidthDp,
+                        isDescriptionExpanded = isExpanded,
+                        onToggleDescription = { onToggleEpisodeDescription(epKey) },
+                        onToggleWatched = { onToggleEpisodeWatched(epKey) },
+                        onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
+                        onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
+                        onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
+                    repeat(episodeColumns - rowEpisodes.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -126,7 +270,9 @@ fun SeasonProgressCard(
             s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
     }
 
-    var selectedSeasonNumber by remember(content.id) {
+    var hasUserSelectedSeason by rememberSaveable(content.id) { mutableStateOf(false) }
+
+    var selectedSeasonNumber by rememberSaveable(content.id) {
         val lastEp = com.moviznow.app.data.util.PlaybackProgressStore.getLastSeriesEpisode(context, content.id)
         val initial = lastEp?.seasonNumber?.takeIf { sNum ->
             sortedSeasons.any { it.seasonNumber == sNum && isSeasonAccessible(it) }
@@ -137,8 +283,10 @@ fun SeasonProgressCard(
         mutableIntStateOf(initial)
     }
 
-    // Re-promote and auto-select the first accessible season whenever assignedContent/profile updates asynchronously
+    // Re-promote and auto-select the first accessible season whenever assignedContent/profile updates asynchronously,
+    // unless the user manually picked a specific season tab.
     LaunchedEffect(content.id, accessibleSeasonKey) {
+        if (hasUserSelectedSeason) return@LaunchedEffect
         val currentIsAccessible = sortedSeasons.any { it.seasonNumber == selectedSeasonNumber && isSeasonAccessible(it) }
         if (!currentIsAccessible) {
             val firstAccessible = sortedSeasons.firstOrNull { isSeasonAccessible(it) && seasonHasLinks(it) }
@@ -154,6 +302,123 @@ fun SeasonProgressCard(
     }
 
     val currentSeason = sortedSeasons.find { it.seasonNumber == selectedSeasonNumber } ?: sortedSeasons.first()
+    val seasonAccessible = isSeasonAccessible(currentSeason)
+    val hasSeasonPackLinks = remember(currentSeason.seasonZipLinks, currentSeason.seasonMkvLinks) {
+        currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
+            currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+    }
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
+    val seasonTabsListState = rememberLazyListState()
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SeasonHeaderAndSummaryCard(
+            content = content,
+            sortedSeasons = sortedSeasons,
+            currentSeason = currentSeason,
+            selectedSeasonNumber = currentSeason.seasonNumber,
+            onSelectSeason = { seasonNum ->
+                hasUserSelectedSeason = true
+                selectedSeasonNumber = seasonNum
+            },
+            seasonTabsListState = seasonTabsListState,
+            watchedEpisodeIds = watchedEpisodeIds,
+            extractingLinkId = extractingLinkId,
+            isLandscape = isLandscape,
+            availableWidthDp = availableWidthDp,
+            onToggleEpisodeWatched = onToggleEpisodeWatched,
+            onToggleSeasonWatched = onToggleSeasonWatched,
+            onDownloadSeasonZip = onDownloadSeasonZip,
+            onPlaySeasonMkv = onPlaySeasonMkv,
+            onDownloadSeasonMkv = onDownloadSeasonMkv,
+            onTelegramSeasonPack = onTelegramSeasonPack,
+            isSeasonAccessible = isSeasonAccessible,
+            cartItems = cartItems,
+            seasonFee = seasonFee,
+            onAddToCart = onAddToCart,
+            onNavigateToCart = onNavigateToCart,
+            onNavigateToMembership = onNavigateToMembership
+        )
+
+        if (currentSeason.episodes.isNotEmpty()) {
+            val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                currentSeason.episodes.chunked(episodeColumns).forEach { rowEpisodes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        rowEpisodes.forEach { episode ->
+                            val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
+                            val isWatched = watchedEpisodeIds.contains(epKey)
+
+                            EpisodeItemRow(
+                                contentId = content.id,
+                                seasonNumber = currentSeason.seasonNumber,
+                                episode = episode,
+                                isWatched = isWatched,
+                                isSeasonAccessible = seasonAccessible,
+                                hasSeasonPackLinks = hasSeasonPackLinks,
+                                extractingLinkId = extractingLinkId,
+                                isMultiColumnEpisodeGrid = episodeColumns > 1,
+                                isLandscape = isLandscape,
+                                availableWidthDp = availableWidthDp,
+                                onToggleWatched = { onToggleEpisodeWatched(epKey) },
+                                onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
+                                onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
+                                onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
+                            repeat(episodeColumns - rowEpisodes.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeasonHeaderAndSummaryCard(
+    content: ContentItem,
+    sortedSeasons: List<SeasonItem>,
+    currentSeason: SeasonItem,
+    selectedSeasonNumber: Int,
+    onSelectSeason: (Int) -> Unit,
+    seasonTabsListState: LazyListState,
+    watchedEpisodeIds: Set<String>,
+    extractingLinkId: String? = null,
+    isLandscape: Boolean,
+    availableWidthDp: Int,
+    onToggleEpisodeWatched: (String) -> Unit,
+    onToggleSeasonWatched: ((List<String>, Boolean) -> Unit)? = null,
+    onDownloadSeasonZip: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onPlaySeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onDownloadSeasonMkv: ((SeasonItem, StreamLink) -> Unit)? = null,
+    onTelegramSeasonPack: ((SeasonItem, StreamLink) -> Unit)? = null,
+    isSeasonAccessible: (SeasonItem) -> Boolean = { true },
+    cartItems: List<com.moviznow.app.data.model.OrderItemRecord> = emptyList(),
+    seasonFee: Int = 100,
+    onAddToCart: ((com.moviznow.app.data.model.OrderItemRecord) -> Unit)? = null,
+    onNavigateToCart: (() -> Unit)? = null,
+    onNavigateToMembership: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
     val seasonAccessible = isSeasonAccessible(currentSeason)
 
     // Calculate watched percentage for current season
@@ -195,16 +460,6 @@ fun SeasonProgressCard(
         )
     }
 
-    val cardBorderBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF10B981).copy(alpha = 0.45f),
-                Color(0xFF14B8A6).copy(alpha = 0.35f),
-                Color(0xFF06B6D4).copy(alpha = 0.45f)
-            )
-        )
-    }
-
     val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
@@ -216,7 +471,7 @@ fun SeasonProgressCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(surfaceColor)
-            .border(1.dp, cardBorderBrush, RoundedCornerShape(22.dp))
+            .border(1.dp, SeasonCardBorderBrush, RoundedCornerShape(22.dp))
             .padding(16.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -288,6 +543,7 @@ fun SeasonProgressCard(
 
             // 2. Season Tabs Horizontal Row
             LazyRow(
+                state = seasonTabsListState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -312,7 +568,7 @@ fun SeasonProgressCard(
                                 else outlineColor.copy(alpha = 0.3f),
                                 RoundedCornerShape(12.dp)
                             )
-                            .clickable { selectedSeasonNumber = season.seasonNumber }
+                            .clickable { onSelectSeason(season.seasonNumber) }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -506,10 +762,6 @@ fun SeasonProgressCard(
                 }
             }
 
-            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
-                configuration.screenWidthDp > configuration.screenHeightDp
-            val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
             val packColumns = if (!isLandscape) 1 else when {
                 availableWidthDp >= 900 -> 3
                 availableWidthDp >= 520 -> 2
@@ -792,14 +1044,7 @@ fun SeasonProgressCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xFFF59E0B).copy(alpha = 0.12f),
-                                    Color(0xFFF97316).copy(alpha = 0.12f)
-                                )
-                            )
-                        )
+                        .background(ComingSoonBannerBrush)
                         .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                         .padding(16.dp)
                 ) {
@@ -865,47 +1110,6 @@ fun SeasonProgressCard(
                         }
                     }
                 }
-            } else if (currentSeason.episodes.isNotEmpty()) {
-                val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
-                Spacer(modifier = Modifier.height(14.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    currentSeason.episodes.chunked(episodeColumns).forEach { rowEpisodes ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            rowEpisodes.forEach { episode ->
-                                val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
-                                val isWatched = watchedEpisodeIds.contains(epKey)
-
-                                EpisodeItemRow(
-                                    contentId = content.id,
-                                    seasonNumber = currentSeason.seasonNumber,
-                                    episode = episode,
-                                    isWatched = isWatched,
-                                    isSeasonAccessible = seasonAccessible,
-                                    hasSeasonPackLinks = hasSeasonPackLinks,
-                                    extractingLinkId = extractingLinkId,
-                                    isMultiColumnEpisodeGrid = episodeColumns > 1,
-                                    onToggleWatched = { onToggleEpisodeWatched(epKey) },
-                                    onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
-                                    onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
-                                    onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
-                                repeat(episodeColumns - rowEpisodes.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -922,6 +1126,10 @@ fun EpisodeItemRow(
     hasSeasonPackLinks: Boolean = false,
     extractingLinkId: String? = null,
     isMultiColumnEpisodeGrid: Boolean = false,
+    isLandscape: Boolean? = null,
+    availableWidthDp: Int? = null,
+    isDescriptionExpanded: Boolean? = null,
+    onToggleDescription: (() -> Unit)? = null,
     onToggleWatched: () -> Unit,
     onPlay: (StreamLink) -> Unit,
     onDownload: (StreamLink) -> Unit = onPlay,
@@ -935,8 +1143,16 @@ fun EpisodeItemRow(
     val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
 
-    var isDescriptionExpanded by remember(contentId, seasonNumber, episode.episodeNumber) {
+    var localDescriptionExpanded by rememberSaveable(contentId, seasonNumber, episode.episodeNumber) {
         mutableStateOf(false)
+    }
+    val resolvedDescriptionExpanded = isDescriptionExpanded ?: localDescriptionExpanded
+    val toggleDescription: () -> Unit = {
+        if (onToggleDescription != null) {
+            onToggleDescription()
+        } else {
+            localDescriptionExpanded = !localDescriptionExpanded
+        }
     }
 
     var isSubscribed by remember(contentId, seasonNumber, episode.episodeNumber) {
@@ -1020,7 +1236,7 @@ fun EpisodeItemRow(
                             if (episode.description.isNotBlank()) {
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Icon(
-                                    imageVector = if (isDescriptionExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    imageVector = if (resolvedDescriptionExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = "Toggle description",
                                     tint = onSurfaceVariantColor,
                                     modifier = Modifier
@@ -1033,7 +1249,7 @@ fun EpisodeItemRow(
                                             scaleOnFocus = 1.1f
                                         )
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable { isDescriptionExpanded = !isDescriptionExpanded }
+                                        .clickable { toggleDescription() }
                                 )
                             }
                         }
@@ -1136,8 +1352,8 @@ fun EpisodeItemRow(
                 }
             }
 
-            // Expandable Episode Description
-            AnimatedVisibility(visible = isDescriptionExpanded && episode.description.isNotBlank()) {
+            // Expandable Episode Description (no AnimatedVisibility inside LazyColumn item to prevent scroll-recycle height flicker)
+            if (resolvedDescriptionExpanded && episode.description.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1158,16 +1374,23 @@ fun EpisodeItemRow(
 
             // Episode Links or Coming Soon Notify Row (Always visible, matching web MovieDetails.tsx lines 4739-4887)
             if (validSortedLinks.isNotEmpty()) {
-                val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-                val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
-                    configuration.screenWidthDp > configuration.screenHeightDp
-                val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
-                val linkColumns = if (!isLandscape || isMultiColumnEpisodeGrid) {
+                val resolvedIsLandscape: Boolean
+                val resolvedAvailableWidthDp: Int
+                if (isLandscape != null && availableWidthDp != null) {
+                    resolvedIsLandscape = isLandscape
+                    resolvedAvailableWidthDp = availableWidthDp
+                } else {
+                    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                    resolvedIsLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                        configuration.screenWidthDp > configuration.screenHeightDp
+                    resolvedAvailableWidthDp = if (resolvedIsLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
+                }
+                val linkColumns = if (!resolvedIsLandscape || isMultiColumnEpisodeGrid) {
                     1
                 } else {
                     when {
-                        availableWidthDp >= 900 -> 3
-                        availableWidthDp >= 520 -> 2
+                        resolvedAvailableWidthDp >= 900 -> 3
+                        resolvedAvailableWidthDp >= 520 -> 2
                         else -> 1
                     }.coerceAtMost(validSortedLinks.size.coerceAtLeast(1))
                 }
@@ -1203,14 +1426,7 @@ fun EpisodeItemRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xFFF59E0B).copy(alpha = 0.12f),
-                                    Color(0xFFF97316).copy(alpha = 0.12f)
-                                )
-                            )
-                        )
+                        .background(ComingSoonBannerBrush)
                         .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
@@ -1306,7 +1522,7 @@ fun StreamLinkActionCard(
         if (isLocked) {
             Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
         } else {
-            Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF0D9488)))
+            PlayActiveBrush
         }
     }
 
@@ -1314,7 +1530,7 @@ fun StreamLinkActionCard(
         if (isLocked) {
             Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
         } else {
-            Brush.horizontalGradient(listOf(Color(0xFF0891B2), Color(0xFF2563EB)))
+            DownloadActiveBrush
         }
     }
 

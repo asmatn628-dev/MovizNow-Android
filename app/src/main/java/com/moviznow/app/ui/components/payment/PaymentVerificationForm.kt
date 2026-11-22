@@ -665,6 +665,28 @@ fun PaymentVerificationForm(
                     return@Button
                 }
 
+                // Enforce pending order limits before submitting:
+                // - Membership: max 1 pending order at a time
+                // - Content: max 3 pending orders at a time
+                val normalizedType = if (orderType.equals("content", ignoreCase = true)) "content" else "membership"
+                if (normalizedType == "membership") {
+                    val pendingMembershipCount = userProfile.orders.count {
+                        it.status.equals("pending", ignoreCase = true) && it.type.equals("membership", ignoreCase = true)
+                    }
+                    if (pendingMembershipCount >= 1) {
+                        errorMessage = "You already have a pending membership order. Only 1 pending membership order can be placed at a time until it is approved, declined, or cancelled."
+                        return@Button
+                    }
+                } else {
+                    val pendingContentCount = userProfile.orders.count {
+                        it.status.equals("pending", ignoreCase = true) && it.type.equals("content", ignoreCase = true)
+                    }
+                    if (pendingContentCount >= 3) {
+                        errorMessage = "You already have 3 pending content orders. You can place up to 3 pending content orders at a time until an existing order is approved, declined, or cancelled."
+                        return@Button
+                    }
+                }
+
                 errorMessage = null
                 isSubmitting = true
 
@@ -676,11 +698,11 @@ fun PaymentVerificationForm(
                     userEmail = userProfile.email,
                     userRole = userProfile.role,
                     phone = userProfile.phone,
-                    type = orderType,
+                    type = normalizedType,
                     planRole = planRole,
                     amount = amount,
                     months = months,
-                    planName = if (orderType == "membership") planName else "Content Pack",
+                    planName = if (normalizedType == "membership") planName else "Content Pack",
                     status = "pending",
                     trxId = cleanTrxId,
                     accountTitle = accountTitle.trim(),
@@ -694,9 +716,14 @@ fun PaymentVerificationForm(
                     createdAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
                 )
 
-                // Immediately hide the payment form and continue saving/notifying in the background
-                onOrderCompleted(newOrder)
-                onSubmitOrder(newOrder) { _, _ -> }
+                onSubmitOrder(newOrder) { success, err ->
+                    isSubmitting = false
+                    if (success) {
+                        onOrderCompleted(newOrder)
+                    } else {
+                        errorMessage = err ?: "Failed to submit order. Please try again."
+                    }
+                }
             },
             enabled = !isSubmitting && !isCompressingScreenshot,
             shape = RoundedCornerShape(18.dp),

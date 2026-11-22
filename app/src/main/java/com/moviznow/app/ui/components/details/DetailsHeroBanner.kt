@@ -63,8 +63,10 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.ui.components.DEFAULT_FALLBACK_POSTER
 import com.moviznow.app.ui.components.tvFocusTarget
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -156,32 +158,53 @@ fun DetailsHeroBanner(
     }
 
     val backdropRequest = remember(backdrop) {
-        ImageRequest.Builder(context)
-            .data(backdrop)
-            .memoryCacheKey(backdrop)
-            .placeholderMemoryCacheKey(backdrop)
-            .diskCacheKey(backdrop)
+        val cleanBackdrop = backdrop.trim()
+        val cacheKey = "${cleanBackdrop}_960x540"
+        ImageRequest.Builder(context.applicationContext)
+            .data(cleanBackdrop)
+            .size(960, 540)
+            .precision(Precision.INEXACT)
+            .memoryCacheKey(cacheKey)
+            .placeholderMemoryCacheKey(cacheKey)
+            .diskCacheKey(cleanBackdrop)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
+            .allowRgb565(true)
             .crossfade(false)
             .build()
     }
 
     val posterRequest = remember(content.posterUrl) {
-        ImageRequest.Builder(context)
-            .data(content.posterUrl)
-            .memoryCacheKey(content.posterUrl)
-            .placeholderMemoryCacheKey(content.posterUrl)
-            .diskCacheKey(content.posterUrl)
+        val cleanPoster = content.posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
+        // Match ContentCard's exact RAM cache key (340x510) so the poster renders on Frame 0 with zero flicker
+        val cacheKey = "${cleanPoster}_340x510"
+        ImageRequest.Builder(context.applicationContext)
+            .data(cleanPoster)
+            .size(340, 510)
+            .precision(Precision.INEXACT)
+            .memoryCacheKey(cacheKey)
+            .placeholderMemoryCacheKey(cacheKey)
+            .diskCacheKey(cleanPoster)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
+            .allowRgb565(true)
             .crossfade(false)
             .build()
     }
 
     val themeBg = androidx.compose.material3.MaterialTheme.colorScheme.background
+    val backdropScrimBrush = remember(themeBg) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Black.copy(alpha = 0.45f),
+                Color(0xFF042F2E).copy(alpha = 0.35f),
+                themeBg.copy(alpha = 0.92f),
+                themeBg
+            )
+        )
+    }
 
     val hasSample = onSampleClick != null
     val hasImdb = onImdbClick != null && (content.imdbId.isNotBlank() || content.imdbUrl.isNotBlank())
@@ -588,16 +611,7 @@ fun DetailsHeroBanner(
                 .fillMaxWidth()
                 .height(backdropHeight)
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.45f),
-                            Color(0xFF042F2E).copy(alpha = 0.35f),
-                            themeBg.copy(alpha = 0.92f),
-                            themeBg
-                        )
-                    )
-                )
+                .background(backdropScrimBrush)
         )
 
         Column(

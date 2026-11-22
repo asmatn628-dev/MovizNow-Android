@@ -1,6 +1,5 @@
 package com.moviznow.app.ui.components.details
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,9 +69,9 @@ fun MovieSpecificationsCard(
     onUpgradeForTranslate: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var isExpandedSynopsis by remember(content.id) { mutableStateOf(false) }
-    var translationMode by remember(content.id) { mutableStateOf("original") } // "original", "urdu", "roman"
-    var translatedSynopsis by remember(content.id) { mutableStateOf<String?>(null) }
+    var isExpandedSynopsis by rememberSaveable(content.id) { mutableStateOf(false) }
+    var translationMode by rememberSaveable(content.id) { mutableStateOf("original") } // "original", "urdu", "roman"
+    var translatedSynopsis by rememberSaveable(content.id) { mutableStateOf<String?>(null) }
     var isTranslating by remember(content.id) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current

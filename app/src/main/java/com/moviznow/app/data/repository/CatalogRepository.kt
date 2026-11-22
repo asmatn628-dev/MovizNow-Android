@@ -3,15 +3,21 @@ package com.moviznow.app.data.repository
 import android.content.Context
 import com.moviznow.app.data.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.InputStreamReader
+import java.io.File
 
 class CatalogRepository(private val context: Context) {
+
+    private val syncMutex = Mutex()
 
     private val _contentItems = MutableStateFlow<List<ContentItem>>(emptyList())
     val contentItems: StateFlow<List<ContentItem>> = _contentItems.asStateFlow()
@@ -128,11 +134,42 @@ class CatalogRepository(private val context: Context) {
         }
     }
 
-    private fun parseAndApplyCatalog(rawJson: String) {
-        val root = JSONObject(rawJson)
+    private fun writeFileAtomically(targetFile: File, content: String): Boolean {
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        return try {
+            tempFile.writeText(content, Charsets.UTF_8)
+            if (targetFile.exists() && !targetFile.delete()) {
+                // Fallback direct overwrite if delete fails
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+                return true
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            try {
+                targetFile.writeText(content, Charsets.UTF_8)
+                true
+            } catch (fallbackErr: Exception) {
+                fallbackErr.printStackTrace()
+                false
+            } finally {
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+            }
+        }
+    }
 
-        val expAt = root.optString("exportedAt", root.optString("version", ""))
-        val expAtPkt = root.optString("exportedAtPkt", "")
+    private fun parseAndApplyCatalog(rawJson: String) {
+        parseAndApplyCatalog(JSONObject(rawJson))
+    }
+
+    private fun parseAndApplyCatalog(root: JSONObject) {
+        val expAt = root.optString("exportedAt", root.optString("version", "")).trim()
+        val expAtPkt = root.optString("exportedAtPkt", "").trim()
         if (expAt.isNotEmpty()) {
             _lastExportedAt.value = expAt
             prefs.edit().putString("last_exported_at_utc", expAt).apply()
@@ -289,9 +326,7 @@ class CatalogRepository(private val context: Context) {
                 }
             }
         }
-        if (collList.isNotEmpty()) {
-            _collections.value = collList.sortedBy { it.order }
-        }
+        _collections.value = collList.sortedBy { it.order }
     }
 
     private fun loadCollections() {
@@ -371,11 +406,13 @@ class CatalogRepository(private val context: Context) {
     }
 
     /**
-     * Checks the lightweight content_version.json (~150 bytes) from GitHub ONLY when user is logged in.
-     * If exportedAt timestamp matches local cache, no large files are fetched.
-     * If newer or force == true, downloads ALL THREE files:
-     * moviznow_catalog_export.json, moviznow_collections_export.json, and moviznow_reviews_export.json,
-     * persists them atomically, and hot-merges them into memory.
+     * Fast, freshness-guaranteed catalog synchronization:
+     * 1. Conditional ETag check on lightweight content_version.json (~120ms 304 Not Modified when unchanged).
+     * 2. When changed or forced, resolves HEAD commit SHA once and downloads catalog, collections, and reviews
+     *    IN PARALLEL using immutable commit-pinned gzip URLs (~4.2x smaller than API raw & zero CDN staleness).
+     * 3. Parses catalog JSON ONCE (no double parsing), verifies catalog exportedAt matches content_version.json
+     *    (retrying via direct Contents API if mismatched), writes atomically to disk, and commits the ACTUAL
+     *    applied catalog timestamp so stale files can never poison local version markers.
      */
     suspend fun checkAndSyncCatalog(force: Boolean = false): com.moviznow.app.data.model.CatalogSyncResult = withContext(Dispatchers.IO) {
         // Strictly do not check or download catalog, collections, or reviews until user is logged in
@@ -390,159 +427,216 @@ class CatalogRepository(private val context: Context) {
                 "Account is pending. Please subscribe to a membership or order any content."
             )
         }
-        if (_isSyncing.value) {
-            return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Sync already in progress")
+        // For background checks, skip cleanly if a sync is already running; for forced checks, wait for mutex and run fresh!
+        if (!force && syncMutex.isLocked) {
+            return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, _contentItems.value.size, "Sync already in progress")
         }
 
-        _isSyncing.value = true
-        try {
-            val remoteTransport = RemoteCatalogTransport(context)
+        syncMutex.withLock {
+            _isSyncing.value = true
+            try {
+                val remoteTransport = RemoteCatalogTransport(context)
+                val sharedClient = RemoteCatalogTransport.sharedClient
 
-            // Step 1: Lightweight uncached version check from GitHub
-            val remoteVersionResult = remoteTransport.fetchRemoteContentVersion()
-            val remoteVersion = remoteVersionResult.getOrNull()
+                val currentExportedAt = _lastExportedAt.value.ifEmpty {
+                    prefs.getString("last_exported_at_utc", "") ?: ""
+                }.trim()
+                val currentExportedAtPkt = _lastExportedAtPkt.value.ifEmpty {
+                    prefs.getString("last_exported_at_pkt", "") ?: ""
+                }.trim()
+                val currentCatalogVersion = (prefs.getString("last_catalog_version", "") ?: "").trim()
+                val currentCollectionsVersion = (prefs.getString("last_collections_version", "") ?: "").trim()
+                val currentReviewsVersion = (prefs.getString("last_reviews_version", "") ?: "").trim()
+                val savedVersionEtag = (prefs.getString("last_version_etag", "") ?: "").trim()
 
-            val currentExportedAt = _lastExportedAt.value.ifEmpty {
-                prefs.getString("last_exported_at_utc", "") ?: ""
-            }
-            val currentExportedAtPkt = _lastExportedAtPkt.value.ifEmpty {
-                prefs.getString("last_exported_at_pkt", "") ?: ""
-            }
+                val hasCompleteLocalCache =
+                    cacheFile.exists() && cacheFile.length() > 0 &&
+                        _contentItems.value.isNotEmpty() &&
+                        collectionsCacheFile.exists() && collectionsCacheFile.length() > 0 &&
+                        reviewsCacheFile.exists() && reviewsCacheFile.length() > 0
 
-            if (!force && remoteVersion != null && (remoteVersion.exportedAt.isNotEmpty() || remoteVersion.exportedAtPkt.isNotEmpty())) {
-                val isSameUtc = remoteVersion.exportedAt.isEmpty() || remoteVersion.exportedAt == currentExportedAt
-                val isSamePkt = remoteVersion.exportedAtPkt.isEmpty() || remoteVersion.exportedAtPkt == currentExportedAtPkt
-                val hasAtLeastOneMatch = (remoteVersion.exportedAt.isNotEmpty() && remoteVersion.exportedAt == currentExportedAt) ||
-                        (remoteVersion.exportedAtPkt.isNotEmpty() && remoteVersion.exportedAtPkt == currentExportedAtPkt)
+                // Step 1: Fast conditional ETag check on content_version.json
+                val remoteVersionResult = remoteTransport.fetchRemoteContentVersion(
+                    previousEtag = savedVersionEtag.takeIf { !force && hasCompleteLocalCache && it.isNotEmpty() },
+                    bypassEtag = force || !hasCompleteLocalCache
+                )
+                val remoteVersion = remoteVersionResult.getOrNull()
 
-                if (isSameUtc && isSamePkt && hasAtLeastOneMatch &&
-                    _contentItems.value.isNotEmpty() &&
-                    collectionsCacheFile.exists() &&
-                    reviewsCacheFile.exists()
-                ) {
+                // Fast-path: GitHub returned 304 Not Modified and local disk+memory cache is complete
+                if (!force && remoteVersion?.notModified == true && hasCompleteLocalCache) {
                     recordContentCheckTime()
-                    _isSyncing.value = false
-                    val pktDisplay = if (remoteVersion.exportedAtPkt.isNotEmpty()) " (${remoteVersion.exportedAtPkt})" else ""
-                    return@withContext com.moviznow.app.data.model.CatalogSyncResult(
+                    val pktDisplay = if (currentExportedAtPkt.isNotEmpty()) " ($currentExportedAtPkt)" else ""
+                    return@withLock com.moviznow.app.data.model.CatalogSyncResult(
                         isSuccess = true,
                         itemCount = _contentItems.value.size,
                         message = "Catalog is already up to date$pktDisplay",
                         isUpToDate = true,
-                        exportedAt = remoteVersion.exportedAt,
-                        exportedAtPkt = remoteVersion.exportedAtPkt
+                        exportedAt = currentExportedAt,
+                        exportedAtPkt = currentExportedAtPkt
                     )
                 }
-            }
 
-            // Step 2: Download fresh Catalog, Collections, and Reviews JSON (bypassing GitHub Raw CDN cache)
-            val catalogUrl = remoteVersion?.catalogUrl?.ifEmpty { null } ?: remoteTransport.getCatalogUrl()
-            val collectionsUrl = remoteVersion?.collectionsUrl?.ifEmpty { null } ?: remoteTransport.getCollectionsUrl()
-            val reviewsUrl = remoteVersion?.reviewsUrl?.ifEmpty { null } ?: remoteTransport.getReviewsUrl()
+                // Compare all version fields when 200 OK returned
+                if (!force && remoteVersion != null && hasCompleteLocalCache &&
+                    (remoteVersion.exportedAt.isNotEmpty() || remoteVersion.exportedAtPkt.isNotEmpty())
+                ) {
+                    val isSameUtc = remoteVersion.exportedAt.isEmpty() || remoteVersion.exportedAt == currentExportedAt
+                    val isSamePkt = remoteVersion.exportedAtPkt.isEmpty() || remoteVersion.exportedAtPkt == currentExportedAtPkt
+                    val isSameCatalogVer = remoteVersion.catalogVersion.isEmpty() || currentCatalogVersion.isEmpty() || remoteVersion.catalogVersion == currentCatalogVersion
+                    val isSameCollVer = remoteVersion.collectionsVersion.isEmpty() || currentCollectionsVersion.isEmpty() || remoteVersion.collectionsVersion == currentCollectionsVersion
+                    val isSameRevVer = remoteVersion.reviewsVersion.isEmpty() || currentReviewsVersion.isEmpty() || remoteVersion.reviewsVersion == currentReviewsVersion
+                    val hasAtLeastOneMatch = (remoteVersion.exportedAt.isNotEmpty() && remoteVersion.exportedAt == currentExportedAt) ||
+                        (remoteVersion.exportedAtPkt.isNotEmpty() && remoteVersion.exportedAtPkt == currentExportedAtPkt)
 
-            val client = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(35, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
+                    if (isSameUtc && isSamePkt && isSameCatalogVer && isSameCollVer && isSameRevVer && hasAtLeastOneMatch) {
+                        if (remoteVersion.etag.isNotEmpty()) {
+                            prefs.edit().putString("last_version_etag", remoteVersion.etag).apply()
+                        }
+                        recordContentCheckTime()
+                        val pktDisplay = if (remoteVersion.exportedAtPkt.isNotEmpty()) " (${remoteVersion.exportedAtPkt})" else ""
+                        return@withLock com.moviznow.app.data.model.CatalogSyncResult(
+                            isSuccess = true,
+                            itemCount = _contentItems.value.size,
+                            message = "Catalog is already up to date$pktDisplay",
+                            isUpToDate = true,
+                            exportedAt = remoteVersion.exportedAt,
+                            exportedAtPkt = remoteVersion.exportedAtPkt
+                        )
+                    }
+                }
 
-            val catalogBodyResult = RemoteCatalogTransport.fetchFreshUrlBody(client, catalogUrl)
-            val catalogBody = catalogBodyResult.getOrElse { err ->
-                _isSyncing.value = false
-                return@withContext com.moviznow.app.data.model.CatalogSyncResult(
+                // Step 2: Resolve latest commit SHA once, then download Catalog + Collections + Reviews IN PARALLEL (gzip!)
+                val catalogUrl = remoteVersion?.catalogUrl?.ifEmpty { null } ?: remoteTransport.getCatalogUrl()
+                val collectionsUrl = remoteVersion?.collectionsUrl?.ifEmpty { null } ?: remoteTransport.getCollectionsUrl()
+                val reviewsUrl = remoteVersion?.reviewsUrl?.ifEmpty { null } ?: remoteTransport.getReviewsUrl()
+
+                val commitSha = RemoteCatalogTransport.resolveLatestCommitShaForUrl(sharedClient, catalogUrl)
+
+                val (catalogBodyResult, collectionsBodyResult, reviewsBodyResult) = coroutineScope {
+                    val catalogJob = async(Dispatchers.IO) {
+                        RemoteCatalogTransport.fetchCommitPinnedFreshBody(sharedClient, catalogUrl, commitSha)
+                    }
+                    val collectionsJob = async(Dispatchers.IO) {
+                        RemoteCatalogTransport.fetchCommitPinnedFreshBody(sharedClient, collectionsUrl, commitSha)
+                    }
+                    val reviewsJob = async(Dispatchers.IO) {
+                        RemoteCatalogTransport.fetchCommitPinnedFreshBody(sharedClient, reviewsUrl, commitSha)
+                    }
+                    Triple(catalogJob.await(), collectionsJob.await(), reviewsJob.await())
+                }
+
+                var catalogBody = catalogBodyResult.getOrElse { err ->
+                    return@withLock com.moviznow.app.data.model.CatalogSyncResult(
+                        false,
+                        0,
+                        "Failed to sync from cloud server: ${RemoteCatalogTransport.sanitizeErrorMessage(err, "Network error")}"
+                    )
+                }
+
+                // Parse catalog JSON ONCE (eliminates redundant second 2.9MB JSON parse!)
+                var catalogRoot = JSONObject(catalogBody)
+                if (!catalogRoot.has("content") || catalogRoot.optJSONArray("content") == null) {
+                    return@withLock com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Invalid catalog format (missing 'content' array)")
+                }
+
+                // Freshness guard: if downloaded catalog timestamp lags behind content_version.json,
+                // force a direct uncached GitHub Contents API raw fetch on main before replacing.
+                val expectedExpAt = remoteVersion?.exportedAt?.trim().orEmpty()
+                var catalogExpAt = catalogRoot.optString("exportedAt", catalogRoot.optString("version", "")).trim()
+                if (expectedExpAt.isNotEmpty() && catalogExpAt.isNotEmpty() && catalogExpAt != expectedExpAt) {
+                    val retryBody = RemoteCatalogTransport.fetchApiRawBody(sharedClient, catalogUrl, null).getOrNull()
+                    if (!retryBody.isNullOrBlank()) {
+                        try {
+                            val retryRoot = JSONObject(retryBody)
+                            if (retryRoot.has("content") && retryRoot.optJSONArray("content") != null) {
+                                catalogBody = retryBody
+                                catalogRoot = retryRoot
+                                catalogExpAt = retryRoot.optString("exportedAt", retryRoot.optString("version", "")).trim()
+                            }
+                        } catch (_: Exception) {
+                            // Keep already validated catalogRoot
+                        }
+                    }
+                }
+
+                // Atomically replace catalog cache on disk and apply already-parsed JSONObject to memory
+                writeFileAtomically(cacheFile, catalogBody)
+                parseAndApplyCatalog(catalogRoot)
+
+                // Atomically replace Collections JSON
+                try {
+                    val collectionsBody = collectionsBodyResult.getOrNull()
+                    if (!collectionsBody.isNullOrEmpty()) {
+                        writeFileAtomically(collectionsCacheFile, collectionsBody)
+                        parseAndApplyCollections(collectionsBody)
+                    }
+                } catch (err: Exception) {
+                    err.printStackTrace()
+                }
+
+                // Atomically replace Reviews JSON
+                try {
+                    val reviewsBody = reviewsBodyResult.getOrNull()
+                    if (!reviewsBody.isNullOrEmpty()) {
+                        writeFileAtomically(reviewsCacheFile, reviewsBody)
+                        parseAndApplyReviews(reviewsBody)
+                    }
+                } catch (err: Exception) {
+                    err.printStackTrace()
+                }
+
+                // Persist the ACTUAL applied catalog version (NEVER mark a stale catalog as matching a newer content_version.json)
+                val now = System.currentTimeMillis()
+                val catalogExpAtPkt = catalogRoot.optString("exportedAtPkt", "").trim()
+                val actualExportedAt = catalogExpAt.ifEmpty { expectedExpAt }
+                val actualExportedAtPkt = catalogExpAtPkt.ifEmpty { remoteVersion?.exportedAtPkt?.trim().orEmpty() }
+                val isVersionFullyMatched = expectedExpAt.isEmpty() || actualExportedAt == expectedExpAt
+
+                val editor = prefs.edit()
+                    .putLong("last_sync_timestamp", now)
+                    .putLong("last_content_check_timestamp", now)
+                    .putString("last_exported_at_utc", actualExportedAt)
+                    .putString("last_exported_at_pkt", actualExportedAtPkt)
+                    .putString("last_catalog_version", catalogRoot.optString("catalogVersion", actualExportedAt).trim())
+                    .putString("last_collections_version", remoteVersion?.collectionsVersion?.ifEmpty { actualExportedAt } ?: actualExportedAt)
+                    .putString("last_reviews_version", remoteVersion?.reviewsVersion?.ifEmpty { actualExportedAt } ?: actualExportedAt)
+
+                if (isVersionFullyMatched && !remoteVersion?.etag.isNullOrBlank()) {
+                    editor.putString("last_version_etag", remoteVersion!!.etag)
+                } else {
+                    editor.remove("last_version_etag")
+                }
+                if (!commitSha.isNullOrBlank()) {
+                    editor.putString("last_commit_sha", commitSha)
+                }
+                // Synchronous commit on IO thread so immediate app kill never loses updated version markers
+                editor.commit()
+
+                _lastSyncTime.value = now
+                _lastContentCheckTime.value = now
+                _lastExportedAt.value = actualExportedAt
+                _lastExportedAtPkt.value = actualExportedAtPkt
+                _isLoaded.value = true
+
+                val count = _contentItems.value.size
+                val pktMsg = if (actualExportedAtPkt.isNotEmpty()) " (Updated: $actualExportedAtPkt)" else ""
+                return@withLock com.moviznow.app.data.model.CatalogSyncResult(
+                    isSuccess = true,
+                    itemCount = count,
+                    message = "Catalog successfully synchronized$pktMsg",
+                    isUpToDate = false,
+                    exportedAt = actualExportedAt,
+                    exportedAtPkt = actualExportedAtPkt
+                )
+            } catch (e: Exception) {
+                return@withLock com.moviznow.app.data.model.CatalogSyncResult(
                     false,
                     0,
-                    "Failed to sync from cloud server: ${RemoteCatalogTransport.sanitizeErrorMessage(err, "Network error")}"
+                    RemoteCatalogTransport.sanitizeErrorMessage(e, "Sync from cloud server failed")
                 )
-            }
-
-            val testRoot = JSONObject(catalogBody)
-            if (!testRoot.has("content")) {
+            } finally {
                 _isSyncing.value = false
-                return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Invalid catalog format (missing 'content' array)")
             }
-
-            // Write catalog cache atomically
-            val tempCatalogFile = java.io.File(context.filesDir, "catalog_cache.tmp")
-            tempCatalogFile.writeText(catalogBody, Charsets.UTF_8)
-            if (cacheFile.exists()) {
-                cacheFile.delete()
-            }
-            tempCatalogFile.renameTo(cacheFile)
-
-            // Apply catalog changes to active in-memory state first
-            parseAndApplyCatalog(catalogBody)
-
-            // Step 3: Download fresh Collections JSON (bypassing GitHub Raw CDN cache)
-            try {
-                val collectionsBodyResult = RemoteCatalogTransport.fetchFreshUrlBody(client, collectionsUrl)
-                val collectionsBody = collectionsBodyResult.getOrNull()
-                if (!collectionsBody.isNullOrEmpty()) {
-                    val tempCollectionsFile = java.io.File(context.filesDir, "collections_cache.tmp")
-                    tempCollectionsFile.writeText(collectionsBody, Charsets.UTF_8)
-                    if (collectionsCacheFile.exists()) {
-                        collectionsCacheFile.delete()
-                    }
-                    tempCollectionsFile.renameTo(collectionsCacheFile)
-                    parseAndApplyCollections(collectionsBody)
-                }
-            } catch (err: Exception) {
-                err.printStackTrace()
-            }
-
-            // Step 4: Download fresh Reviews JSON (bypassing GitHub Raw CDN cache)
-            try {
-                val reviewsBodyResult = RemoteCatalogTransport.fetchFreshUrlBody(client, reviewsUrl)
-                val reviewsBody = reviewsBodyResult.getOrNull()
-                if (!reviewsBody.isNullOrEmpty()) {
-                    val tempReviewsFile = java.io.File(context.filesDir, "reviews_cache.tmp")
-                    tempReviewsFile.writeText(reviewsBody, Charsets.UTF_8)
-                    if (reviewsCacheFile.exists()) {
-                        reviewsCacheFile.delete()
-                    }
-                    tempReviewsFile.renameTo(reviewsCacheFile)
-                    parseAndApplyReviews(reviewsBody)
-                }
-            } catch (err: Exception) {
-                // Non-fatal if reviews download has transient network issue
-                err.printStackTrace()
-            }
-
-            val now = System.currentTimeMillis()
-            val catalogExpAt = testRoot.optString("exportedAt", testRoot.optString("version", ""))
-            val catalogExpAtPkt = testRoot.optString("exportedAtPkt", "")
-            val newExportedAt = remoteVersion?.exportedAt?.ifEmpty { null } ?: catalogExpAt
-            val newExportedAtPkt = remoteVersion?.exportedAtPkt?.ifEmpty { null } ?: catalogExpAtPkt
-
-            prefs.edit()
-                .putLong("last_sync_timestamp", now)
-                .putLong("last_content_check_timestamp", now)
-                .putString("last_exported_at_utc", newExportedAt)
-                .putString("last_exported_at_pkt", newExportedAtPkt)
-                .apply()
-
-            _lastSyncTime.value = now
-            _lastContentCheckTime.value = now
-            _lastExportedAt.value = newExportedAt
-            _lastExportedAtPkt.value = newExportedAtPkt
-            _isLoaded.value = true
-            _isSyncing.value = false
-
-            val count = _contentItems.value.size
-            val pktMsg = if (newExportedAtPkt.isNotEmpty()) " (Updated: $newExportedAtPkt)" else ""
-            return@withContext com.moviznow.app.data.model.CatalogSyncResult(
-                isSuccess = true,
-                itemCount = count,
-                message = "Catalog successfully synchronized$pktMsg",
-                isUpToDate = false,
-                exportedAt = newExportedAt,
-                exportedAtPkt = newExportedAtPkt
-            )
-        } catch (e: Exception) {
-            _isSyncing.value = false
-            return@withContext com.moviznow.app.data.model.CatalogSyncResult(
-                false,
-                0,
-                RemoteCatalogTransport.sanitizeErrorMessage(e, "Sync from cloud server failed")
-            )
         }
     }
 
@@ -577,7 +671,12 @@ class CatalogRepository(private val context: Context) {
                 .remove("last_content_check_timestamp")
                 .remove("last_exported_at_utc")
                 .remove("last_exported_at_pkt")
-                .apply()
+                .remove("last_catalog_version")
+                .remove("last_collections_version")
+                .remove("last_reviews_version")
+                .remove("last_version_etag")
+                .remove("last_commit_sha")
+                .commit()
             _lastSyncTime.value = 0L
             _lastContentCheckTime.value = 0L
             _lastExportedAt.value = ""

@@ -51,12 +51,23 @@ fun TopUpScreen(
         ALL_MEMBERSHIP_PLANS.firstOrNull { it.id == selectedPlanId } ?: currentPlans.first()
     }
 
-    // Pending Order Check
+    // Pending Order Check (only 1 pending membership order allowed at a time)
     val pendingMembershipOrder = remember(userProfile?.orders) {
-        userProfile?.orders?.firstOrNull { it.status == "pending" && it.type == "membership" }
+        userProfile?.orders?.firstOrNull {
+            it.status.equals("pending", ignoreCase = true) && it.type.equals("membership", ignoreCase = true)
+        }
     }
 
     var completedOrder by remember { mutableStateOf<OrderRecord?>(null) }
+
+    // Immediately dismiss the "Order Submitted" banner if the order is cancelled or no longer pending
+    LaunchedEffect(userProfile?.orders, completedOrder?.id) {
+        val currentCompletedId = completedOrder?.id ?: return@LaunchedEffect
+        val matched = userProfile?.orders.orEmpty().firstOrNull { it.id == currentCompletedId }
+        if (matched != null && !matched.status.equals("pending", ignoreCase = true)) {
+            completedOrder = null
+        }
+    }
 
     val isExpired = userProfile?.status == "expired"
     val actionText = if (isExpired && userProfile?.role == "user") "Renew" else "Top Up"
@@ -188,9 +199,12 @@ fun TopUpScreen(
                 }
             }
 
-            // 2. Order Submitted Card
-            if (completedOrder != null && pendingMembershipOrder == null) {
+            // 2. Order Submitted Card (shown immediately after submitting until cancelled/processed)
+            if (completedOrder != null) {
                 item {
+                    LaunchedEffect(completedOrder?.id) {
+                        listState.animateScrollToItem(0)
+                    }
                     Card(
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.12f)),
@@ -325,7 +339,7 @@ fun TopUpScreen(
                                     color = Color(0xFFF59E0B)
                                 )
                                 Text(
-                                    text = "Order #${pendingMembershipOrder.id} (${pendingMembershipOrder.planName.ifBlank { "Membership" }}) is pending admin review.",
+                                    text = "Order #${pendingMembershipOrder.id} (${pendingMembershipOrder.planName.ifBlank { "Membership" }}) is pending admin review. Only 1 pending membership order can be placed at a time until it is approved, declined, or cancelled in Previous Orders below.",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -335,8 +349,8 @@ fun TopUpScreen(
                 }
             }
 
-            // 4. Interactive Membership Plans Selector Card
-            if (completedOrder == null) {
+            // 4. Interactive Membership Plans Selector Card (hidden when a pending membership order exists)
+            if (completedOrder == null && pendingMembershipOrder == null) {
                 item {
                     Card(
                         shape = RoundedCornerShape(24.dp),
@@ -672,7 +686,12 @@ fun TopUpScreen(
                     orders = userProfile?.orders.orEmpty(),
                     userProfile = userProfile,
                     settings = settings,
-                    onCancelOrder = onCancelOrder
+                    onCancelOrder = { cancelledOrderId ->
+                        if (completedOrder?.id == cancelledOrderId) {
+                            completedOrder = null
+                        }
+                        onCancelOrder(cancelledOrderId)
+                    }
                 )
             }
         }

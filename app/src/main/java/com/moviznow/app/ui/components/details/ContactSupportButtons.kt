@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,12 +56,14 @@ fun ContactSupportButtons(
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
 
-    val cardBg = Brush.verticalGradient(
-        colors = listOf(
-            surfaceVariantColor.copy(alpha = 0.65f),
-            surfaceColor
+    val cardBg = remember(surfaceVariantColor, surfaceColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                surfaceVariantColor.copy(alpha = 0.65f),
+                surfaceColor
+            )
         )
-    )
+    }
 
     Box(
         modifier = modifier
@@ -135,12 +138,16 @@ fun ContactSupportButtons(
 
             Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 14.dp))
 
-            val adminGradient = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF25D366), Color(0xFF059669))
-            )
-            val channelGradient = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF9333EA), Color(0xFFE11D48))
-            )
+            val adminGradient = remember {
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF25D366), Color(0xFF059669))
+                )
+            }
+            val channelGradient = remember {
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF9333EA), Color(0xFFE11D48))
+                )
+            }
 
             if (isLandscape) {
                 // Single 4-Button Row in Landscape Mode: Contact Admin, WhatsApp Channel, For Updates, For Clips

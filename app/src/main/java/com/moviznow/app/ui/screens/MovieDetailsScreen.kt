@@ -55,9 +55,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,11 +108,11 @@ import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.details.DetailsHeroBanner
 import com.moviznow.app.ui.components.details.MovieSpecificationsCard
 import com.moviznow.app.ui.components.details.PosterLightboxModal
-import com.moviznow.app.ui.components.details.SeasonProgressCard
 import com.moviznow.app.ui.components.details.SharePreviewModal
 import com.moviznow.app.ui.components.details.StreamLinkActionCard
 import com.moviznow.app.ui.components.details.TelegramDownloadModal
 import com.moviznow.app.ui.components.details.TrailerVideoPopupModal
+import com.moviznow.app.ui.components.details.seasonProgressItems
 import com.moviznow.app.ui.components.details.sortStreamLinksBySize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -142,6 +144,8 @@ fun MovieDetailsScreen(
     favoritesSet: Set<String> = emptySet(),
     watchLaterSet: Set<String> = emptySet(),
     listState: LazyListState = rememberLazyListState(),
+    initialSelectedSeasonNumber: Int? = null,
+    onSelectedSeasonChanged: ((Int) -> Unit)? = null,
     onBackClick: () -> Unit,
     onHomeClick: () -> Unit = onBackClick,
     onToggleFavorite: () -> Unit,
@@ -954,14 +958,96 @@ fun MovieDetailsScreen(
 
     val tvFocusController = LocalTvFocusController.current
     val initialFocusRequester = remember(currentContent.id) { FocusRequester() }
-    var detailsHasFocus by remember(currentContent.id) { mutableStateOf(false) }
+    // Non-snapshot holder avoids recomposing the entire MovieDetailsScreen when focus shifts during scroll
+    val detailsHasFocusRef = remember(currentContent.id) { BooleanArray(1) }
 
     LaunchedEffect(currentContent.id, tvFocusController.isRemoteMode) {
-        if (tvFocusController.isRemoteMode && !detailsHasFocus) {
+        if (tvFocusController.isRemoteMode && !detailsHasFocusRef[0]) {
             delay(120)
             runCatching { initialFocusRequester.requestFocus() }
         }
     }
+
+    // Hoisted above LazyColumn so scrolling up/down NEVER disposes or resets the selected season
+    val accessibleSeasonKey = remember(currentContent.id, currentContent.seasons, userProfile) {
+        currentContent.seasons
+            .filter { RoleUtils.isSeasonAccessible(it, userProfile, currentContent) }
+            .joinToString(",") { it.seasonNumber.toString() }
+    }
+    val sortedSeasons = remember(currentContent.id, currentContent.seasons, accessibleSeasonKey) {
+        currentContent.seasons.sortedWith { a, b ->
+            val aAcc = RoleUtils.isSeasonAccessible(a, userProfile, currentContent)
+            val bAcc = RoleUtils.isSeasonAccessible(b, userProfile, currentContent)
+            if (aAcc && !bAcc) -1
+            else if (!aAcc && bAcc) 1
+            else a.seasonNumber.compareTo(b.seasonNumber)
+        }
+    }
+
+    fun seasonHasLinks(s: com.moviznow.app.data.model.SeasonItem): Boolean {
+        return s.seasonZipLinks.any { it.url.isNotBlank() } ||
+            s.seasonMkvLinks.any { it.url.isNotBlank() } ||
+            s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+    }
+
+    var hasUserSelectedSeason by rememberSaveable(currentContent.id) {
+        mutableStateOf(initialSelectedSeasonNumber != null)
+    }
+
+    var selectedSeasonNumber by rememberSaveable(currentContent.id) {
+        val validInitial = initialSelectedSeasonNumber?.takeIf { sNum ->
+            sortedSeasons.any { it.seasonNumber == sNum }
+        }
+        val initial = validInitial ?: if (sortedSeasons.isEmpty()) {
+            1
+        } else {
+            val lastEp = PlaybackProgressStore.getLastSeriesEpisode(context, currentContent.id)
+            lastEp?.seasonNumber?.takeIf { sNum ->
+                sortedSeasons.any { it.seasonNumber == sNum && RoleUtils.isSeasonAccessible(it, userProfile, currentContent) }
+            } ?: sortedSeasons.firstOrNull {
+                RoleUtils.isSeasonAccessible(it, userProfile, currentContent) && seasonHasLinks(it)
+            }?.seasonNumber
+                ?: sortedSeasons.firstOrNull {
+                    RoleUtils.isSeasonAccessible(it, userProfile, currentContent)
+                }?.seasonNumber
+                ?: sortedSeasons.firstOrNull { seasonHasLinks(it) }?.seasonNumber
+                ?: sortedSeasons.first().seasonNumber
+        }
+        mutableIntStateOf(initial)
+    }
+
+    // Only auto-promote to an accessible season when profile/permissions load asynchronously
+    // AND the user has not explicitly picked a season tab.
+    LaunchedEffect(currentContent.id, accessibleSeasonKey) {
+        if (hasUserSelectedSeason || sortedSeasons.isEmpty()) return@LaunchedEffect
+        val currentIsAccessible = sortedSeasons.any {
+            it.seasonNumber == selectedSeasonNumber && RoleUtils.isSeasonAccessible(it, userProfile, currentContent)
+        }
+        if (!currentIsAccessible) {
+            val firstAccessible = sortedSeasons.firstOrNull {
+                RoleUtils.isSeasonAccessible(it, userProfile, currentContent) && seasonHasLinks(it)
+            } ?: sortedSeasons.firstOrNull {
+                RoleUtils.isSeasonAccessible(it, userProfile, currentContent)
+            }
+            if (firstAccessible != null) {
+                val lastEp = PlaybackProgressStore.getLastSeriesEpisode(context, currentContent.id)
+                val preferred = lastEp?.seasonNumber?.takeIf { sNum ->
+                    sortedSeasons.any { it.seasonNumber == sNum && RoleUtils.isSeasonAccessible(it, userProfile, currentContent) }
+                } ?: firstAccessible.seasonNumber
+                selectedSeasonNumber = preferred
+                onSelectedSeasonChanged?.invoke(preferred)
+            }
+        }
+    }
+
+    var expandedEpisodeKeysList by rememberSaveable(currentContent.id) {
+        mutableStateOf(emptyList<String>())
+    }
+    val expandedEpisodeKeysSet = remember(expandedEpisodeKeysList) {
+        expandedEpisodeKeysList.toSet()
+    }
+    val seasonTabsListState = rememberLazyListState()
+    val recommendedRowState = rememberLazyListState()
 
     val cardLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -977,7 +1063,7 @@ fun MovieDetailsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .onFocusChanged { detailsHasFocus = it.hasFocus }
+            .onFocusChanged { detailsHasFocusRef[0] = it.hasFocus }
     ) {
         LazyColumn(
             state = listState,
@@ -985,7 +1071,7 @@ fun MovieDetailsScreen(
                 .fillMaxSize()
                 .remoteStepScroll(listState = listState, stepDp = stepScrollDp, isReadingPage = false),
             contentPadding = PaddingValues(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 16.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 14.dp)
         ) {
             // 1. Hero Banner Section
             item(key = "hero_${currentContent.id}", contentType = "hero") {
@@ -1404,102 +1490,116 @@ fun MovieDetailsScreen(
                 }
             }
 
-            // 5. Series Seasons & Episodes OR Movie Download & Play Links Section
-            if (isSeriesContent && currentContent.seasons.isNotEmpty()) {
-                item(key = "seasons_${currentContent.id}", contentType = "seasons") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        SeasonProgressCard(
-                            content = currentContent,
-                            watchedEpisodeIds = watchedEpisodeIds,
-                            extractingLinkId = extractingLinkId,
-                            onToggleEpisodeWatched = onToggleEpisodeWatched,
-                            onPlayEpisode = { sNum, ep, link ->
-                                handleLinkAction(
-                                    link = link,
-                                    label = ContentFormatters.formatPlaybackTitle(
-                                        content = currentContent,
-                                        link = link,
-                                        seasonNumber = sNum,
-                                        episode = ep
-                                    ),
-                                    linkKey = "ep_${sNum}_${ep.episodeNumber}_${link.id}",
-                                    seasonNumber = sNum,
-                                    episode = ep
-                                )
-                            },
-                            onDownloadEpisode = { sNum, ep, link ->
-                                handleLinkAction(
-                                    link = link,
-                                    label = ContentFormatters.formatPlaybackTitle(
-                                        content = currentContent,
-                                        link = link,
-                                        seasonNumber = sNum,
-                                        episode = ep
-                                    ),
-                                    linkKey = "ep_${sNum}_${ep.episodeNumber}_${link.id}",
-                                    seasonNumber = sNum,
-                                    episode = ep
-                                )
-                            },
-                            onTelegramEpisode = { sNum, _, link ->
-                                handleTelegramLink(link, sNum)
-                            },
-                            onDownloadSeasonZip = { season, packLink ->
-                                handleLinkAction(
-                                    link = packLink,
-                                    label = ContentFormatters.formatPlaybackTitle(
-                                        content = currentContent,
-                                        link = packLink,
-                                        seasonNumber = season.seasonNumber
-                                    ),
-                                    linkKey = "season_zip_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
-                                    seasonNumber = season.seasonNumber,
-                                    isZip = true,
-                                    isMkv = false
-                                )
-                            },
-                            onPlaySeasonMkv = { season, packLink ->
-                                handleLinkAction(
-                                    link = packLink,
-                                    label = ContentFormatters.formatPlaybackTitle(
-                                        content = currentContent,
-                                        link = packLink,
-                                        seasonNumber = season.seasonNumber
-                                    ),
-                                    linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
-                                    seasonNumber = season.seasonNumber,
-                                    isZip = false,
-                                    isMkv = true
-                                )
-                            },
-                            onDownloadSeasonMkv = { season, packLink ->
-                                handleLinkAction(
-                                    link = packLink,
-                                    label = ContentFormatters.formatPlaybackTitle(
-                                        content = currentContent,
-                                        link = packLink,
-                                        seasonNumber = season.seasonNumber
-                                    ),
-                                    linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
-                                    seasonNumber = season.seasonNumber,
-                                    isZip = false,
-                                    isMkv = true
-                                )
-                            },
-                            onTelegramSeasonPack = { season, packLink ->
-                                handleTelegramLink(packLink, season.seasonNumber)
-                            },
-                            isSeasonAccessible = { season ->
-                                RoleUtils.isSeasonAccessible(season, userProfile, currentContent)
-                            },
-                            cartItems = cartItems,
-                            seasonFee = seasonFee,
-                            onAddToCart = onAddToCart,
-                            onNavigateToCart = onNavigateToCart,
-                            onNavigateToMembership = if (isUserStatusActive || currentContent.status.equals("selected_content", ignoreCase = true)) null else onNavigateToMembership
+            // 5. Series Seasons & Episodes (lazy per-episode items prevent scroll-time jank & flicker)
+            if (isSeriesContent && sortedSeasons.isNotEmpty()) {
+                seasonProgressItems(
+                    content = currentContent,
+                    sortedSeasons = sortedSeasons,
+                    selectedSeasonNumber = selectedSeasonNumber,
+                    onSelectSeason = { seasonNum ->
+                        hasUserSelectedSeason = true
+                        selectedSeasonNumber = seasonNum
+                        onSelectedSeasonChanged?.invoke(seasonNum)
+                    },
+                    seasonTabsListState = seasonTabsListState,
+                    watchedEpisodeIds = watchedEpisodeIds,
+                    expandedEpisodeKeys = expandedEpisodeKeysSet,
+                    onToggleEpisodeDescription = { epKey ->
+                        expandedEpisodeKeysList = if (expandedEpisodeKeysSet.contains(epKey)) {
+                            expandedEpisodeKeysList - epKey
+                        } else {
+                            expandedEpisodeKeysList + epKey
+                        }
+                    },
+                    extractingLinkId = extractingLinkId,
+                    isLandscape = isLandscape,
+                    availableWidthDp = availableWidthDp,
+                    onToggleEpisodeWatched = onToggleEpisodeWatched,
+                    onPlayEpisode = { sNum, ep, link ->
+                        handleLinkAction(
+                            link = link,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = link,
+                                seasonNumber = sNum,
+                                episode = ep
+                            ),
+                            linkKey = "ep_${sNum}_${ep.episodeNumber}_${link.id}",
+                            seasonNumber = sNum,
+                            episode = ep
                         )
-                    }
-                }
+                    },
+                    onDownloadEpisode = { sNum, ep, link ->
+                        handleLinkAction(
+                            link = link,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = link,
+                                seasonNumber = sNum,
+                                episode = ep
+                            ),
+                            linkKey = "ep_${sNum}_${ep.episodeNumber}_${link.id}",
+                            seasonNumber = sNum,
+                            episode = ep
+                        )
+                    },
+                    onTelegramEpisode = { sNum, _, link ->
+                        handleTelegramLink(link, sNum)
+                    },
+                    onDownloadSeasonZip = { season, packLink ->
+                        handleLinkAction(
+                            link = packLink,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = packLink,
+                                seasonNumber = season.seasonNumber
+                            ),
+                            linkKey = "season_zip_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            seasonNumber = season.seasonNumber,
+                            isZip = true,
+                            isMkv = false
+                        )
+                    },
+                    onPlaySeasonMkv = { season, packLink ->
+                        handleLinkAction(
+                            link = packLink,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = packLink,
+                                seasonNumber = season.seasonNumber
+                            ),
+                            linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            seasonNumber = season.seasonNumber,
+                            isZip = false,
+                            isMkv = true
+                        )
+                    },
+                    onDownloadSeasonMkv = { season, packLink ->
+                        handleLinkAction(
+                            link = packLink,
+                            label = ContentFormatters.formatPlaybackTitle(
+                                content = currentContent,
+                                link = packLink,
+                                seasonNumber = season.seasonNumber
+                            ),
+                            linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            seasonNumber = season.seasonNumber,
+                            isZip = false,
+                            isMkv = true
+                        )
+                    },
+                    onTelegramSeasonPack = { season, packLink ->
+                        handleTelegramLink(packLink, season.seasonNumber)
+                    },
+                    isSeasonAccessible = { season ->
+                        RoleUtils.isSeasonAccessible(season, userProfile, currentContent)
+                    },
+                    cartItems = cartItems,
+                    seasonFee = seasonFee,
+                    onAddToCart = onAddToCart,
+                    onNavigateToCart = onNavigateToCart,
+                    onNavigateToMembership = if (isUserStatusActive || currentContent.status.equals("selected_content", ignoreCase = true)) null else onNavigateToMembership
+                )
             }
 
             if (validMovieLinks.isNotEmpty() || (!hasAnyLinks && currentContent.seasons.isEmpty())) {
@@ -1602,18 +1702,19 @@ fun MovieDetailsScreen(
                                 val formattedExpected = remember(currentContent.releaseDate) {
                                     ContentFormatters.formatReleaseDate(currentContent.releaseDate)
                                 }
+                                val comingSoonBrush = remember {
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0xFFF59E0B).copy(alpha = 0.12f),
+                                            Color(0xFFF97316).copy(alpha = 0.12f)
+                                        )
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(
-                                                    Color(0xFFF59E0B).copy(alpha = 0.12f),
-                                                    Color(0xFFF97316).copy(alpha = 0.12f)
-                                                )
-                                            )
-                                        )
+                                        .background(comingSoonBrush)
                                         .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                                         .padding(16.dp)
                                 ) {
@@ -1720,6 +1821,7 @@ fun MovieDetailsScreen(
                         }
 
                         LazyRow(
+                            state = recommendedRowState,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 12.dp)
                         ) {

@@ -896,9 +896,40 @@ class FirestoreRepository(private val context: Context) {
             return
         }
 
+        val normalizedType = if (order.type.equals("content", ignoreCase = true)) "content" else "membership"
+
+        // Enforce pending order limits against local profile state first:
+        // - Membership: max 1 pending order at a time
+        // - Content: max 3 pending orders at a time
+        val localExisting = user.orders.filter { it.id != order.id }
+        if (normalizedType == "membership") {
+            val localPendingMembership = localExisting.count {
+                it.status.equals("pending", ignoreCase = true) && it.type.equals("membership", ignoreCase = true)
+            }
+            if (localPendingMembership >= 1) {
+                onResult(
+                    false,
+                    "You already have a pending membership order. Only 1 pending membership order can be placed at a time until it is approved, declined, or cancelled."
+                )
+                return
+            }
+        } else {
+            val localPendingContent = localExisting.count {
+                it.status.equals("pending", ignoreCase = true) && it.type.equals("content", ignoreCase = true)
+            }
+            if (localPendingContent >= 3) {
+                onResult(
+                    false,
+                    "You already have 3 pending content orders. You can place up to 3 pending content orders at a time until an existing order is approved, declined, or cancelled."
+                )
+                return
+            }
+        }
+
         val nowIso = ChunkMetaUtils.getUtcVersion()
         val pendingOrder = order.copy(
             userId = user.uid,
+            type = normalizedType,
             userName = order.userName.ifBlank { user.displayName },
             userEmail = order.userEmail.ifBlank { user.email },
             userRole = user.role,
@@ -919,25 +950,49 @@ class FirestoreRepository(private val context: Context) {
             if (pendingOrder.phone.isNotBlank()) put("phone", pendingOrder.phone)
         }
 
-        // Update local user profile state immediately
-        val updatedOrders = listOf(pendingOrder) + user.orders.filter { it.id != pendingOrder.id }
-        val updatedProfile = user.copy(orders = updatedOrders)
-        _currentUserProfile.value = updatedProfile
-        safeStorage.setCachedProfile(updatedProfile)
-
-        val pendingList = safeStorage.getPendingOrders() ?: emptyList()
-        safeStorage.setPendingOrders(listOf(minimalOrderMap) + pendingList.filter { it["id"] != pendingOrder.id })
-
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val batch = firestore.batch()
                 val userRef = firestore.collection("users").document(user.uid)
                 val snapshot = userRef.get().await()
                 val currentRaw = (snapshot.get("orders") as? List<*>) ?: emptyList<Any>()
                 val cleanedExisting = currentRaw
-                    .filter { (it as? Map<*, *>)?.get("id") != pendingOrder.id }
+                    .filter { (it as? Map<*, *>)?.get("id")?.toString() != pendingOrder.id }
                     .mapNotNull { (it as? Map<*, *>)?.let { raw -> toMinimalOrderMapFromRaw(raw) } }
+
+                // Re-verify pending limits against latest remote Firestore orders
+                val remotePendingMembership = cleanedExisting.count { raw ->
+                    val st = (raw["status"] ?: raw["st"])?.toString()?.trim()?.lowercase()
+                    val tp = (raw["type"] ?: "membership").toString().trim().lowercase()
+                    st == "pending" && tp == "membership"
+                }
+                val remotePendingContent = cleanedExisting.count { raw ->
+                    val st = (raw["status"] ?: raw["st"])?.toString()?.trim()?.lowercase()
+                    val tp = (raw["type"] ?: "membership").toString().trim().lowercase()
+                    st == "pending" && tp == "content"
+                }
+
+                if (normalizedType == "membership" && remotePendingMembership >= 1) {
+                    launch(Dispatchers.Main) {
+                        onResult(
+                            false,
+                            "You already have a pending membership order. Only 1 pending membership order can be placed at a time until it is approved, declined, or cancelled."
+                        )
+                    }
+                    return@launch
+                }
+
+                if (normalizedType == "content" && remotePendingContent >= 3) {
+                    launch(Dispatchers.Main) {
+                        onResult(
+                            false,
+                            "You already have 3 pending content orders. You can place up to 3 pending content orders at a time until an existing order is approved, declined, or cancelled."
+                        )
+                    }
+                    return@launch
+                }
+
                 val newRaw = listOf(minimalOrderMap) + cleanedExisting
+                val batch = firestore.batch()
                 batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
                 batch.set(firestore.collection("orders").document(pendingOrder.id), ordersDocMap)
                 batch.set(
@@ -946,6 +1001,13 @@ class FirestoreRepository(private val context: Context) {
                     com.google.firebase.firestore.SetOptions.merge()
                 )
                 batch.commit().await()
+
+                // Update local user profile state after remote validation succeeds
+                val latestUser = _currentUserProfile.value ?: user
+                val updatedOrders = listOf(pendingOrder) + latestUser.orders.filter { it.id != pendingOrder.id }
+                val updatedProfile = latestUser.copy(orders = updatedOrders)
+                _currentUserProfile.value = updatedProfile
+                safeStorage.setCachedProfile(updatedProfile)
 
                 safeStorage.clearPendingOrders()
                 safeStorage.setUserProfileVersion(user.uid, nowIso)
@@ -956,7 +1018,16 @@ class FirestoreRepository(private val context: Context) {
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
-                // Kept in pending queue for offline sync
+                // Offline fallback: update local profile and keep in pending queue for sync
+                val latestUser = _currentUserProfile.value ?: user
+                val updatedOrders = listOf(pendingOrder) + latestUser.orders.filter { it.id != pendingOrder.id }
+                val updatedProfile = latestUser.copy(orders = updatedOrders)
+                _currentUserProfile.value = updatedProfile
+                safeStorage.setCachedProfile(updatedProfile)
+
+                val pendingList = safeStorage.getPendingOrders() ?: emptyList()
+                safeStorage.setPendingOrders(listOf(minimalOrderMap) + pendingList.filter { it["id"] != pendingOrder.id })
+
                 launch(Dispatchers.Main) { onResult(true, null) }
             }
         }

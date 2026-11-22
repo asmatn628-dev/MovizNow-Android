@@ -570,16 +570,20 @@ fun Modifier.tvFocusTarget(
         }
     }
 
-    val showFocusHighlight = controller.highlightMode == TvHighlightMode.FOCUS &&
-        controller.isRemoteMode &&
-        isFocused &&
-        controller.activeFocusTargetId == targetId
-    val showHoverHighlight = controller.highlightMode == TvHighlightMode.HOVER &&
-        isHovered &&
-        controller.activeHoverIsTarget &&
-        controller.activeHoverId == targetId
-    val showHighlight = showFocusHighlight || showHoverHighlight
-    val scale by animateFloatAsState(
+    val showHighlight by remember(controller, targetId) {
+        derivedStateOf {
+            val showFocusHighlight = controller.highlightMode == TvHighlightMode.FOCUS &&
+                controller.isRemoteMode &&
+                isFocused &&
+                controller.activeFocusTargetId == targetId
+            val showHoverHighlight = controller.highlightMode == TvHighlightMode.HOVER &&
+                isHovered &&
+                controller.activeHoverIsTarget &&
+                controller.activeHoverId == targetId
+            showFocusHighlight || showHoverHighlight
+        }
+    }
+    val scaleState = animateFloatAsState(
         targetValue = if (showHighlight) scaleOnFocus else 1f,
         animationSpec = spring(stiffness = 520f),
         label = "TvHoverScale"
@@ -588,9 +592,10 @@ fun Modifier.tvFocusTarget(
     this
         .zIndex(if (showHighlight) 4f else 0f)
         .graphicsLayer {
-            if (scale != 1f) {
-                scaleX = scale
-                scaleY = scale
+            val s = scaleState.value
+            if (s != 1f) {
+                scaleX = s
+                scaleY = s
             }
         }
         .hoverable(interactionSource = hoverInteractionSource)

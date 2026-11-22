@@ -48,6 +48,22 @@ fun CartScreen(
 ) {
     var completedOrder by remember { mutableStateOf<OrderRecord?>(null) }
 
+    val pendingContentOrders = remember(userProfile?.orders) {
+        userProfile?.orders.orEmpty().filter {
+            it.status.equals("pending", ignoreCase = true) && it.type.equals("content", ignoreCase = true)
+        }
+    }
+    val hasReachedPendingContentLimit = pendingContentOrders.size >= 3
+
+    // Immediately dismiss the "Order Submitted" banner if the order is cancelled or no longer pending
+    LaunchedEffect(userProfile?.orders, completedOrder?.id) {
+        val currentCompletedId = completedOrder?.id ?: return@LaunchedEffect
+        val matched = userProfile?.orders.orEmpty().firstOrNull { it.id == currentCompletedId }
+        if (matched != null && !matched.status.equals("pending", ignoreCase = true)) {
+            completedOrder = null
+        }
+    }
+
     val totalPrice = remember(cartItems) {
         if (cartItems.isNotEmpty()) cartItems.sumOf { it.price } else 0
     }
@@ -448,8 +464,48 @@ fun CartScreen(
                 }
             }
 
-            // 4. Payment Verification Form (if cart has items)
-            if (cartItems.isNotEmpty() && completedOrder == null) {
+            // 4. Pending Content Order Limit Banner (max 3 pending content orders)
+            if (hasReachedPendingContentLimit) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF59E0B).copy(alpha = 0.12f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Pending Content Order Limit Reached (${pendingContentOrders.size}/3)",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = Color(0xFFF59E0B)
+                                )
+                                Text(
+                                    text = "You can place up to 3 pending content orders at a time. Wait for approval/decline or cancel one in Previous Orders below to place a new order.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Payment Verification Form (if cart has items and below pending limit)
+            if (cartItems.isNotEmpty() && !hasReachedPendingContentLimit) {
                 item {
                     PaymentVerificationForm(
                         orderType = "content",
@@ -467,13 +523,18 @@ fun CartScreen(
                 }
             }
 
-            // 5. Previous Orders Accordion
+            // 6. Previous Orders Accordion
             item {
                 PreviousOrders(
                     orders = userProfile?.orders.orEmpty(),
                     userProfile = userProfile,
                     settings = settings,
-                    onCancelOrder = onCancelOrder
+                    onCancelOrder = { cancelledOrderId ->
+                        if (completedOrder?.id == cancelledOrderId) {
+                            completedOrder = null
+                        }
+                        onCancelOrder(cancelledOrderId)
+                    }
                 )
             }
         }

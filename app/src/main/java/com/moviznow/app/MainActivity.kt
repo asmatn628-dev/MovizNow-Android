@@ -364,6 +364,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val detailsListStates = remember { mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
+                val detailsSelectedSeasons = remember { mutableMapOf<String, Int>() }
 
                 fun openContentDetails(contentId: String) {
                     isNavigatingBack = false
@@ -1618,6 +1619,8 @@ class MainActivity : AppCompatActivity() {
                                             favoritesSet = favoritesSet,
                                             watchLaterSet = watchLaterSet,
                                             listState = detailsScrollState,
+                                            initialSelectedSeasonNumber = detailsSelectedSeasons[item.id],
+                                            onSelectedSeasonChanged = { sNum -> detailsSelectedSeasons[item.id] = sNum },
                                             onBackClick = { navigateBack() },
                                             onHomeClick = { navigateTo("home") },
                                             onToggleFavorite = { firestoreRepo.toggleFavorite(item.id) },
