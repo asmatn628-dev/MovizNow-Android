@@ -3,6 +3,15 @@ name: Build Universal Play Store AAB & APK (Mobile + TV)
 on:
   workflow_dispatch:
     inputs:
+      build_target:
+        description: 'Artifact type to build'
+        required: true
+        type: choice
+        default: 'both'
+        options:
+          - both
+          - apk
+          - aab
       version_code_override:
         description: 'Optional versionCode override (leave empty for auto 10000 + run number)'
         required: false
@@ -14,7 +23,7 @@ on:
 
 jobs:
   build-release:
-    name: Build Universal Mobile & TV AAB & APK
+    name: Build Universal Mobile & TV (${{ inputs.build_target || 'both' }})
     runs-on: ubuntu-latest
 
     steps:
@@ -85,23 +94,57 @@ jobs:
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NEW_VERSION_NAME}\"/" app/build.gradle.kts
           grep -E "versionCode|versionName" app/build.gradle.kts
 
-      - name: Build Universal Release AAB and APK
-        run: |
-          gradle :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Sign Universal AAB & APK with Google Play Upload Keystore
+      - name: Build Selected Release Artifacts (${{ inputs.build_target || 'both' }})
         env:
+          BUILD_TARGET: ${{ inputs.build_target || 'both' }}
+        run: |
+          case "$BUILD_TARGET" in
+            apk)
+              echo "Building Universal Release APK only..."
+              gradle :app:assembleRelease --no-daemon --stacktrace
+              ;;
+            aab)
+              echo "Building Universal Release AAB only..."
+              gradle :app:bundleRelease --no-daemon --stacktrace
+              ;;
+            both|"")
+              echo "Building Universal Release AAB and APK..."
+              gradle :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
+              ;;
+            *)
+              echo "ERROR: Invalid build_target '$BUILD_TARGET'. Expected 'apk', 'aab', or 'both'."
+              exit 1
+              ;;
+          esac
+
+      - name: Sign Selected Artifacts with Google Play Upload Keystore
+        env:
+          BUILD_TARGET: ${{ inputs.build_target || 'both' }}
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
           UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
           UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
         run: |
-          mkdir -p dist-aab dist-apk dist-keystore
+          BUILD_AAB=false
+          BUILD_APK=false
+          case "$BUILD_TARGET" in
+            aab)
+              BUILD_AAB=true
+              ;;
+            apk)
+              BUILD_APK=true
+              ;;
+            both|"")
+              BUILD_AAB=true
+              BUILD_APK=true
+              ;;
+            *)
+              echo "ERROR: Invalid build_target '$BUILD_TARGET'."
+              exit 1
+              ;;
+          esac
 
-          AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
-          APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
-          cp "$AAB_SOURCE" dist-aab/MovizNow-release.aab
-          cp "$APK_SOURCE" dist-apk/MovizNow-unsigned.apk
+          mkdir -p dist-keystore
 
           KEYSTORE_FILE="dist-keystore/moviznow-upload.jks"
           STORE_PASS="${UPLOAD_STORE_PASSWORD:-MovizNowPlay2026!}"
@@ -124,61 +167,74 @@ jobs:
               -dname "CN=MovizNow, OU=Mobile, O=MovizNow, L=Lahore, ST=Punjab, C=PK"
           fi
 
-          # Strip the temporary debug signature from the AAB
-          zip -d dist-aab/MovizNow-release.aab "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
-
-          # Sign the AAB with the Google Play Upload Keystore
-          jarsigner -verbose \
-            -sigalg SHA256withRSA \
-            -digestalg SHA-256 \
-            -keystore "$KEYSTORE_FILE" \
-            -storepass "$STORE_PASS" \
-            -keypass "$KEY_PASS" \
-            dist-aab/MovizNow-release.aab \
-            "$KEY_ALIAS"
-
-          # Verify the AAB signature
-          jarsigner -verify -verbose -certs dist-aab/MovizNow-release.aab
-
-          # Strip the temporary debug signature from the APK, re-align, and sign with the exact same Upload Keystore
-          ZIPALIGN=$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
-          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
-            echo "ERROR: zipalign or apksigner not found in $ANDROID_SDK_ROOT/build-tools"
-            exit 1
-          fi
-
-          zip -d dist-apk/MovizNow-unsigned.apk "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
-          "$ZIPALIGN" -P 16 -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk \
-            || "$ZIPALIGN" -p -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
-
-          "$APKSIGNER" sign \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --ks "$KEYSTORE_FILE" \
-            --ks-pass "pass:$STORE_PASS" \
-            --ks-key-alias "$KEY_ALIAS" \
-            --key-pass "pass:$KEY_PASS" \
-            --out dist-apk/MovizNow-release-signed.apk \
-            dist-apk/MovizNow-aligned.apk
-
-          "$APKSIGNER" verify --verbose --print-certs dist-apk/MovizNow-release-signed.apk
-          rm -f dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
-
-          # Verify both AAB and APK are signed with the exact same certificate SHA-256
           EXPECTED_SHA256=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS" \
             | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')
-          APK_SHA256=$("$APKSIGNER" verify --print-certs dist-apk/MovizNow-release-signed.apk \
-            | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')
 
-          echo "Keystore / AAB SHA-256: $EXPECTED_SHA256"
-          echo "Signed APK     SHA-256: $APK_SHA256"
-          if [ -z "$EXPECTED_SHA256" ] || [ "$EXPECTED_SHA256" != "$APK_SHA256" ]; then
-            echo "ERROR: APK certificate SHA-256 does not match the AAB upload keystore!"
-            exit 1
+          if [ "$BUILD_AAB" = true ]; then
+            mkdir -p dist-aab
+            AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+            cp "$AAB_SOURCE" dist-aab/MovizNow-release.aab
+
+            # Strip the temporary debug signature from the AAB
+            zip -d dist-aab/MovizNow-release.aab "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+
+            # Sign the AAB with the Google Play Upload Keystore
+            jarsigner -verbose \
+              -sigalg SHA256withRSA \
+              -digestalg SHA-256 \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              dist-aab/MovizNow-release.aab \
+              "$KEY_ALIAS"
+
+            # Verify the AAB signature
+            jarsigner -verify -verbose -certs dist-aab/MovizNow-release.aab
           fi
-          echo "Verified: AAB and APK are signed with the exact same keystore certificate."
+
+          if [ "$BUILD_APK" = true ]; then
+            mkdir -p dist-apk
+            APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+            cp "$APK_SOURCE" dist-apk/MovizNow-unsigned.apk
+
+            # Strip the temporary debug signature from the APK, re-align, and sign with the exact same Upload Keystore
+            ZIPALIGN=$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
+            APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+            if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
+              echo "ERROR: zipalign or apksigner not found in $ANDROID_SDK_ROOT/build-tools"
+              exit 1
+            fi
+
+            zip -d dist-apk/MovizNow-unsigned.apk "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+            "$ZIPALIGN" -P 16 -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk \
+              || "$ZIPALIGN" -p -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
+
+            "$APKSIGNER" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks "$KEYSTORE_FILE" \
+              --ks-pass "pass:$STORE_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              --out dist-apk/MovizNow-release-signed.apk \
+              dist-apk/MovizNow-aligned.apk
+
+            "$APKSIGNER" verify --verbose --print-certs dist-apk/MovizNow-release-signed.apk
+            rm -f dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
+
+            # Verify signed APK certificate SHA-256 matches the upload keystore
+            APK_SHA256=$("$APKSIGNER" verify --print-certs dist-apk/MovizNow-release-signed.apk \
+              | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')
+
+            echo "Keystore / Upload SHA-256: $EXPECTED_SHA256"
+            echo "Signed APK        SHA-256: $APK_SHA256"
+            if [ -z "$EXPECTED_SHA256" ] || [ "$EXPECTED_SHA256" != "$APK_SHA256" ]; then
+              echo "ERROR: APK certificate SHA-256 does not match the upload keystore!"
+              exit 1
+            fi
+            echo "Verified: APK is signed with the exact upload keystore certificate."
+          fi
 
           # Export PEM certificate and SHA fingerprints for Play Console & Firebase
           keytool -export -rfc \
@@ -215,6 +271,7 @@ jobs:
           } > dist-keystore/KEYSTORE_INSTRUCTIONS.txt
 
       - name: Upload Universal Signed AAB (Mobile + Android TV)
+        if: inputs.build_target == 'aab' || inputs.build_target == 'both' || inputs.build_target == ''
         uses: actions/upload-artifact@v4
         with:
           name: MovizNow-PlayStore-AAB
@@ -223,6 +280,7 @@ jobs:
           retention-days: 90
 
       - name: Upload Universal Signed APK (Mobile + Android TV)
+        if: inputs.build_target == 'apk' || inputs.build_target == 'both' || inputs.build_target == ''
         uses: actions/upload-artifact@v4
         with:
           name: MovizNow-Release-APK
