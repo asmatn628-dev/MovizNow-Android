@@ -340,7 +340,7 @@ fun UserProfileMenu(
                                     }
                                 }
                             }
-                        } else if (!userProfile?.expiryDate.isNullOrBlank()) {
+                        } else if (userProfile != null && !userProfile.isGuest) {
                             // Member Expiry Row with Top-Up button
                             Row(
                                 modifier = Modifier
@@ -357,7 +357,7 @@ fun UserProfileMenu(
                                 ) {
                                     Text("Expiry:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
-                                        text = formatExpiry(userProfile!!.expiryDate),
+                                        text = formatExpiry(userProfile.expiryDate),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -1252,7 +1252,8 @@ private fun LangButton(
     }
 }
 
-private fun formatExpiry(raw: String): String {
+private fun formatExpiry(raw: String?): String {
+    if (raw.isNullOrBlank() || raw.equals("null", ignoreCase = true)) return "No Expiry"
     if (raw.equals("Lifetime", ignoreCase = true)) return "Lifetime"
     return try {
         val clean = raw.split("T")[0]

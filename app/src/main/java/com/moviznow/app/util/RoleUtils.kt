@@ -115,8 +115,8 @@ object RoleUtils {
      * Formats expiry date to readable DD-MM-YYYY or "Lifetime".
      */
     fun formatExpiryDisplay(expiryDate: String?, isGuest: Boolean): String {
-        if (isGuest) return "Lifetime"
-        if (expiryDate.isNullOrBlank()) return "N/A"
+        if (isGuest) return "No Expiry"
+        if (expiryDate.isNullOrBlank() || expiryDate.equals("null", ignoreCase = true)) return "No Expiry"
         if (expiryDate.equals("lifetime", ignoreCase = true)) return "Lifetime"
 
         // Format DD-MM-YYYY if matching YYYY-MM-DD

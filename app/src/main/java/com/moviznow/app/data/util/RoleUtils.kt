@@ -203,7 +203,7 @@ object RoleUtils {
      */
     fun getAccessSortPriority(profile: UserProfile?, content: ContentItem): Int {
         val role = profile?.role?.lowercase()?.trim() ?: ""
-        if (role == "selected_content" && isContentAssigned(profile, content.id)) {
+        if ((role == "selected_content" || role == "user") && isContentAssigned(profile, content.id)) {
             return 2
         }
         if (canUserStreamContent(profile, content)) return 1
@@ -213,7 +213,7 @@ object RoleUtils {
     /**
      * Stable-sorts items so accessible items appear before locked items while preserving
      * the caller's existing sort order within each access tier (matching web Home.tsx & CollectionModal.tsx).
-     * Only `selected_content` role users get an additional sub-tier for `assignedContent` over free items.
+     * Only `selected_content` and `user` role users get an additional sub-tier for `assignedContent` over free items.
      */
     fun sortAccessibleFirst(items: List<ContentItem>, profile: UserProfile?): List<ContentItem> {
         if (items.size <= 1) return items
@@ -244,12 +244,12 @@ object RoleUtils {
                 entry.equals(cleanId, ignoreCase = true) ||
                     entry.startsWith("$cleanId:", ignoreCase = true)
             }
-            val canPlay = item.isFree ||
-                isAssigned ||
+            val canPlay = isAssigned ||
+                (role != "user" && item.isFree) ||
                 (isGeneralActiveSubscriber && !item.status.equals("selected_content", ignoreCase = true))
 
             when {
-                role == "selected_content" && isAssigned -> 2
+                (role == "selected_content" || role == "user") && isAssigned -> 2
                 canPlay -> 1
                 else -> 0
             }
@@ -258,10 +258,14 @@ object RoleUtils {
 
     /**
      * Checks if a user can stream / play a specific content item.
-     * Assigned content always grants access regardless of account status (pending/expired/active) or role.
+     * In User role (Active or Expired status), only assigned/selected contents are accessible;
+     * in User role with Pending status, nothing is accessible.
      */
     fun canUserStreamContent(profile: UserProfile?, content: ContentItem?): Boolean {
         if (content == null) return false
+        if (profile != null && !profile.isGuest && profile.role.trim().equals("user", ignoreCase = true)) {
+            return isContentAssigned(profile, content.id)
+        }
         if (content.isFree) return true
         if (profile == null) return false
 
@@ -290,6 +294,9 @@ object RoleUtils {
      * Checks if user has full access across all seasons and content items
      */
     fun hasFullAccess(profile: UserProfile?, content: ContentItem): Boolean {
+        if (profile != null && !profile.isGuest && profile.role.trim().equals("user", ignoreCase = true)) {
+            return hasFullContentAssignment(profile, content.id)
+        }
         if (content.isFree) return true
         if (profile == null) return false
 
@@ -334,6 +341,14 @@ object RoleUtils {
         profile: UserProfile?,
         content: ContentItem
     ): Boolean {
+        if (profile != null && !profile.isGuest && profile.role.trim().equals("user", ignoreCase = true)) {
+            if (hasFullContentAssignment(profile, content.id)) return true
+            val allowed = getAllowedSeasonIdentifiers(profile, content.id)
+            if (allowed.isEmpty()) return false
+            return allowed.any { identifier ->
+                matchesSeasonIdentifier(identifier, season.seasonNumber, season.title)
+            }
+        }
         if (content.isFree) return true
         if (hasFullAccess(profile, content)) return true
         if (profile == null || profile.isGuest) return false
