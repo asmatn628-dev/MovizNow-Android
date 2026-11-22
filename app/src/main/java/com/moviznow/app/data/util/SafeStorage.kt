@@ -25,6 +25,10 @@ class SafeStorage private constructor(context: Context) {
                 INSTANCE ?: SafeStorage(context).also { INSTANCE = it }
             }
         }
+
+        fun getCartItems(context: Context): List<OrderItemRecord> = getInstance(context).getCartItems()
+
+        fun saveCartItems(context: Context, items: List<OrderItemRecord>) = getInstance(context).saveCartItems(items)
     }
 
     fun getItem(key: String): String? {
@@ -746,8 +750,8 @@ class SafeStorage private constructor(context: Context) {
         )
     }
 
-    fun getCartItems(context: Context): List<OrderItemRecord> {
-        val raw = prefs(context).getString("cart", null) ?: return emptyList()
+    fun getCartItems(): List<OrderItemRecord> {
+        val raw = prefs.getString("cart", null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             val result = mutableListOf<OrderItemRecord>()
@@ -770,7 +774,7 @@ class SafeStorage private constructor(context: Context) {
         }
     }
 
-    fun saveCartItems(context: Context, items: List<OrderItemRecord>) {
+    fun saveCartItems(items: List<OrderItemRecord>) {
         try {
             val arr = JSONArray()
             items.forEach { item ->
@@ -783,7 +787,7 @@ class SafeStorage private constructor(context: Context) {
                 io.put("price", item.price)
                 arr.put(io)
             }
-            prefs(context).edit().putString("cart", arr.toString()).apply()
+            prefs.edit().putString("cart", arr.toString()).apply()
         } catch (_: Exception) {}
     }
 }
