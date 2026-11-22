@@ -404,7 +404,7 @@ fun PaymentVerificationForm(
                                 .padding(8.dp)
                         ) {
                             Text(
-                                text = "Compressed & Ready",
+                                text = "Ready",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
