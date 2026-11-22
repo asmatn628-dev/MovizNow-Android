@@ -23,6 +23,7 @@ import com.moviznow.app.ui.theme.Emerald500
 fun SyncErrorOverlay(
     lastSyncedDate: String,
     onRetry: () -> Unit,
+    isSyncing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -92,22 +93,37 @@ fun SyncErrorOverlay(
 
                 Button(
                     onClick = onRetry,
+                    enabled = !isSyncing,
                     colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Connect & Sync Now",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Syncing...",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Connect & Sync Now",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }

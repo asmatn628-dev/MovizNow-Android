@@ -51,13 +51,19 @@ class CatalogRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("moviznow_catalog_sync_prefs", Context.MODE_PRIVATE)
 
-    private val _lastSyncTime = MutableStateFlow(prefs.getLong("last_sync_timestamp", 0L))
+    private val _lastSyncTime = MutableStateFlow(
+        maxOf(
+            prefs.getLong("last_sync_timestamp", 0L),
+            prefs.getLong("last_content_check_timestamp", 0L)
+        )
+    )
     val lastSyncTime: StateFlow<Long> = _lastSyncTime.asStateFlow()
 
     private val _lastContentCheckTime = MutableStateFlow(
-        prefs.getLong("last_content_check_timestamp", 0L).let { saved ->
-            if (saved > 0L) saved else prefs.getLong("last_sync_timestamp", 0L)
-        }
+        maxOf(
+            prefs.getLong("last_content_check_timestamp", 0L),
+            prefs.getLong("last_sync_timestamp", 0L)
+        )
     )
     val lastContentCheckTime: StateFlow<Long> = _lastContentCheckTime.asStateFlow()
 
@@ -90,8 +96,12 @@ class CatalogRepository(private val context: Context) {
     }
 
     private fun recordContentCheckTime(now: Long = System.currentTimeMillis()) {
-        prefs.edit().putLong("last_content_check_timestamp", now).apply()
+        prefs.edit()
+            .putLong("last_content_check_timestamp", now)
+            .putLong("last_sync_timestamp", now)
+            .apply()
         _lastContentCheckTime.value = now
+        _lastSyncTime.value = now
     }
 
     suspend fun loadCatalog() = withContext(Dispatchers.IO) {

@@ -319,6 +319,7 @@ class MainActivity : AppCompatActivity() {
                 val isCatalogLoaded by catalogRepo.isLoaded.collectAsState()
                 val isCatalogSyncing by catalogRepo.isSyncing.collectAsState()
                 val lastCatalogSyncTime by catalogRepo.lastSyncTime.collectAsState()
+                val lastCatalogCheckTime by catalogRepo.lastContentCheckTime.collectAsState()
                 val userProfile by firestoreRepo.currentUserProfile.collectAsState()
                 val isProfileSyncing by firestoreRepo.isProfileSyncing.collectAsState()
                 val favoritesSet by firestoreRepo.localFavorites.collectAsState()
@@ -1764,20 +1765,33 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         // 30-Hour Offline Sync Warning Overlay
-                        val isOver30HoursOffline = remember(lastCatalogSyncTime) {
-                            lastCatalogSyncTime > 0 && (System.currentTimeMillis() - lastCatalogSyncTime > 30L * 3600L * 1000L)
+                        // Only show when the device is ACTUALLY offline, not currently syncing, and last verified sync/check is > 30h old.
+                        val effectiveLastSyncTime = maxOf(lastCatalogSyncTime, lastCatalogCheckTime)
+                        val isOver30HoursStale = remember(effectiveLastSyncTime, isOnline) {
+                            effectiveLastSyncTime > 0L && (System.currentTimeMillis() - effectiveLastSyncTime > 30L * 3600L * 1000L)
                         }
                         var dismiss30hWarning by remember { mutableStateOf(false) }
-                        if (isOver30HoursOffline && !dismiss30hWarning && !isPendingStandardUser) {
-                            val lastSyncDateStr = remember(lastCatalogSyncTime) {
+
+                        // If the user has internet and data is >30h stale, silently sync in background instead of blocking with an offline error
+                        LaunchedEffect(isOnline, isOver30HoursStale, isUserLoggedIn, isPendingStandardUser) {
+                            if (isOnline && isOver30HoursStale && isUserLoggedIn && !isPendingStandardUser) {
+                                try {
+                                    catalogRepo.checkAndSyncCatalog(force = false)
+                                } catch (_: Exception) {}
+                            }
+                        }
+
+                        if (!isOnline && isOver30HoursStale && !isCatalogSyncing && !isSyncing && isUserLoggedIn && !dismiss30hWarning && !isPendingStandardUser) {
+                            val lastSyncDateStr = remember(effectiveLastSyncTime) {
                                 val sdf = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault())
-                                sdf.format(java.util.Date(lastCatalogSyncTime))
+                                sdf.format(java.util.Date(effectiveLastSyncTime))
                             }
                             SyncErrorOverlay(
                                 lastSyncedDate = lastSyncDateStr,
+                                isSyncing = isCatalogSyncing || isSyncing,
                                 onRetry = {
                                     coroutineScope.launch {
-                                        val res = catalogRepo.syncCatalogFromRemote()
+                                        val res = catalogRepo.checkAndSyncCatalog(force = false)
                                         if (res.isSuccess) {
                                             dismiss30hWarning = true
                                         }
