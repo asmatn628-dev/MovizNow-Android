@@ -32,11 +32,12 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            val enableMinify = providers.gradleProperty("enableMinify")
+            val fastTest = providers.gradleProperty("fastTest")
                 .map { it.equals("true", ignoreCase = true) }
-                .getOrElse(true)
-            isMinifyEnabled = enableMinify
-            isShrinkResources = enableMinify
+                .getOrElse(false)
+            isMinifyEnabled = !fastTest
+            isShrinkResources = !fastTest
+            isCrunchPngs = !fastTest
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
