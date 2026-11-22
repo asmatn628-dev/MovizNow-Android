@@ -12,6 +12,11 @@ on:
           - both
           - apk
           - aab
+      enable_minify:
+        description: 'Enable R8 minification & resource shrinking (uncheck for fast ~2-4 min test APK builds)'
+        required: false
+        type: boolean
+        default: true
       version_code_override:
         description: 'Optional versionCode override (leave empty for auto 10000 + run number)'
         required: false
@@ -94,22 +99,29 @@ jobs:
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NEW_VERSION_NAME}\"/" app/build.gradle.kts
           grep -E "versionCode|versionName" app/build.gradle.kts
 
-      - name: Build Selected Release Artifacts (${{ inputs.build_target || 'both' }})
+      - name: Build Selected Release Artifacts (${{ inputs.build_target || 'both' }}, minify=${{ inputs.enable_minify }})
         env:
           BUILD_TARGET: ${{ inputs.build_target || 'both' }}
+          ENABLE_MINIFY: ${{ inputs.enable_minify }}
         run: |
+          MINIFY_FLAG="true"
+          if [ "$ENABLE_MINIFY" = "false" ]; then
+            MINIFY_FLAG="false"
+          fi
+          echo "R8 Minification & Resource Shrinking (-PenableMinify): $MINIFY_FLAG"
+
           case "$BUILD_TARGET" in
             apk)
               echo "Building Universal Release APK only..."
-              gradle :app:assembleRelease --no-daemon --stacktrace
+              gradle :app:assembleRelease -PenableMinify="$MINIFY_FLAG" --no-daemon --stacktrace
               ;;
             aab)
               echo "Building Universal Release AAB only..."
-              gradle :app:bundleRelease --no-daemon --stacktrace
+              gradle :app:bundleRelease -PenableMinify="$MINIFY_FLAG" --no-daemon --stacktrace
               ;;
             both|"")
               echo "Building Universal Release AAB and APK..."
-              gradle :app:bundleRelease :app:assembleRelease --no-daemon --stacktrace
+              gradle :app:bundleRelease :app:assembleRelease -PenableMinify="$MINIFY_FLAG" --no-daemon --stacktrace
               ;;
             *)
               echo "ERROR: Invalid build_target '$BUILD_TARGET'. Expected 'apk', 'aab', or 'both'."
