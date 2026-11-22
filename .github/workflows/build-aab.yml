@@ -112,12 +112,21 @@ jobs:
           echo "Using sdkmanager at: $SDKMANAGER"
 
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+
+      - name: Cache Gradle Build Cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-${{ runner.os }}-${{ steps.config.outputs.effective_target }}-${{ steps.config.outputs.test_version }}-${{ github.run_id }}
+          restore-keys: |
+            gradle-build-cache-${{ runner.os }}-${{ steps.config.outputs.effective_target }}-${{ steps.config.outputs.test_version }}-
+            gradle-build-cache-${{ runner.os }}-
 
       - name: Prepare Debug Keystore for Initial Gradle Build
         run: |
@@ -172,7 +181,7 @@ jobs:
           fi
           grep -E "versionCode|versionName" app/build.gradle.kts
 
-      - name: Build Selected Release Artifacts (${{ steps.config.outputs.effective_target }}, fastTest=${{ steps.config.outputs.test_version }})
+      - name: Build Selected Artifacts (${{ steps.config.outputs.effective_target }}, fastTest=${{ steps.config.outputs.test_version }})
         env:
           TEST_VERSION: ${{ steps.config.outputs.test_version }}
           EFFECTIVE_TARGET: ${{ steps.config.outputs.effective_target }}
@@ -182,28 +191,32 @@ jobs:
             "-PfastTest=${TEST_VERSION}"
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
             "--build-cache"
-            "--no-daemon"
             "--stacktrace"
           )
 
-          case "$EFFECTIVE_TARGET" in
-            apk)
-              echo "Building Universal Release APK only..."
-              gradle :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
-              ;;
-            aab)
-              echo "Building Universal Release AAB only..."
-              gradle :app:bundleRelease "${GRADLE_COMMON_ARGS[@]}"
-              ;;
-            both)
-              echo "Building Universal Release AAB and APK..."
-              gradle :app:bundleRelease :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
-              ;;
-            *)
-              echo "ERROR: Invalid effective_target '$EFFECTIVE_TARGET'."
-              exit 1
-              ;;
-          esac
+          if [ "$TEST_VERSION" = "true" ]; then
+            echo "Fast Test mode: building debug APK (skips release D8 optimization & ART profile, re-signed with upload keystore)..."
+            gradle :app:assembleDebug "${GRADLE_COMMON_ARGS[@]}"
+          else
+            case "$EFFECTIVE_TARGET" in
+              apk)
+                echo "Building Universal Release APK only..."
+                gradle :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
+                ;;
+              aab)
+                echo "Building Universal Release AAB only..."
+                gradle :app:bundleRelease "${GRADLE_COMMON_ARGS[@]}"
+                ;;
+              both)
+                echo "Building Universal Release AAB and APK..."
+                gradle :app:bundleRelease :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
+                ;;
+              *)
+                echo "ERROR: Invalid effective_target '$EFFECTIVE_TARGET'."
+                exit 1
+                ;;
+            esac
+          fi
 
       - name: Sign Selected Artifacts with Google Play Upload Keystore
         env:
@@ -265,7 +278,11 @@ jobs:
 
           if [ "$BUILD_APK" = "true" ]; then
             mkdir -p dist-apk
-            APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+            if [ "$TEST_VERSION" = "true" ]; then
+              APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+            else
+              APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+            fi
             cp "$APK_SOURCE" dist-apk/MovizNow-unsigned.apk
 
             # Strip the temporary debug signature from the APK, re-align, and sign with the exact same Upload Keystore
