@@ -517,28 +517,85 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         val notificationId = notificationIdSeq.incrementAndGet() and 0x7FFFFFFF
 
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            if (canonicalUri != null) {
-                data = canonicalUri
+        val orderId = dataMap["orderId"].orEmpty().trim()
+        val userId = dataMap["userId"].orEmpty().trim()
+        val isOrderAlert = dataMap["type"] == "new_order" || orderId.isNotBlank()
+
+        fun buildAdminOrderActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+            val appUrl = when (action) {
+                "approve" -> dataMap["adminAppApproveUrl"]
+                "decline" -> dataMap["adminAppDeclineUrl"]
+                else -> dataMap["adminAppReviewUrl"]
+            }?.takeIf { it.isNotBlank() } ?: run {
+                val b = android.net.Uri.Builder()
+                    .scheme("moviznowadmin")
+                    .authority("orders")
+                    .appendQueryParameter("action", action)
+                    .appendQueryParameter("orderId", orderId)
+                if (userId.isNotBlank()) b.appendQueryParameter("userId", userId)
+                b.build().toString()
             }
-            // Copy all FCM data keys so MainActivity can inspect extras directly as a backup
-            dataMap.forEach { (key, value) ->
-                if (value.isNotBlank()) {
-                    putExtra(key, value)
+
+            val webUrl = (when (action) {
+                "approve" -> dataMap["approveUrl"]
+                "decline" -> dataMap["declineUrl"]
+                else -> dataMap["reviewUrl"]
+            }?.takeIf { it.isNotBlank() } ?: run {
+                val b = android.net.Uri.Builder()
+                    .scheme("https")
+                    .authority("moviznow.com")
+                    .appendPath("admin")
+                    .appendPath("orders")
+                    .appendQueryParameter("action", action)
+                    .appendQueryParameter("orderId", orderId)
+                if (userId.isNotBlank()) b.appendQueryParameter("userId", userId)
+                b.build().toString()
+            }).replace("https://MovizNow.com", "https://moviznow.com", ignoreCase = true)
+
+            val appIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(appUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val chosenIntent = if (appIntent.resolveActivity(packageManager) != null) {
+                appIntent
+            } else {
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(webUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
-            if (destination is DeepLinkDestination.Content) {
-                putExtra("content_id", destination.id)
-            }
+
+            return PendingIntent.getActivity(
+                this,
+                requestCode,
+                chosenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
 
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            notificationId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = if (isOrderAlert && orderId.isNotBlank()) {
+            buildAdminOrderActionPendingIntent("review", notificationId * 10)
+        } else {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (canonicalUri != null) {
+                    data = canonicalUri
+                }
+                // Copy all FCM data keys so MainActivity can inspect extras directly as a backup
+                dataMap.forEach { (key, value) ->
+                    if (value.isNotBlank()) {
+                        putExtra(key, value)
+                    }
+                }
+                if (destination is DeepLinkDestination.Content) {
+                    putExtra("content_id", destination.id)
+                }
+            }
+            PendingIntent.getActivity(
+                this,
+                notificationId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
 
         val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -551,6 +608,13 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
+
+        if (isOrderAlert && orderId.isNotBlank()) {
+            builder
+                .addAction(0, "Approve", buildAdminOrderActionPendingIntent("approve", notificationId * 10 + 1))
+                .addAction(0, "Decline", buildAdminOrderActionPendingIntent("decline", notificationId * 10 + 2))
+                .addAction(0, "Review", buildAdminOrderActionPendingIntent("review", notificationId * 10 + 3))
+        }
 
         if (posterBitmap != null) {
             builder.setLargeIcon(posterBitmap)

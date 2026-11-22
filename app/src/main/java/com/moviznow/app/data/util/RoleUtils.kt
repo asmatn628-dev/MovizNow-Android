@@ -321,6 +321,40 @@ object RoleUtils {
     }
 
     /**
+     * Returns true if at least one content item (or season) in the catalog is restricted for the user.
+     * Returns false when all contents are accessible (e.g., active membership like VIP, Basic, Trial,
+     * or Admin / Owner / Manager / Content Manager).
+     */
+    fun hasAnyRestrictedContent(profile: UserProfile?, catalogItems: List<ContentItem>): Boolean {
+        if (profile == null) return true
+        val role = profile.role.lowercase().trim()
+        val email = profile.email.lowercase().trim()
+        if (role == "owner" || role == "admin" || isWhitelistedAdminEmail(email) || canManageContent(profile, email)) {
+            return false
+        }
+        if (profile.isGuest) return true
+
+        val effectiveStatus = profile.effectiveStatus.lowercase().trim()
+        val rawStatus = profile.status.lowercase().trim()
+        if (effectiveStatus == "pending" || rawStatus == "pending" || effectiveStatus == "expired" || rawStatus == "expired") {
+            return true
+        }
+
+        // Active membership roles (vip, basic, trial, user_manager) can access all permitted catalog items
+        if (effectiveStatus == "active" && role != "user" && role != "selected_content") {
+            return false
+        }
+
+        // For 'user' or 'selected_content' roles, check if at least one permitted catalog item is restricted
+        val permitted = catalogItems.filter { isContentPermittedForUser(profile, it) }
+        if (permitted.isEmpty()) return true
+
+        return permitted.any { item ->
+            !hasFullAccess(profile, item)
+        }
+    }
+
+    /**
      * Returns list of allowed season numbers or IDs explicitly assigned to the user
      */
     fun getAllowedSeasonIdentifiers(profile: UserProfile?, contentId: String): List<String> {

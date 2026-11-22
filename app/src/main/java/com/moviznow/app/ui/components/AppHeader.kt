@@ -46,6 +46,7 @@ fun AppHeader(
     onNavigate: (String) -> Unit,
     onLoginClick: () -> Unit,
     cartItemCount: Int = 0,
+    showCartButton: Boolean = true,
     onCartClick: () -> Unit,
     showBackButton: Boolean = false,
     onBackClick: () -> Unit = {},
@@ -215,45 +216,47 @@ fun AppHeader(
                             languageManager = languageManager
                         )
 
-                        // Cart Button
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            IconButton(
-                                onClick = onCartClick,
-                                modifier = Modifier.tvFocusTarget(
-                                    label = if (cartItemCount > 0) "${t("Cart")} ($cartItemCount)" else t("Cart"),
-                                    category = "HEADER",
-                                    actionHint = "OK • Open",
-                                    shape = CircleShape,
-                                    scaleOnFocus = 1.12f
-                                )
+                        // Cart Button (only shown when at least one content item is restricted)
+                        if (showCartButton) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.ShoppingBag,
-                                        contentDescription = t("Cart"),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
+                                IconButton(
+                                    onClick = onCartClick,
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = if (cartItemCount > 0) "${t("Cart")} ($cartItemCount)" else t("Cart"),
+                                        category = "HEADER",
+                                        actionHint = "OK • Open",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.12f
                                     )
-                                    if (cartItemCount > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .offset(x = 5.dp, y = (-5).dp)
-                                                .size(14.dp)
-                                                .clip(CircleShape)
-                                                .background(Emerald500),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = cartItemCount.toString(),
-                                                color = Color.Black,
-                                                fontSize = 8.sp,
-                                                fontWeight = FontWeight.Black
-                                            )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.ShoppingBag,
+                                            contentDescription = t("Cart"),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        if (cartItemCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 5.dp, y = (-5).dp)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Emerald500),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = cartItemCount.toString(),
+                                                    color = Color.Black,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -502,45 +505,47 @@ fun AppHeader(
                     languageManager = languageManager
                 )
 
-                // Cart Button
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    IconButton(
-                        onClick = onCartClick,
-                        modifier = Modifier.tvFocusTarget(
-                            label = if (cartItemCount > 0) "${t("Cart")} ($cartItemCount)" else t("Cart"),
-                            category = "HEADER",
-                            actionHint = "OK • Open",
-                            shape = CircleShape,
-                            scaleOnFocus = 1.12f
-                        )
+                // Cart Button (only shown when at least one content item is restricted)
+                if (showCartButton) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.ShoppingBag,
-                                contentDescription = t("Cart"),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
+                        IconButton(
+                            onClick = onCartClick,
+                            modifier = Modifier.tvFocusTarget(
+                                label = if (cartItemCount > 0) "${t("Cart")} ($cartItemCount)" else t("Cart"),
+                                category = "HEADER",
+                                actionHint = "OK • Open",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
                             )
-                            if (cartItemCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 5.dp, y = (-5).dp)
-                                        .size(14.dp)
-                                        .clip(CircleShape)
-                                        .background(Emerald500),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = cartItemCount.toString(),
-                                        color = Color.Black,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Black
-                                    )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ShoppingBag,
+                                    contentDescription = t("Cart"),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                if (cartItemCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 5.dp, y = (-5).dp)
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(Emerald500),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = cartItemCount.toString(),
+                                            color = Color.Black,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
                                 }
                             }
                         }

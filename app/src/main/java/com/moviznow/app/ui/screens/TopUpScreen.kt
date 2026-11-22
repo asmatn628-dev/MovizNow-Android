@@ -40,6 +40,7 @@ fun TopUpScreen(
     onNavigateHome: () -> Unit,
     onSubmitOrder: (OrderRecord, (Boolean, String?) -> Unit) -> Unit,
     onCancelOrder: (String) -> Unit,
+    onClearCart: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTier by remember { mutableStateOf(if (initialPlanId?.startsWith("basic") == true) "basic" else "vip") }
@@ -658,6 +659,7 @@ fun TopUpScreen(
                         months = activePlan.months,
                         onOrderCompleted = { order ->
                             completedOrder = order
+                            onClearCart()
                         },
                         onSubmitOrder = onSubmitOrder
                     )

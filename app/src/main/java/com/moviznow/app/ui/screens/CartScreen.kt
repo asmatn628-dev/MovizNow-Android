@@ -49,7 +49,7 @@ fun CartScreen(
     var completedOrder by remember { mutableStateOf<OrderRecord?>(null) }
 
     val totalPrice = remember(cartItems) {
-        if (cartItems.isNotEmpty()) cartItems.sumOf { it.price } else 50
+        if (cartItems.isNotEmpty()) cartItems.sumOf { it.price } else 0
     }
 
     Scaffold(

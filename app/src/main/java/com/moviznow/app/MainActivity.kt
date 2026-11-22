@@ -1001,6 +1001,16 @@ class MainActivity : AppCompatActivity() {
                                     navigateTo("login")
                                 },
                                 cartItemCount = cartItems.size,
+                                showCartButton = remember(
+                                    userProfile?.uid,
+                                    userProfile?.role,
+                                    userProfile?.status,
+                                    userProfile?.expiryDate,
+                                    userProfile?.assignedContent,
+                                    allContent
+                                ) {
+                                    com.moviznow.app.data.util.RoleUtils.hasAnyRestrictedContent(userProfile, allContent)
+                                },
                                 onCartClick = {
                                     isSearchActive = false
                                     navigateTo("cart")
@@ -1399,11 +1409,15 @@ class MainActivity : AppCompatActivity() {
                                         onBackClick = { navigateBack() },
                                         onNavigateHome = { navigateTo("home") },
                                         onSubmitOrder = { order, callback ->
-                                            firestoreRepo.createOrder(order, callback)
+                                            firestoreRepo.createOrder(order) { success, err ->
+                                                if (success) clearCart()
+                                                callback(success, err)
+                                            }
                                         },
                                         onCancelOrder = { orderId ->
                                             firestoreRepo.cancelOrder(orderId) { _, _ -> }
-                                        }
+                                        },
+                                        onClearCart = { clearCart() }
                                     )
                                 }
                                 "reviews" -> {
@@ -1424,7 +1438,10 @@ class MainActivity : AppCompatActivity() {
                                         onBackClick = { navigateBack() },
                                         onBrowseContent = { navigateTo("home") },
                                         onSubmitOrder = { order, callback ->
-                                            firestoreRepo.createOrder(order, callback)
+                                            firestoreRepo.createOrder(order) { success, err ->
+                                                if (success) clearCart()
+                                                callback(success, err)
+                                            }
                                         },
                                         onCancelOrder = { orderId ->
                                             firestoreRepo.cancelOrder(orderId) { _, _ -> }
