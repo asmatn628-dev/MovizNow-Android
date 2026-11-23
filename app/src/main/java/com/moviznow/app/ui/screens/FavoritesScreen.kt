@@ -47,7 +47,7 @@ fun FavoritesScreen(
     modifier: Modifier = Modifier
 ) {
     val sortedFavorites = remember(favoriteItems, userProfile) {
-        RoleUtils.sortAccessibleFirst(favoriteItems, userProfile)
+        RoleUtils.sortAccessibleFirst(favoriteItems.distinctBy { it.id }, userProfile)
     }
     val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
 

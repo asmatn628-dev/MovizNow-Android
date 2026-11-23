@@ -239,7 +239,7 @@ fun CollectionRow(
 
         // Horizontal LazyRow: takes first 5 items matching web
         if (isVisible) {
-            val previewItems = remember(items) { items.take(5) }
+            val previewItems = remember(items) { items.distinctBy { it.id }.take(5) }
             val density = LocalDensity.current
             val cardHeightsPx = remember(previewItems) { mutableStateMapOf<String, Int>() }
             val maxCardHeightPx = cardHeightsPx.values.maxOrNull() ?: 0

@@ -148,6 +148,7 @@ fun CollectionsGridModal(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
 
                 // Collections Grid
+                val uniqueCollections = remember(collections) { collections.distinctBy { it.id } }
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Adaptive(minSize = if (isLandscape) 200.dp else 240.dp),
@@ -158,7 +159,7 @@ fun CollectionsGridModal(
                         .fillMaxSize()
                         .remoteStepScroll(gridState = gridState)
                 ) {
-                    items(collections, key = { it.id }) { collection ->
+                    items(uniqueCollections, key = { it.id }) { collection ->
                         val posterUrl = collection.contentIds
                             .firstNotNullOfOrNull { contentMap[it]?.posterUrl.takeIf { p -> !p.isNullOrBlank() } }
                             ?: ""

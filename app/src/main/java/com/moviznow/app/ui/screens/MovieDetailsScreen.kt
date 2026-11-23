@@ -625,7 +625,7 @@ fun MovieDetailsScreen(
         } else null
     }
     val sortedRecommended = remember(recommended, userProfile) {
-        RoleUtils.sortAccessibleFirst(recommended, userProfile)
+        RoleUtils.sortAccessibleFirst(recommended.distinctBy { it.id }, userProfile)
     }
 
     fun buildQualityOptionsForLinks(

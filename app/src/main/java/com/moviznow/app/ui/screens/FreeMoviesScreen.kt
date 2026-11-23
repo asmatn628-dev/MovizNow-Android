@@ -69,7 +69,7 @@ fun FreeMoviesScreen(
     }
 
     val sortedFreeMovies = remember(freeMovies, userProfile) {
-        RoleUtils.sortAccessibleFirst(freeMovies, userProfile)
+        RoleUtils.sortAccessibleFirst(freeMovies.distinctBy { it.id }, userProfile)
     }
 
     Scaffold(

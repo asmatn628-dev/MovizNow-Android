@@ -133,6 +133,7 @@ fun CuratedCollectionsOverview(
         // Horizontal LazyRow Carousel
         if (isVisible) {
             val context = LocalContext.current
+            val uniqueCollections = remember(collections) { collections.distinctBy { it.id } }
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
@@ -141,7 +142,7 @@ fun CuratedCollectionsOverview(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items(
-                    items = collections,
+                    items = uniqueCollections,
                     key = { it.id },
                     contentType = { "curated_collection_card" }
                 ) { collection ->

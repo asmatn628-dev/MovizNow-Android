@@ -566,13 +566,13 @@ fun HomeScreen(
 
     // Trending Now items with assigned/accessible-first prioritization
     val trendingItems = remember(trendingCollection, contentMap, userProfile) {
-        val raw = trendingCollection?.contentIds?.mapNotNull { contentMap[it] } ?: emptyList()
+        val raw = trendingCollection?.contentIds?.distinct()?.mapNotNull { contentMap[it] } ?: emptyList()
         RoleUtils.sortAccessibleFirst(raw, userProfile)
     }
 
     // Newly Added items with assigned/accessible-first prioritization
     val newlyAddedItems = remember(newlyAddedCollection, contentMap, userProfile) {
-        val raw = newlyAddedCollection?.contentIds?.mapNotNull { contentMap[it] } ?: emptyList()
+        val raw = newlyAddedCollection?.contentIds?.distinct()?.mapNotNull { contentMap[it] } ?: emptyList()
         RoleUtils.sortAccessibleFirst(raw, userProfile)
     }
 

@@ -70,6 +70,7 @@ fun CollectionModal(
 
     val sortedItems = remember(displayCollection, contentMap, sortOrder, userProfile) {
         val baseList = displayCollection.contentIds
+            .distinct()
             .mapNotNull { contentMap[it] }
             .filter { RoleUtils.isContentPermittedForUser(userProfile, it) }
 

@@ -47,7 +47,7 @@ fun WatchLaterScreen(
     modifier: Modifier = Modifier
 ) {
     val sortedWatchLater = remember(watchLaterItems, userProfile) {
-        RoleUtils.sortAccessibleFirst(watchLaterItems, userProfile)
+        RoleUtils.sortAccessibleFirst(watchLaterItems.distinctBy { it.id }, userProfile)
     }
     val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
 

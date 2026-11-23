@@ -264,7 +264,9 @@ class CatalogRepository(private val context: Context) {
                 }
             }
 
-            val sortedItems = parsedItems.sortedByDescending { it.order }
+            val sortedItems = parsedItems
+                .distinctBy { it.id }
+                .sortedByDescending { it.order }
             val newIds = sortedItems.mapTo(HashSet(sortedItems.size)) { it.id }
             val hasNewlyAdded = isLibraryInitialized &&
                     prevLibraryIds.isNotEmpty() &&
@@ -293,9 +295,10 @@ class CatalogRepository(private val context: Context) {
         val cIdsArr = c.optJSONArray("contentIds")
         val cIds = mutableListOf<String>()
         if (cIdsArr != null) {
+            val seenIds = HashSet<String>(cIdsArr.length())
             for (j in 0 until cIdsArr.length()) {
                 val cid = cIdsArr.optString(j, "")
-                if (cid.isNotBlank()) cIds.add(cid)
+                if (cid.isNotBlank() && seenIds.add(cid)) cIds.add(cid)
             }
         }
         return if (title.isNotEmpty()) {
@@ -336,7 +339,7 @@ class CatalogRepository(private val context: Context) {
                 }
             }
         }
-        _collections.value = collList.sortedBy { it.order }
+        _collections.value = collList.distinctBy { it.id }.sortedBy { it.order }
     }
 
     private fun loadCollections() {
@@ -409,7 +412,7 @@ class CatalogRepository(private val context: Context) {
                     )
                 )
             }
-            _reviews.value = rList
+            _reviews.value = rList.distinctBy { it.id }
         } catch (e: Exception) {
             e.printStackTrace()
         }

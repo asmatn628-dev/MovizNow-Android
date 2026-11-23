@@ -53,7 +53,7 @@ fun RecentlyViewedSection(
     if (recentlyViewed.isEmpty()) return
 
     val displayedItems = remember(recentlyViewed, limit) {
-        recentlyViewed.take(limit)
+        recentlyViewed.distinctBy { it.id }.take(limit)
     }
 
     Column(

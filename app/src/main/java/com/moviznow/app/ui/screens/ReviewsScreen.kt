@@ -73,7 +73,7 @@ fun ReviewsScreen(
     }
 
     val filteredReviews = remember(reviews, selectedFilter, userProfile?.uid) {
-        when (selectedFilter) {
+        val list = when (selectedFilter) {
             "all" -> reviews
             "5" -> reviews.filter { it.rating == 5 }
             "4" -> reviews.filter { it.rating == 4 }
@@ -81,6 +81,7 @@ fun ReviewsScreen(
             "mine" -> reviews.filter { it.userId == userProfile?.uid }
             else -> reviews
         }
+        list.distinctBy { it.id }
     }
 
     val amberGold = Color(0xFFF59E0B)
