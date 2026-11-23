@@ -48,8 +48,8 @@ class MovizNowApp : Application(), ImageLoaderFactory {
             try {
                 val options = FirebaseOptions.Builder()
                     .setProjectId("app-moviznow")
-                    .setApplicationId("1:460140141169:android:c906282a0ae274657799d0")
-                    .setApiKey("AIzaSyBogF7pfzJOkkIKu0190KurpQKIgDJ0CAg")
+                    .setApplicationId("1:460140141169:android:b29132a30b125b3c7799d0")
+                    .setApiKey("AIzaSyAZt887DeAPutbFoCYvjn2rYpsErcpjRA8")
                     .setStorageBucket("app-moviznow.firebasestorage.app")
                     .setGcmSenderId("460140141169")
                     .build()
