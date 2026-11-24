@@ -1764,24 +1764,33 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // 30-Hour Offline Sync Warning Overlay
-                        // Only show when the device is ACTUALLY offline, not currently syncing, and last verified sync/check is > 30h old.
-                        val effectiveLastSyncTime = maxOf(lastCatalogSyncTime, lastCatalogCheckTime)
-                        val isOver30HoursStale = remember(effectiveLastSyncTime, isOnline) {
-                            effectiveLastSyncTime > 0L && (System.currentTimeMillis() - effectiveLastSyncTime > 30L * 3600L * 1000L)
+                        // 50-Hour Offline Sync Warning Overlay (checked only after 3 minutes of app being open)
+                        var isOfflineCheckDelayPassed by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) {
+                            kotlinx.coroutines.delay(3L * 60L * 1000L) // 3 minutes delay on app open
+                            isOfflineCheckDelayPassed = true
                         }
-                        var dismiss30hWarning by remember { mutableStateOf(false) }
 
-                        // If the user has internet and data is >30h stale, silently sync in background instead of blocking with an offline error
-                        LaunchedEffect(isOnline, isOver30HoursStale, isUserLoggedIn, isPendingStandardUser) {
-                            if (isOnline && isOver30HoursStale && isUserLoggedIn && !isPendingStandardUser) {
+                        // Only show when 3 minutes have elapsed since app open, the device is ACTUALLY offline,
+                        // not currently syncing, and last verified sync/check is > 50h old.
+                        val effectiveLastSyncTime = maxOf(lastCatalogSyncTime, lastCatalogCheckTime)
+                        val isOver50HoursStale = remember(effectiveLastSyncTime, isOnline, isOfflineCheckDelayPassed) {
+                            isOfflineCheckDelayPassed &&
+                                effectiveLastSyncTime > 0L &&
+                                (System.currentTimeMillis() - effectiveLastSyncTime > 50L * 3600L * 1000L)
+                        }
+                        var dismiss50hWarning by remember { mutableStateOf(false) }
+
+                        // If the user has internet and data is >50h stale after the 3-min check, silently sync in background
+                        LaunchedEffect(isOnline, isOver50HoursStale, isUserLoggedIn, isPendingStandardUser) {
+                            if (isOnline && isOver50HoursStale && isUserLoggedIn && !isPendingStandardUser) {
                                 try {
                                     catalogRepo.checkAndSyncCatalog(force = false)
                                 } catch (_: Exception) {}
                             }
                         }
 
-                        if (!isOnline && isOver30HoursStale && !isCatalogSyncing && !isSyncing && isUserLoggedIn && !dismiss30hWarning && !isPendingStandardUser) {
+                        if (isOfflineCheckDelayPassed && !isOnline && isOver50HoursStale && !isCatalogSyncing && !isSyncing && isUserLoggedIn && !dismiss50hWarning && !isPendingStandardUser) {
                             val lastSyncDateStr = remember(effectiveLastSyncTime) {
                                 val sdf = java.text.SimpleDateFormat("MMM dd, yyyy HH:mm", java.util.Locale.getDefault())
                                 sdf.format(java.util.Date(effectiveLastSyncTime))
@@ -1793,7 +1802,7 @@ class MainActivity : AppCompatActivity() {
                                     coroutineScope.launch {
                                         val res = catalogRepo.checkAndSyncCatalog(force = false)
                                         if (res.isSuccess) {
-                                            dismiss30hWarning = true
+                                            dismiss50hWarning = true
                                         }
                                         Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_SHORT).show()
                                     }

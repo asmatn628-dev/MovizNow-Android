@@ -74,7 +74,7 @@ fun SyncErrorOverlay(
                 )
 
                 Text(
-                    text = "You have been offline for over 30 hours." +
+                    text = "You have been offline for over 50 hours." +
                             if (lastSyncedDate.isNotBlank()) " Data was last synced on $lastSyncedDate." else "",
                     fontSize = 14.sp,
                     color = Color(0xFFA1A1AA),
