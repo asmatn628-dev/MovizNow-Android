@@ -42,6 +42,15 @@ android {
             isMinifyEnabled = !fastTest
             isShrinkResources = !fastTest
             isCrunchPngs = !fastTest
+            val sdkRoot = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: ""
+            val hasNdkInstalled = ! System.getenv("ANDROID_NDK_HOME").isNullOrBlank() ||
+                (sdkRoot.isNotBlank() && file("$sdkRoot/ndk").listFiles()?.isNotEmpty() == true) ||
+                (sdkRoot.isNotBlank() && file("$sdkRoot/ndk-bundle").exists())
+            if (!fastTest && hasNdkInstalled) {
+                ndk {
+                    debugSymbolLevel = "FULL"
+                }
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
