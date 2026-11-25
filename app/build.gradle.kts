@@ -31,14 +31,21 @@ android {
         }
     }
 
+    val fastTest = providers.gradleProperty("fastTest")
+        .map { it.equals("true", ignoreCase = true) }
+        .getOrElse(false)
+
     buildTypes {
         debug {
+            if (fastTest) {
+                applicationIdSuffix = "test"
+            }
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            val fastTest = providers.gradleProperty("fastTest")
-                .map { it.equals("true", ignoreCase = true) }
-                .getOrElse(false)
+            if (fastTest) {
+                applicationIdSuffix = "test"
+            }
             isMinifyEnabled = !fastTest
             isShrinkResources = !fastTest
             isCrunchPngs = !fastTest
