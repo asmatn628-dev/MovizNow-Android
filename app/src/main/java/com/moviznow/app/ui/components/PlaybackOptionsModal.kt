@@ -590,7 +590,7 @@ fun PlaybackOptionsModal(
                         modifier = btnModifier
                             .height(if (isLandscape) primaryBtnHeight else compactBtnHeight)
                             .tvFocusTarget(
-                                label = "Share / Open in Telegram",
+                                label = "Share in Telegram",
                                 category = "BUTTON",
                                 shape = RoundedCornerShape(12.dp),
                                 scaleOnFocus = 1.03f
