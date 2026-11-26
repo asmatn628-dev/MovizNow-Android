@@ -1,0 +1,1928 @@
+import React, { useState, useEffect, forwardRef, useImperativeHandle } from "react";
+import {
+  Content,
+  Genre,
+  Language,
+  Quality,
+  QualityLinks,
+  Season,
+  LinkDef,
+} from "../types";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  modalBackdropAnimation,
+  modalContainerAnimation,
+  modalGpuStyle,
+} from "../utils/modalAnimations";
+import { MessageCircle, Share2, X, Copy } from "lucide-react";
+import ConfirmModal from "./ConfirmModal";
+import Modal from "./Modal";
+import {
+  findTMDBByImdb,
+  searchTMDBByTitle,
+  fetchTMDBDetails,
+  fetchSeriesSeasons,
+  fetchIMDbRating,
+} from "./MediaModal";
+import {
+  formatDateToMonDDYYYY,
+  formatDateToMonthDDYYYY,
+  formatRuntime,
+  isRomanized,
+} from "../utils/contentUtils";
+import { generateTinyUrl } from "../utils/tinyurl";
+import { useModalBehavior } from "../hooks/useModalBehavior";
+import { safeStorage } from "../utils/safeStorage";
+import { useAuth } from "../contexts/AuthContext";
+
+export const isExtractableLink = (url: string) => {
+  if (!url) return false;
+  const l = url.toLowerCase();
+  return (
+    l.includes("hubcloud") ||
+    l.includes("hubcould") ||
+    l.includes("vcloud") ||
+    l.includes("hubdrive") ||
+    l.includes("moviesdrive") ||
+    l.includes("skymovies") ||
+    l.includes("mdrive") ||
+    l.includes("filmygo") ||
+    l.includes("gadgetsyn") ||
+    l.includes("techy") ||
+    l.includes("drivehub") ||
+    l.includes("gdflix") ||
+    l.includes("filepress") ||
+    l.includes("fastdl") ||
+    l.includes("filesdl") ||
+    l.includes("linkmake")
+  );
+};
+
+const EXTRACTION_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+interface CachedDirectLink {
+  url: string;
+  timestamp: number;
+}
+
+const directLinkExtractionCache = new Map<string, CachedDirectLink>();
+
+const getCachedDirectLink = (url: string): string | null => {
+  if (!url) return null;
+  const now = Date.now();
+
+  if (directLinkExtractionCache.has(url)) {
+    const entry = directLinkExtractionCache.get(url)!;
+    if (
+      now - entry.timestamp < EXTRACTION_CACHE_TTL_MS &&
+      entry.url &&
+      !isExtractableLink(entry.url) &&
+      entry.url !== url
+    ) {
+      return entry.url;
+    }
+    directLinkExtractionCache.delete(url);
+  }
+
+  try {
+    const stored =
+      safeStorage.getItem(`direct_link_${url}`) ||
+      sessionStorage.getItem(`direct_link_${url}`);
+    if (stored) {
+      let directUrl = stored;
+      let timestamp = 0;
+      try {
+        const parsed = JSON.parse(stored);
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          parsed.url &&
+          parsed.timestamp
+        ) {
+          directUrl = parsed.url;
+          timestamp = parsed.timestamp;
+        }
+      } catch {
+        // legacy non-JSON cache: treat as expired
+      }
+
+      if (
+        timestamp &&
+        now - timestamp < EXTRACTION_CACHE_TTL_MS &&
+        !isExtractableLink(directUrl) &&
+        directUrl !== url
+      ) {
+        directLinkExtractionCache.set(url, { url: directUrl, timestamp });
+        return directUrl;
+      } else {
+        safeStorage.removeItem(`direct_link_${url}`);
+        sessionStorage.removeItem(`direct_link_${url}`);
+      }
+    }
+  } catch {}
+  return null;
+};
+
+const setCachedDirectLink = (url: string, directUrl: string) => {
+  if (!url || !directUrl || isExtractableLink(directUrl) || directUrl === url)
+    return;
+  const now = Date.now();
+  const entry: CachedDirectLink = { url: directUrl, timestamp: now };
+  directLinkExtractionCache.set(url, entry);
+  try {
+    const payload = JSON.stringify(entry);
+    safeStorage.setItem(`direct_link_${url}`, payload);
+    sessionStorage.setItem(`direct_link_${url}`, payload);
+  } catch {}
+};
+
+const removeCachedDirectLink = (url: string) => {
+  if (!url) return;
+  directLinkExtractionCache.delete(url);
+  try {
+    safeStorage.removeItem(`direct_link_${url}`);
+    sessionStorage.removeItem(`direct_link_${url}`);
+  } catch {}
+};
+
+export const extractDirectLinkFast = async (
+  rawUrl: string,
+  timeoutMs: number = 20000,
+  retries: number = 1
+): Promise<string> => {
+  if (!rawUrl || !isExtractableLink(rawUrl)) return rawUrl;
+  const cached = getCachedDirectLink(rawUrl);
+  if (cached) {
+    return cached;
+  }
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      const res = await fetch("/api/hubcloud/direct-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: rawUrl, force: true }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json();
+        let directUrl = data.url;
+
+        // If data.url is missing, unchanged, or still an extractable link, inspect candidates
+        if (
+          (!directUrl || directUrl === rawUrl || isExtractableLink(directUrl)) &&
+          Array.isArray(data.candidates) &&
+          data.candidates.length > 0
+        ) {
+          const pixelCandidate = data.candidates.find(
+            (c: any) =>
+              c.href &&
+              (c.href.includes("pixeldrain") ||
+                (c.text && c.text.toLowerCase().includes("pixel")))
+          );
+          if (pixelCandidate?.href) {
+            directUrl = pixelCandidate.href;
+          } else {
+            const validCandidate = data.candidates.find(
+              (c: any) =>
+                c.href &&
+                !isExtractableLink(c.href) &&
+                !c.href.toLowerCase().includes("hubcloud")
+            );
+            if (validCandidate?.href) {
+              directUrl = validCandidate.href;
+            }
+          }
+        }
+
+        if (directUrl && directUrl !== rawUrl && !isExtractableLink(directUrl)) {
+          setCachedDirectLink(rawUrl, directUrl);
+          return directUrl;
+        }
+      }
+    } catch (e) {
+      console.warn(
+        `Direct link extraction attempt ${attempt + 1} failed for:`,
+        rawUrl,
+        e
+      );
+    }
+
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  }
+
+  // Extraction failed: NEVER cache failed or unextracted links so subsequent shares can retry
+  removeCachedDirectLink(rawUrl);
+  return rawUrl;
+};
+
+export const parseLinks = (linksStr: string | undefined): QualityLinks => {
+  if (!linksStr) return [];
+  try {
+    const parsed = JSON.parse(linksStr);
+    if (Array.isArray(parsed)) return parsed;
+    if (typeof parsed === "object" && parsed !== null) {
+      return Object.entries(parsed).map(([name, link]: [string, any]) => ({
+        id: Math.random().toString(36).substr(2, 9),
+        name,
+        url: link?.url || "",
+        size: link?.size || "",
+        unit: "MB" as "MB" | "GB",
+      }));
+    }
+  } catch (e) {
+    console.error("Failed to parse links:", e);
+  }
+  return [];
+};
+
+export const getSizeInMB = (sizeStr: string, unit: string) => {
+  if (!sizeStr) return 0;
+  const num = parseFloat(sizeStr.replace(/,/g, "")) || 0;
+  const u = (unit || "").toUpperCase();
+  if (u.includes("GB")) return num * 1000;
+  if (u.includes("TB")) return num * 1000 * 1000;
+  return num;
+};
+
+export const getCountryDemonym = (countryStr?: string) => {
+  const c = String(countryStr || "").toLowerCase();
+  if (c.includes("united states") || c === "us" || c === "usa")
+    return "American";
+  if (c.includes("korea") || c === "kr" || c === "south korea")
+    return "Korean";
+  if (c.includes("united kingdom") || c === "uk" || c === "great britain")
+    return "British";
+  if (c.includes("japan") || c === "jp") return "Japanese";
+  if (c.includes("china") || c === "cn") return "Chinese";
+  if (c.includes("france") || c === "fr") return "French";
+  if (c.includes("germany") || c === "de") return "German";
+  if (c.includes("spain") || c === "es") return "Spanish";
+  if (c.includes("italy") || c === "it") return "Italian";
+  if (c.includes("canada") || c === "ca") return "Canadian";
+  if (c.includes("australia") || c === "au") return "Australian";
+  if (c.includes("turkey") || c === "tr") return "Turkish";
+  if (c.includes("thailand") || c === "th") return "Thai";
+  if (c.includes("mexico") || c === "mx") return "Mexican";
+  if (c.includes("brazil") || c === "br") return "Brazilian";
+
+  // Fallback: capitalize each word
+  return (countryStr || "")
+    .split(" ")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+};
+
+export interface ContentShareModalHandle {
+  handleShare: (
+    content: Content,
+    mode?: "standard" | "whatsapp"
+  ) => Promise<void>;
+  loadingShareId: string | null;
+  loadingWhatsappShareId: string | null;
+}
+
+export interface ContentShareModalProps {
+  source?: "movies_details" | "content_management";
+  userPhone?: string;
+  genres: Genre[];
+  languages: Language[];
+  qualities: Quality[];
+  settings?: any;
+  setAlertConfig?: (config: {
+    isOpen: boolean;
+    title: string;
+    message: string;
+  }) => void;
+  triggerAlert?: (
+    title: string,
+    message: string,
+    type?: "success" | "error" | "info"
+  ) => void;
+  onLoadingChange?: (
+    loadingShareId: string | null,
+    loadingWhatsappShareId: string | null
+  ) => void;
+}
+
+export const ContentShareModal = forwardRef<
+  ContentShareModalHandle,
+  ContentShareModalProps
+>(
+  (
+    {
+      source = "content_management",
+      userPhone,
+      genres,
+      languages,
+      qualities,
+      settings,
+      setAlertConfig,
+      triggerAlert,
+      onLoadingChange,
+    },
+    ref
+  ) => {
+    const authContext = useAuth();
+    const profile = authContext?.profile;
+    const user = authContext?.user;
+
+    const getRawPhoneNumber = (): string => {
+      if (source === "movies_details") {
+        const rawUserPhone =
+          userPhone ||
+          profile?.phone ||
+          user?.phoneNumber ||
+          (profile as any)?.whatsapp ||
+          (profile as any)?.whatsappNumber;
+        if (
+          rawUserPhone &&
+          typeof rawUserPhone === "string" &&
+          rawUserPhone.trim() !== ""
+        ) {
+          return rawUserPhone.trim();
+        }
+      }
+      return settings?.supportNumber || "3416286423";
+    };
+
+    const getFormattedWhatsAppNumber = (): string => {
+      const raw = getRawPhoneNumber();
+      if (!raw) return "03416286423";
+      let sn = raw.trim();
+      if (sn.startsWith("+92")) sn = "0" + sn.substring(3);
+      else if (sn.startsWith("+")) sn = sn.substring(1);
+      else if (sn.startsWith("92")) sn = "0" + sn.substring(2);
+      else if (!sn.startsWith("0")) sn = "0" + sn;
+      return sn;
+    };
+
+    const getTinyUrlAliasPrefix = (): string => {
+      const raw = getRawPhoneNumber();
+      const digits = raw.replace(/\D/g, "");
+      if (digits.length >= 10 && digits.startsWith("923")) {
+        return digits.substring(2);
+      }
+      if (digits.length >= 11 && digits.startsWith("03")) {
+        return digits.substring(1);
+      }
+      return digits || "3416286423";
+    };
+
+    const [loadingShareId, setLoadingShareId] = useState<string | null>(null);
+    const [loadingWhatsappShareId, setLoadingWhatsappShareId] = useState<
+      string | null
+    >(null);
+
+    const [shareSeasonModal, setShareSeasonModal] = useState<{
+      isOpen: boolean;
+      content: Content | null;
+      seasons: Season[];
+      mode: "standard" | "whatsapp";
+    }>({ isOpen: false, content: null, seasons: [], mode: "standard" });
+    const [selectedShareSeasons, setSelectedShareSeasons] = useState<number[]>(
+      []
+    );
+
+    const [shareResultModal, setShareResultModal] = useState<{
+      isOpen: boolean;
+      text: string;
+      title: string;
+    }>({ isOpen: false, text: "", title: "" });
+
+    const [shareAnywayConfig, setShareAnywayConfig] = useState<{
+      isOpen: boolean;
+      content: Content | null;
+      mode: "standard" | "whatsapp";
+    }>({ isOpen: false, content: null, mode: "standard" });
+
+    useModalBehavior(shareSeasonModal.isOpen, () =>
+      setShareSeasonModal((prev) => ({ ...prev, isOpen: false }))
+    );
+    useModalBehavior(shareResultModal.isOpen, () =>
+      setShareResultModal((prev) => ({ ...prev, isOpen: false }))
+    );
+    useModalBehavior(shareAnywayConfig.isOpen, () =>
+      setShareAnywayConfig((prev) => ({
+        ...prev,
+        isOpen: false,
+        content: null,
+      }))
+    );
+
+    useEffect(() => {
+      onLoadingChange?.(loadingShareId, loadingWhatsappShareId);
+    }, [loadingShareId, loadingWhatsappShareId, onLoadingChange]);
+
+    const showAlert = (
+      title: string,
+      message: string,
+      type: "success" | "error" | "info" = "info"
+    ) => {
+      if (setAlertConfig) {
+        setAlertConfig({ isOpen: true, title, message });
+      } else if (triggerAlert) {
+        triggerAlert(title, message, type);
+      }
+    };
+
+    const processLinkFast = async (link: LinkDef): Promise<LinkDef> => {
+      if (!link.url) return link;
+      if (link.url && link.url.toLowerCase().includes("<html")) {
+        return { ...link, url: "", tinyUrl: "" };
+      }
+      let extractedUrl = await extractDirectLinkFast(link.url);
+
+      // If still extractable (hubcloud, etc. unextracted), do not generate tinyUrl or cache
+      if (isExtractableLink(extractedUrl)) {
+        return { ...link, url: extractedUrl };
+      }
+
+      if (
+        extractedUrl.includes("pixeldrain.com") ||
+        extractedUrl.includes("pixeldrain.dev") ||
+        extractedUrl.includes("pixeldrain.net") ||
+        extractedUrl.includes("pixel.drain") ||
+        extractedUrl.includes("pixeldra.in")
+      ) {
+        return { ...link, url: extractedUrl, tinyUrl: "" };
+      }
+      let prevTinyUrl = link.tinyUrl;
+      const isBadTinyUrl =
+        prevTinyUrl &&
+        typeof prevTinyUrl === "string" &&
+        (prevTinyUrl.toLowerCase().includes("<html") ||
+          isExtractableLink(prevTinyUrl));
+
+      if (extractedUrl.length > 100) {
+        if (!prevTinyUrl || isBadTinyUrl) {
+          const tinyUrl = await generateTinyUrl(
+            extractedUrl,
+            true,
+            getTinyUrlAliasPrefix()
+          );
+          if (
+            tinyUrl &&
+            tinyUrl !== extractedUrl &&
+            !tinyUrl.toLowerCase().includes("<html")
+          ) {
+            return { ...link, url: extractedUrl, tinyUrl };
+          } else if (isBadTinyUrl) {
+            return { ...link, url: extractedUrl, tinyUrl: "" };
+          }
+        }
+        return { ...link, url: extractedUrl, tinyUrl: prevTinyUrl };
+      } else {
+        return { ...link, url: extractedUrl, tinyUrl: "" };
+      }
+    };
+
+    const executeWhatsappShare = async (
+      content: Content,
+      selectedSeasonNumbers?: number[],
+      isPreprocessed: boolean = false
+    ) => {
+      setLoadingWhatsappShareId(content.id);
+      let text = "";
+      try {
+        let origin = "";
+        const countryRaw = (content.country || "").toUpperCase();
+        const contentLangs = languages
+          .filter((l) => content.languageIds?.includes(l.id))
+          .map((l) => l.name);
+
+        if (countryRaw.includes("INDIA") || countryRaw === "IN") {
+          if (contentLangs.length >= 2) {
+            origin = contentLangs[1];
+          } else if (contentLangs.length === 1) {
+            origin = contentLangs[0];
+          } else {
+            origin = "Indian";
+          }
+        } else if (countryRaw) {
+          origin = getCountryDemonym(content.country);
+        }
+
+        const contentGenres = genres
+          .filter((g) => content.genreIds?.includes(g.id))
+          .map((g) => g.name)
+          .join(", ");
+
+        if (!origin && (!contentLangs || contentLangs.length === 0)) {
+          showAlert(
+            "Missing Data",
+            "Country or Language is required for WhatsApp sharing. Please update the content or use Master Fetch.",
+            "error"
+          );
+          setLoadingWhatsappShareId(null);
+          return;
+        }
+
+        let typeStr = "";
+        if (content.type === "movie") {
+          typeStr = "Movie";
+        } else {
+          if (selectedSeasonNumbers && selectedSeasonNumbers.length > 0) {
+            const sorted = [...selectedSeasonNumbers].sort((a, b) => a - b);
+            if (sorted.length === 1) {
+              typeStr = `Season ${sorted[0]}`;
+            } else if (sorted.length === 2) {
+              typeStr = `Season ${sorted[0]},${sorted[1]}`;
+            } else {
+              typeStr = `Season ${sorted[0]}-${sorted[sorted.length - 1]}`;
+            }
+          } else {
+            typeStr = "Series";
+          }
+        }
+
+        const parts = [origin, contentGenres, typeStr].filter(Boolean);
+        const partsStr = parts.join(" ");
+        const displaySecondTitle =
+          content.secondTitle &&
+          content.secondTitle.toLowerCase() !== content.title.toLowerCase() &&
+          isRomanized(content.secondTitle)
+            ? ` – ${content.secondTitle}`
+            : "";
+        text = `*${content.title}${displaySecondTitle} ${content.year || ""}*\n${partsStr}`;
+
+        if (content.type === "movie" && content.movieLinks) {
+          let links: QualityLinks = parseLinks(content.movieLinks);
+          const hasUnextracted = links.some(
+            (l) => l?.url && isExtractableLink(l.url)
+          );
+          if (!isPreprocessed || hasUnextracted) {
+            links = await Promise.all(links.map(processLinkFast));
+          }
+
+          const sortedLinks = [...links]
+            .filter((l) => l && l.url)
+            .sort((a, b) => {
+              const pA = (l: LinkDef) => {
+                const lName = (l.name || "").toLowerCase();
+                const lUrl = (l.url || "").toLowerCase();
+                if (
+                  lName.includes("pixeldrain") ||
+                  lUrl.includes("pixeldrain")
+                )
+                  return 1;
+                if (
+                  lName.includes("fsl") ||
+                  lUrl.includes("fsl") ||
+                  lName.includes("server 2") ||
+                  lName.includes("server2")
+                )
+                  return 2;
+                return 3;
+              };
+              const pDiff = pA(a) - pA(b);
+              if (pDiff !== 0) return pDiff;
+              return getSizeInMB(a.size, a.unit) - getSizeInMB(b.size, b.unit);
+            });
+
+          if (sortedLinks.length > 0) {
+            text += `\n\n📥 *Download Links:*\n`;
+            sortedLinks.forEach((l) => {
+              const finalUrl = l.tinyUrl || l.url;
+              if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+                text += `▪️ ${l.name} (${l.size}${l.unit})\n${finalUrl}\n`;
+              }
+            });
+          }
+        } else if (content.type === "series" && content.seasons) {
+          const parsedSeasons: Season[] = Array.isArray(content.seasons)
+            ? content.seasons
+            : JSON.parse(content.seasons || "[]");
+          const seasonsToShare = selectedSeasonNumbers
+            ? parsedSeasons.filter((s) =>
+                selectedSeasonNumbers.includes(s.seasonNumber)
+              )
+            : parsedSeasons;
+
+          const hasUnextracted = seasonsToShare.some((s) => {
+            const z = parseLinks(JSON.stringify(s.zipLinks || []));
+            const m = parseLinks(JSON.stringify(s.mkvLinks || []));
+            const ep = (s.episodes || []).flatMap((e: any) =>
+              parseLinks(JSON.stringify(e.links || []))
+            );
+            return (
+              z.some((l) => l?.url && isExtractableLink(l.url)) ||
+              m.some((l) => l?.url && isExtractableLink(l.url)) ||
+              ep.some((l) => l?.url && isExtractableLink(l.url))
+            );
+          });
+
+          if (!isPreprocessed || hasUnextracted) {
+            for (let s = 0; s < seasonsToShare.length; s++) {
+              const season = seasonsToShare[s];
+              const zLinks = parseLinks(JSON.stringify(season.zipLinks || []));
+              if (zLinks.length > 0) {
+                season.zipLinks = await Promise.all(
+                  zLinks.map(processLinkFast)
+                );
+              }
+              const mLinks = parseLinks(JSON.stringify(season.mkvLinks || []));
+              if (mLinks.length > 0) {
+                season.mkvLinks = await Promise.all(
+                  mLinks.map(processLinkFast)
+                );
+              }
+              if (season.episodes && Array.isArray(season.episodes)) {
+                for (let e = 0; e < season.episodes.length; e++) {
+                  const ep = season.episodes[e];
+                  const epLinks = parseLinks(JSON.stringify(ep.links || []));
+                  if (epLinks.length > 0) {
+                    ep.links = await Promise.all(epLinks.map(processLinkFast));
+                  }
+                }
+              }
+            }
+          }
+
+          seasonsToShare.forEach((season) => {
+            text += `\n\n📺 *Season ${season.seasonNumber}${season.year ? ` (${season.year})` : content.year ? ` (${content.year})` : ""}*\n`;
+            const zipLinks = parseLinks(
+              JSON.stringify(season.zipLinks || [])
+            ).filter((l) => l && l.url);
+            const mkvLinks = parseLinks(
+              JSON.stringify(season.mkvLinks || [])
+            ).filter((l) => l && l.url);
+
+            if (zipLinks.length > 0) {
+              text += `📦 *Full Season ZIP:*\n`;
+              zipLinks.forEach((link) => {
+                const finalUrl = link.tinyUrl || link.url;
+                if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+                  text += `  ▪️ ${link.name} (${link.size}${link.unit})\n  ${finalUrl}\n`;
+                }
+              });
+            }
+            if (mkvLinks.length > 0) {
+              text += `\n🎞️ *Full Season MKV:*\n`;
+              mkvLinks.forEach((link) => {
+                const finalUrl = link.tinyUrl || link.url;
+                if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+                  text += `  ▪️ ${link.name} (${link.size}${link.unit})\n  ${finalUrl}\n`;
+                }
+              });
+            }
+            if (season.episodes && season.episodes.length > 0) {
+              const episodesList = season.episodes;
+              const validAirDates = episodesList
+                .map((ep: any) => ep.airDate)
+                .filter((d: string) => Boolean(d && d.trim()));
+              const uniqueAirDates = [...new Set(validAirDates)];
+              const areAirDatesDifferent = uniqueAirDates.length > 1;
+
+              const availableEpisodes = episodesList.filter((ep: any) => {
+                const epLinks = parseLinks(
+                  JSON.stringify(ep.links || [])
+                ).filter((l: any) => l && l.url);
+                return !ep.isUpcoming && epLinks.length > 0;
+              });
+              const allEpLinks = availableEpisodes.flatMap((ep) =>
+                parseLinks(JSON.stringify(ep.links || [])).filter(
+                  (l) => l && l.url
+                )
+              );
+              const uniqueQualities = [
+                ...new Set(allEpLinks.map((l) => l.name).filter(Boolean)),
+              ];
+              const hasUniformQuality =
+                uniqueQualities.length === 1 &&
+                availableEpisodes.length > 0 &&
+                availableEpisodes.every(
+                  (ep) =>
+                    parseLinks(JSON.stringify(ep.links || [])).filter(
+                      (l) => l && l.url
+                    ).length === 1
+                );
+
+              if (availableEpisodes.length > 0) {
+                if (hasUniformQuality) {
+                  text += `\n🎬 *Episodes (${uniqueQualities[0]}):*\n`;
+                  availableEpisodes.forEach((ep) => {
+                    const epLinks = parseLinks(
+                      JSON.stringify(ep.links || [])
+                    ).filter((l) => l && l.url);
+                    const link = epLinks[0];
+                    const rawDate = ep.airDate;
+                    const airDateStr = rawDate
+                      ? formatDateToMonDDYYYY(rawDate)
+                      : "";
+                    const datePart =
+                      areAirDatesDifferent && airDateStr
+                        ? ` [${airDateStr}]`
+                        : "";
+
+                    if (link) {
+                      const finalUrl = link.tinyUrl || link.url;
+                      if (
+                        finalUrl &&
+                        !finalUrl.toLowerCase().includes("<html")
+                      ) {
+                        text += `E${ep.episodeNumber}: ${ep.title}${ep.duration ? ` (${ep.duration})` : ""}${datePart} (${link.size}${link.unit})\n${finalUrl}\n`;
+                      }
+                    }
+                  });
+                } else {
+                  text += `\n🎬 *Episodes:*\n`;
+                  availableEpisodes.forEach((ep) => {
+                    const epLinks = parseLinks(
+                      JSON.stringify(ep.links || [])
+                    ).filter((l) => l && l.url);
+                    const rawDate = ep.airDate;
+                    const airDateStr = rawDate
+                      ? formatDateToMonDDYYYY(rawDate)
+                      : "";
+                    const datePart =
+                      areAirDatesDifferent && airDateStr
+                        ? ` [${airDateStr}]`
+                        : "";
+                    text += `E${ep.episodeNumber}: ${ep.title}${ep.duration ? ` (${ep.duration})` : ""}${datePart}\n`;
+                    epLinks.forEach((link) => {
+                      const finalUrl = link.tinyUrl || link.url;
+                      if (
+                        finalUrl &&
+                        !finalUrl.toLowerCase().includes("<html")
+                      ) {
+                        text += `- ${link.name} (${link.size}${link.unit})\n${finalUrl}\n`;
+                      }
+                    });
+                  });
+                }
+              }
+
+              const upcomingEpisodes = episodesList.filter((ep: any) => {
+                const epLinks = parseLinks(
+                  JSON.stringify(ep.links || [])
+                ).filter((l: any) => l && l.url);
+                return ep.isUpcoming || epLinks.length === 0;
+              });
+
+              if (upcomingEpisodes.length > 0) {
+                text += `\n🗓️ *Upcoming Schedule:*\n`;
+                upcomingEpisodes.forEach((ep) => {
+                  const rawDate = ep.airDate;
+                  const airDateStr = rawDate
+                    ? formatDateToMonDDYYYY(rawDate)
+                    : "";
+                  const durStr = ep.duration ? ` (${ep.duration})` : "";
+                  if (airDateStr) {
+                    text += `▫️ ⏳ E${ep.episodeNumber}: ${ep.title}${durStr} — ${airDateStr}\n`;
+                  } else {
+                    text += `▫️ ⏳ E${ep.episodeNumber}: ${ep.title}${durStr} — Coming Soon\n`;
+                  }
+                });
+              }
+            }
+          });
+        }
+
+        text += `\n\n🍿 Enjoy watching on ${settings?.headerText || "MovizNow"}!\n`;
+        text += `🔗 Watch here: MovizNow.com/${content.id}\n`;
+        let sn = getFormattedWhatsAppNumber();
+        text += `📞 WhatsApp: ${sn}`;
+        text = text
+          .replace(
+            /https?:\/\/(?:www\.)?moviznow\.com\/([a-zA-Z0-9_-]+)/gi,
+            "MovizNow.com/$1"
+          )
+          .trim();
+
+        let files: File[] = [];
+        if (content.posterUrl) {
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 2000);
+            const response = await fetch(content.posterUrl, {
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (response.ok) {
+              const blob = await response.blob();
+              const file = new File([blob], "poster.jpg", {
+                type: blob.type || "image/jpeg",
+              });
+              files = [file];
+            }
+          } catch (e) {
+            try {
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 2000);
+              const proxyResponse = await fetch(
+                `/api/image-proxy?url=${encodeURIComponent(content.posterUrl)}`,
+                { signal: controller.signal }
+              );
+              clearTimeout(timeoutId);
+              if (proxyResponse.ok) {
+                const blob = await proxyResponse.blob();
+                const file = new File([blob], "poster.jpg", {
+                  type: blob.type || "image/jpeg",
+                });
+                files = [file];
+              }
+            } catch (proxyError) {}
+          }
+        }
+
+        const shareData: any = {
+          title: content.title,
+          text: text,
+        };
+
+        if (
+          files.length > 0 &&
+          navigator.canShare &&
+          navigator.canShare({ files })
+        ) {
+          shareData.files = files;
+        }
+
+        if (navigator.share) {
+          await navigator.share(shareData);
+        } else {
+          await navigator.clipboard.writeText(text);
+          showAlert(
+            "Success",
+            "WhatsApp share content copied to clipboard!",
+            "success"
+          );
+        }
+      } catch (err: any) {
+        if (err.name !== "AbortError") {
+          try {
+            const fallbackText = text;
+            await navigator.clipboard.writeText(fallbackText);
+            showAlert(
+              "Notice",
+              "Sharing failed directly, but content was copied to clipboard.",
+              "info"
+            );
+          } catch (e) {
+            setShareResultModal({
+              isOpen: true,
+              title: "Share to WhatsApp",
+              text: text,
+            });
+          }
+        }
+      } finally {
+        setLoadingWhatsappShareId(null);
+      }
+    };
+
+    const formatRuntimeForShare = (runtimeStr?: string) => {
+      return formatRuntime(runtimeStr);
+    };
+
+    const formatReleaseDateForShare = (dateStr?: string) => {
+      return formatDateToMonthDDYYYY(dateStr);
+    };
+
+    const executeShare = async (
+      content: Content,
+      selectedSeasonNumbers?: number[],
+      isPreprocessed: boolean = false
+    ) => {
+      setLoadingShareId(content.id);
+      const displaySecondTitle =
+        content.secondTitle &&
+        content.secondTitle.toLowerCase() !== content.title.toLowerCase() &&
+        isRomanized(content.secondTitle)
+          ? ` – ${content.secondTitle}`
+          : "";
+      let text = `🎬 *${content.title}${displaySecondTitle}${content.year ? ` (${content.year})` : ""}*\n\n`;
+
+      const contentGenres = genres
+        .filter((g) => content.genreIds?.includes(g.id))
+        .map((g) => g.name)
+        .join(", ");
+      if (contentGenres) text += `🎭 Genres: ${contentGenres}\n`;
+
+      const contentLangs = languages
+        .filter((l) => content.languageIds?.includes(l.id))
+        .map((l) => l.name)
+        .join(", ");
+      if (contentLangs) text += `🗣️ Languages: ${contentLangs}\n`;
+
+      const contentQuality = qualities.find(
+        (q) => q.id === content.qualityId
+      )?.name;
+      if (contentQuality) text += `🖨️ Print Quality: ${contentQuality}\n`;
+
+      if (content.runtime)
+        text += `⏱️ Runtime: ${formatRuntimeForShare(content.runtime)}\n`;
+      if (content.releaseDate)
+        text += `📅 Release: ${formatReleaseDateForShare(content.releaseDate)}\n`;
+      if (content.subtitles) text += `📝 Subtitles: Available\n`;
+
+      let processedSampleUrl = content.sampleUrl;
+
+      if (processedSampleUrl && isExtractableLink(processedSampleUrl)) {
+        processedSampleUrl = await extractDirectLinkFast(processedSampleUrl);
+      }
+
+      if (processedSampleUrl) {
+        if (
+          processedSampleUrl.length > 100 &&
+          !processedSampleUrl.includes("pixeldrain.com") &&
+          !processedSampleUrl.includes("pixeldrain.dev") &&
+          !processedSampleUrl.includes("pixeldrain.net") &&
+          !processedSampleUrl.includes("t.me")
+        ) {
+          const tinyUrl = await generateTinyUrl(
+            processedSampleUrl,
+            true,
+            getTinyUrlAliasPrefix()
+          );
+          if (tinyUrl && !tinyUrl.toLowerCase().includes("<html")) {
+            processedSampleUrl = tinyUrl;
+          }
+        }
+        text += "📽️ Sample: " + processedSampleUrl + String.fromCharCode(10);
+      }
+      text += `\n`;
+
+      let updatedContent = { ...content };
+
+      const getLinkPriority = (l: LinkDef) => {
+        const lName = (l.name || "").toLowerCase();
+        const lUrl = (l.url || "").toLowerCase();
+        if (lName.includes("pixeldrain") || lUrl.includes("pixeldrain"))
+          return 1;
+        if (
+          lName.includes("fsl") ||
+          lUrl.includes("fsl") ||
+          lName.includes("server 2") ||
+          lName.includes("server2")
+        )
+          return 2;
+        return 3;
+      };
+
+      if (updatedContent.type === "movie" && updatedContent.movieLinks) {
+        let links: QualityLinks = parseLinks(updatedContent.movieLinks);
+
+        const hasUnextracted = links.some(
+          (l) => l?.url && isExtractableLink(l.url)
+        );
+        if (!isPreprocessed || hasUnextracted) {
+          const processedLinks = await Promise.all(links.map(processLinkFast));
+          links = processedLinks;
+        }
+
+        const sortedLinks = [...links].sort((a, b) => {
+          const pA = getLinkPriority(a);
+          const pB = getLinkPriority(b);
+          if (pA !== pB) return pA - pB;
+          return getSizeInMB(a.size, a.unit) - getSizeInMB(b.size, b.unit);
+        });
+
+        const zipLinks = sortedLinks.filter((l) =>
+          (l?.name || "").toLowerCase().includes("zip")
+        );
+        const mkvLinks = sortedLinks.filter((l) =>
+          (l?.name || "").toLowerCase().includes("mkv")
+        );
+        const otherLinks = sortedLinks.filter(
+          (l) =>
+            !(l?.name || "").toLowerCase().includes("zip") &&
+            !(l?.name || "").toLowerCase().includes("mkv")
+        );
+
+        if (
+          zipLinks.length > 0 ||
+          mkvLinks.length > 0 ||
+          otherLinks.length > 0
+        ) {
+          text += `📥 *Download Links:*\n`;
+        }
+
+        if (zipLinks.length > 0) {
+          text += `\n📦 *ZIP Files:*\n`;
+          zipLinks.forEach((l) => {
+            const finalUrl = l.tinyUrl || l.url;
+            if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+              text += `▪️ ${l.name} (${l.size}${l.unit})\n${finalUrl}\n`;
+            }
+          });
+        }
+        if (mkvLinks.length > 0) {
+          text += `\n🎞️ *MKV Files:*\n`;
+          mkvLinks.forEach((l) => {
+            const finalUrl = l.tinyUrl || l.url;
+            if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+              text += `▪️ ${l.name} (${l.size}${l.unit})\n${finalUrl}\n`;
+            }
+          });
+        }
+        if (otherLinks.length > 0) {
+          if (zipLinks.length > 0 || mkvLinks.length > 0)
+            text += `\n📄 *Other Files:*\n`;
+          otherLinks.forEach((l) => {
+            const finalUrl = l.tinyUrl || l.url;
+            if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+              text += `▪️ ${l.name} (${l.size}${l.unit})\n${finalUrl}\n`;
+            }
+          });
+        }
+      } else if (updatedContent.type === "series" && updatedContent.seasons) {
+        const parsedSeasons: Season[] = Array.isArray(updatedContent.seasons)
+          ? updatedContent.seasons
+          : JSON.parse(updatedContent.seasons || "[]");
+        const seasonsToShare = selectedSeasonNumbers
+          ? parsedSeasons.filter((s) =>
+              selectedSeasonNumbers.includes(s.seasonNumber)
+            )
+          : parsedSeasons;
+
+        const hasUnextracted = seasonsToShare.some((s) => {
+          const z = parseLinks(JSON.stringify(s.zipLinks || []));
+          const m = parseLinks(JSON.stringify(s.mkvLinks || []));
+          const ep = (s.episodes || []).flatMap((e: any) =>
+            parseLinks(JSON.stringify(e.links || []))
+          );
+          return (
+            z.some((l) => l?.url && isExtractableLink(l.url)) ||
+            m.some((l) => l?.url && isExtractableLink(l.url)) ||
+            ep.some((l) => l?.url && isExtractableLink(l.url))
+          );
+        });
+
+        if (!isPreprocessed || hasUnextracted) {
+          const linkPromises: Promise<void>[] = [];
+
+          for (let s = 0; s < seasonsToShare.length; s++) {
+            const season = seasonsToShare[s];
+
+            const zipLinks = parseLinks(JSON.stringify(season.zipLinks || []));
+            if (zipLinks.length > 0) {
+              linkPromises.push(
+                (async () => {
+                  const processed = await Promise.all(
+                    zipLinks.map(processLinkFast)
+                  );
+                  season.zipLinks = processed;
+                })()
+              );
+            }
+            const mkvLinks = parseLinks(JSON.stringify(season.mkvLinks || []));
+            if (mkvLinks.length > 0) {
+              linkPromises.push(
+                (async () => {
+                  const processed = await Promise.all(
+                    mkvLinks.map(processLinkFast)
+                  );
+                  season.mkvLinks = processed;
+                })()
+              );
+            }
+            if (season.episodes && Array.isArray(season.episodes)) {
+              for (let e = 0; e < season.episodes.length; e++) {
+                const ep = season.episodes[e];
+                const epLinks = parseLinks(JSON.stringify(ep.links || []));
+                if (epLinks.length > 0) {
+                  linkPromises.push(
+                    (async () => {
+                      const processed = await Promise.all(
+                        epLinks.map(processLinkFast)
+                      );
+                      ep.links = processed;
+                    })()
+                  );
+                }
+              }
+            }
+          }
+
+          await Promise.all(linkPromises);
+        }
+
+        seasonsToShare.forEach((season, seasonIdx) => {
+          text += `${seasonIdx > 0 ? "\n" : ""}📺 *Season ${season.seasonNumber}${season.year ? ` (${season.year})` : updatedContent.year ? ` (${updatedContent.year})` : ""}*\n`;
+          const zipLinks = parseLinks(JSON.stringify(season.zipLinks))
+            .filter((l) => l && l.url)
+            .sort((a, b) => {
+              const pA = getLinkPriority(a);
+              const pB = getLinkPriority(b);
+              if (pA !== pB) return pA - pB;
+              return getSizeInMB(a.size, a.unit) - getSizeInMB(b.size, b.unit);
+            });
+          const mkvLinks = parseLinks(JSON.stringify(season.mkvLinks || []))
+            .filter((l) => l && l.url)
+            .sort((a, b) => {
+              const pA = getLinkPriority(a);
+              const pB = getLinkPriority(b);
+              if (pA !== pB) return pA - pB;
+              return getSizeInMB(a.size, a.unit) - getSizeInMB(b.size, b.unit);
+            });
+
+          if (zipLinks.length > 0) {
+            text += `📦 *Full Season ZIP:*\n`;
+            zipLinks.forEach((link) => {
+              const finalUrl = link.tinyUrl || link.url;
+              if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+                text += `  ▪️ ${link.name} (${link.size}${link.unit})\n  ${finalUrl}\n`;
+              }
+            });
+          }
+          if (mkvLinks.length > 0) {
+            text += `\n🎞️ *Full Season MKV:*\n`;
+            mkvLinks.forEach((link) => {
+              const finalUrl = link.tinyUrl || link.url;
+              if (finalUrl && !finalUrl.toLowerCase().includes("<html")) {
+                text += `  ▪️ ${link.name} (${link.size}${link.unit})\n  ${finalUrl}\n`;
+              }
+            });
+          }
+          if (season.episodes && season.episodes.length > 0) {
+            const episodesList = season.episodes;
+            const validAirDates = episodesList
+              .map((ep: any) => ep.airDate)
+              .filter((d: string) => Boolean(d && d.trim()));
+            const uniqueAirDates = [...new Set(validAirDates)];
+            const areAirDatesDifferent = uniqueAirDates.length > 1;
+
+            const availableEpisodes = episodesList.filter((ep: any) => {
+              const epLinks = parseLinks(
+                JSON.stringify(ep.links || [])
+              ).filter((l: any) => l && l.url);
+              return !ep.isUpcoming && epLinks.length > 0;
+            });
+            const allEpLinks = availableEpisodes.flatMap((ep) =>
+              parseLinks(JSON.stringify(ep.links)).filter((l) => l && l.url)
+            );
+            const uniqueQualities = [
+              ...new Set(allEpLinks.map((l) => l.name).filter(Boolean)),
+            ];
+            const hasUniformQuality =
+              uniqueQualities.length === 1 &&
+              availableEpisodes.length > 0 &&
+              availableEpisodes.every(
+                (ep) =>
+                  parseLinks(JSON.stringify(ep.links)).filter((l) => l && l.url)
+                    .length === 1
+              );
+
+            if (availableEpisodes.length > 0) {
+              if (hasUniformQuality) {
+                text += `\n🎬 *Episodes (${uniqueQualities[0]}):*\n`;
+                availableEpisodes.forEach((ep) => {
+                  const epLinks = parseLinks(
+                    JSON.stringify(ep.links)
+                  ).filter((l) => l && l.url);
+                  const link = epLinks[0];
+                  const rawDate = ep.airDate;
+                  const airDateStr = rawDate
+                    ? formatDateToMonDDYYYY(rawDate)
+                    : "";
+                  const datePart =
+                    areAirDatesDifferent && airDateStr
+                      ? ` [${airDateStr}]`
+                      : "";
+
+                  if (link) {
+                    const finalUrl = link.tinyUrl || link.url;
+                    if (
+                      finalUrl &&
+                      !finalUrl.toLowerCase().includes("<html")
+                    ) {
+                      text += `E${ep.episodeNumber}: ${ep.title}${ep.duration ? ` (${ep.duration})` : ""}${datePart} (${link.size}${link.unit})\n${finalUrl}\n`;
+                    }
+                  }
+                });
+              } else {
+                text += `\n🎬 *Episodes:*\n`;
+                availableEpisodes.forEach((ep) => {
+                  const epLinks = parseLinks(
+                    JSON.stringify(ep.links)
+                  ).filter((l) => l && l.url);
+                  const rawDate = ep.airDate;
+                  const airDateStr = rawDate
+                    ? formatDateToMonDDYYYY(rawDate)
+                    : "";
+                  const datePart =
+                    areAirDatesDifferent && airDateStr
+                      ? ` [${airDateStr}]`
+                      : "";
+                  text += `E${ep.episodeNumber}: ${ep.title}${ep.duration ? ` (${ep.duration})` : ""}${datePart}\n`;
+                  epLinks
+                    .sort((a, b) => {
+                      const pA = getLinkPriority(a);
+                      const pB = getLinkPriority(b);
+                      if (pA !== pB) return pA - pB;
+                      return (
+                        getSizeInMB(a.size, a.unit) -
+                        getSizeInMB(b.size, b.unit)
+                      );
+                    })
+                    .forEach((link) => {
+                      if (link && link.url) {
+                        const finalUrl = link.tinyUrl || link.url;
+                        if (
+                          finalUrl &&
+                          !finalUrl.toLowerCase().includes("<html")
+                        ) {
+                          text += `- ${link.name} (${link.size}${link.unit})\n${finalUrl}\n`;
+                        }
+                      }
+                    });
+                });
+              }
+            }
+
+            const upcomingEpisodes = episodesList.filter((ep: any) => {
+              const epLinks = parseLinks(
+                JSON.stringify(ep.links || [])
+              ).filter((l: any) => l && l.url);
+              return ep.isUpcoming || epLinks.length === 0;
+            });
+
+            if (upcomingEpisodes.length > 0) {
+              text += `\n🗓️ *Upcoming Schedule:*\n`;
+              upcomingEpisodes.forEach((ep) => {
+                const rawDate = ep.airDate;
+                const airDateStr = rawDate
+                  ? formatDateToMonDDYYYY(rawDate)
+                  : "";
+                const durStr = ep.duration ? ` (${ep.duration})` : "";
+                if (airDateStr) {
+                  text += `▫️ ⏳ E${ep.episodeNumber}: ${ep.title}${durStr} — ${airDateStr}\n`;
+                } else {
+                  text += `▫️ ⏳ E${ep.episodeNumber}: ${ep.title}${durStr} — Coming Soon\n`;
+                }
+              });
+            }
+          }
+        });
+      }
+
+      text += `\n🍿 Enjoy watching on ${settings?.headerText || "MovizNow"}!\n`;
+      text += `🔗 Watch here: MovizNow.com/${updatedContent.id}\n`;
+      let sn = getFormattedWhatsAppNumber();
+      text += `📞 WhatsApp: ${sn}`;
+
+      text = text
+        .replace(
+          /https?:\/\/(?:www\.)?moviznow\.com\/([a-zA-Z0-9_-]+)/gi,
+          "MovizNow.com/$1"
+        )
+        .trim();
+
+      const shareData: any = {
+        title: updatedContent.title,
+        text: text,
+      };
+
+      if (navigator.share) {
+        try {
+          await navigator.share(shareData);
+        } catch (err) {
+          if ((err as Error).name !== "AbortError") {
+            // Fallback to clipboard
+            try {
+              await navigator.clipboard.writeText(text);
+              showAlert(
+                "Success",
+                "Share content copied to clipboard!",
+                "success"
+              );
+            } catch (clipErr) {
+              setShareResultModal({
+                isOpen: true,
+                title: "Share Content",
+                text: text,
+              });
+            }
+          }
+        }
+      } else {
+        // Fallback for browsers without navigator.share
+        try {
+          await navigator.clipboard.writeText(text);
+          showAlert(
+            "Success",
+            "Share content copied to clipboard!",
+            "success"
+          );
+        } catch (clipErr) {
+          setShareResultModal({
+            isOpen: true,
+            title: "Share Content",
+            text: text,
+          });
+        }
+      }
+      setLoadingShareId(null);
+    };
+
+    const handleSharePipeline = async (
+      content: Content,
+      mode: "standard" | "whatsapp" = "standard",
+      selectedSeasonNumbers?: number[]
+    ) => {
+      if (mode === "whatsapp") {
+        setLoadingWhatsappShareId(content.id);
+      } else {
+        setLoadingShareId(content.id);
+      }
+
+      try {
+        const isMissingWhatsappData =
+          mode === "whatsapp" &&
+          (!content.country ||
+            !content.languageIds ||
+            content.languageIds.length === 0);
+        const isMissingData =
+          !content.runtime ||
+          !content.releaseDate ||
+          !content.genreIds ||
+          content.genreIds.length === 0 ||
+          isMissingWhatsappData;
+
+        let tmdbPromise = Promise.resolve(null as any);
+
+        if (isMissingData) {
+          tmdbPromise = (async () => {
+            let tmdbItem = null;
+            let type = content.type;
+
+            if (content.imdbLink) {
+              const match = content.imdbLink.match(/tt\d+/);
+              if (match) {
+                const found = await findTMDBByImdb(match[0], content.type);
+                if (found) {
+                  tmdbItem = found.item;
+                  type = found.type === "tv" ? "series" : "movie";
+                }
+              }
+            }
+
+            if (!tmdbItem) {
+              const results = await searchTMDBByTitle(
+                content.title,
+                content.year?.toString() || "",
+                content.type
+              );
+              if (results && results.length > 0) {
+                tmdbItem = results[0].item;
+                type = results[0].type === "tv" ? "series" : "movie";
+              }
+            }
+
+            if (tmdbItem) {
+              const tmdbType = type === "series" ? "tv" : "movie";
+              const details = await fetchTMDBDetails(tmdbItem.id, tmdbType);
+
+              const promises: Promise<any>[] = [];
+              let imdbPromiseIndex = -1;
+              let seasonsPromiseIndex = -1;
+
+              if (details.external_ids && details.external_ids.imdb_id) {
+                promises.push(fetchIMDbRating(details.external_ids.imdb_id));
+                imdbPromiseIndex = promises.length - 1;
+              }
+
+              let parsedSeasons: Season[] = [];
+              let needsDuration = false;
+              if (type === "series") {
+                try {
+                  parsedSeasons =
+                    typeof content.seasons === "string"
+                      ? JSON.parse(content.seasons || "[]")
+                      : content.seasons || [];
+                  needsDuration = parsedSeasons.some((s) =>
+                    s.episodes?.some((e) => !e.duration || !e.airDate)
+                  );
+                  if (needsDuration) {
+                    promises.push(fetchSeriesSeasons(tmdbItem.id));
+                    seasonsPromiseIndex = promises.length - 1;
+                  }
+                } catch (e) {
+                  console.error("Error parsing seasons for share:", e);
+                }
+              }
+
+              const results = await Promise.all(promises);
+              const imdbRatingData =
+                imdbPromiseIndex !== -1 ? results[imdbPromiseIndex] : null;
+              const fetchedSeasons =
+                seasonsPromiseIndex !== -1 ? results[seasonsPromiseIndex] : null;
+
+              return {
+                details,
+                imdbRatingData,
+                fetchedSeasons,
+                needsDuration,
+                parsedSeasons,
+                type,
+              };
+            }
+            return null;
+          })();
+        }
+
+        const linkPromise = (async () => {
+          let newContent = { ...content };
+
+          if (newContent.sampleUrl && isExtractableLink(newContent.sampleUrl)) {
+            let processedSampleUrl = await extractDirectLinkFast(
+              newContent.sampleUrl
+            );
+            if (
+              processedSampleUrl.length > 100 &&
+              !processedSampleUrl.includes("pixeldrain.com") &&
+              !processedSampleUrl.includes("pixeldrain.dev") &&
+              !processedSampleUrl.includes("pixeldrain.net") &&
+              !processedSampleUrl.includes("t.me")
+            ) {
+              const tinyUrl = await generateTinyUrl(
+                processedSampleUrl,
+                true,
+                getTinyUrlAliasPrefix()
+              );
+              if (tinyUrl && !tinyUrl.toLowerCase().includes("<html"))
+                processedSampleUrl = tinyUrl;
+            }
+            newContent.sampleUrl = processedSampleUrl;
+          }
+
+          if (newContent.type === "movie" && newContent.movieLinks) {
+            const links = parseLinks(newContent.movieLinks);
+            const processedLinks = await Promise.all(
+              links.map(processLinkFast)
+            );
+            newContent.movieLinks = JSON.stringify(processedLinks);
+          } else if (newContent.type === "series" && newContent.seasons) {
+            const parsedSeasons: Season[] = Array.isArray(newContent.seasons)
+              ? newContent.seasons
+              : JSON.parse(newContent.seasons || "[]");
+
+            const linkPromises: Promise<void>[] = [];
+            for (let s = 0; s < parsedSeasons.length; s++) {
+              const season = parsedSeasons[s];
+              if (
+                selectedSeasonNumbers &&
+                !selectedSeasonNumbers.includes(season.seasonNumber)
+              ) {
+                continue;
+              }
+              const zipLinks = parseLinks(
+                JSON.stringify(season.zipLinks || [])
+              );
+              if (zipLinks.length > 0) {
+                linkPromises.push(
+                  (async () => {
+                    season.zipLinks = await Promise.all(
+                      zipLinks.map(processLinkFast)
+                    );
+                  })()
+                );
+              }
+              const mkvLinks = parseLinks(
+                JSON.stringify(season.mkvLinks || [])
+              );
+              if (mkvLinks.length > 0) {
+                linkPromises.push(
+                  (async () => {
+                    season.mkvLinks = await Promise.all(
+                      mkvLinks.map(processLinkFast)
+                    );
+                  })()
+                );
+              }
+              if (season.episodes && Array.isArray(season.episodes)) {
+                for (let e = 0; e < season.episodes.length; e++) {
+                  const ep = season.episodes[e];
+                  const epLinks = parseLinks(JSON.stringify(ep.links || []));
+                  if (epLinks.length > 0) {
+                    linkPromises.push(
+                      (async () => {
+                        ep.links = await Promise.all(
+                          epLinks.map(processLinkFast)
+                        );
+                      })()
+                    );
+                  }
+                }
+              }
+            }
+            await Promise.all(linkPromises);
+            newContent.seasons = JSON.stringify(parsedSeasons);
+          }
+
+          return newContent;
+        })();
+
+        const [tmdbRes, linkRes] = await Promise.all([tmdbPromise, linkPromise]);
+
+        let updatedContent = { ...linkRes };
+
+        if (tmdbRes) {
+          const { details, imdbRatingData, fetchedSeasons, needsDuration } =
+            tmdbRes;
+          updatedContent.description =
+            updatedContent.description || details.overview || "";
+          updatedContent.runtime =
+            updatedContent.runtime ||
+            (details.runtime
+              ? `${details.runtime} min`
+              : details.episode_run_time && details.episode_run_time.length > 0
+                ? `${details.episode_run_time[0]} min/episode`
+                : "");
+          updatedContent.releaseDate =
+            updatedContent.releaseDate ||
+            details.release_date ||
+            details.first_air_date;
+          updatedContent.imdbRating =
+            updatedContent.imdbRating ||
+            (imdbRatingData?.rating ? `${imdbRatingData.rating}/10` : "");
+
+          if (
+            mode === "whatsapp" &&
+            !updatedContent.country &&
+            details.production_countries &&
+            details.production_countries.length > 0
+          ) {
+            updatedContent.country =
+              details.production_countries[0].name ||
+              details.production_countries[0].iso_3166_1;
+          }
+
+          if (!updatedContent.posterUrl && details.poster_path) {
+            updatedContent.posterUrl = `https://image.tmdb.org/t/p/w500${details.poster_path}`;
+          }
+
+          if (updatedContent.type === "series") {
+            try {
+              let currentSeasons = Array.isArray(updatedContent.seasons)
+                ? updatedContent.seasons
+                : JSON.parse(updatedContent.seasons || "[]");
+              if (needsDuration && fetchedSeasons) {
+                currentSeasons = currentSeasons.map((s: any) => {
+                  const fetchedSeason = fetchedSeasons.find(
+                    (fs: any) => fs.season === s.seasonNumber
+                  );
+                  if (fetchedSeason) {
+                    const mergedEps = (s.episodes || []).map((e: any) => {
+                      const fetchedEpisode = fetchedSeason.episodes?.find(
+                        (fe: any) => fe.episode_number === e.episodeNumber
+                      );
+                      return {
+                        ...e,
+                        duration:
+                          e.duration ||
+                          (fetchedEpisode?.runtime
+                            ? `${fetchedEpisode.runtime}m`
+                            : ""),
+                        airDate: e.airDate || fetchedEpisode?.air_date || "",
+                      };
+                    });
+
+                    // Also include unadded TMDB episodes as upcoming
+                    if (fetchedSeason.episodes) {
+                      fetchedSeason.episodes.forEach((fe: any) => {
+                        const exists = mergedEps.some(
+                          (me: any) => me.episodeNumber === fe.episode_number
+                        );
+                        if (!exists) {
+                          mergedEps.push({
+                            id: `ep_tmdb_${s.seasonNumber}_${fe.episode_number}`,
+                            episodeNumber: fe.episode_number,
+                            title: fe.name || `Episode ${fe.episode_number}`,
+                            description: fe.overview || "",
+                            duration: fe.runtime ? `${fe.runtime}m` : "",
+                            links: [],
+                            airDate: fe.air_date || "",
+                            isUpcoming: true,
+                          });
+                        }
+                      });
+                    }
+
+                    return {
+                      ...s,
+                      episodes: mergedEps.sort(
+                        (a: any, b: any) => a.episodeNumber - b.episodeNumber
+                      ),
+                    };
+                  }
+                  return s;
+                });
+                updatedContent.seasons = JSON.stringify(currentSeasons);
+              }
+            } catch (e) {
+              console.error("Error parsing/updating seasons for share:", e);
+            }
+          }
+        } else if (isMissingData) {
+          setShareAnywayConfig({
+            isOpen: true,
+            content: updatedContent,
+            mode,
+          });
+          return;
+        }
+
+        if (mode === "whatsapp") {
+          await executeWhatsappShare(
+            updatedContent,
+            selectedSeasonNumbers,
+            true
+          );
+        } else {
+          await executeShare(updatedContent, selectedSeasonNumbers, true);
+        }
+      } catch (error) {
+        console.error("Share Pipeline Error:", error);
+        setShareAnywayConfig({ isOpen: true, content, mode });
+      } finally {
+        setLoadingShareId(null);
+        setLoadingWhatsappShareId(null);
+      }
+    };
+
+    const handleShare = async (
+      content: Content,
+      mode: "standard" | "whatsapp" = "standard"
+    ) => {
+      if (content.type === "series" && content.seasons) {
+        try {
+          const parsedSeasons: Season[] =
+            typeof content.seasons === "string"
+              ? JSON.parse(content.seasons || "[]")
+              : content.seasons;
+          if (parsedSeasons.length > 1) {
+            setShareSeasonModal({
+              isOpen: true,
+              content,
+              seasons: parsedSeasons,
+              mode,
+            });
+            setSelectedShareSeasons(
+              parsedSeasons.map((s) => Number(s.seasonNumber))
+            );
+            return;
+          }
+        } catch (e) {
+          console.error("Error parsing seasons for share:", e);
+        }
+      }
+      await handleSharePipeline(content, mode);
+    };
+
+    useImperativeHandle(ref, () => ({
+      handleShare,
+      loadingShareId,
+      loadingWhatsappShareId,
+    }));
+
+    return (
+      <>
+        {/* Share Season Modal */}
+        <AnimatePresence>
+          {shareSeasonModal.isOpen && shareSeasonModal.content && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 overflow-hidden">
+              <motion.div
+                {...modalBackdropAnimation}
+                style={modalGpuStyle}
+                className="fixed inset-0 bg-black/80 backdrop-blur-xs transform-gpu will-change-[opacity]"
+                onClick={() =>
+                  setShareSeasonModal({
+                    ...shareSeasonModal,
+                    isOpen: false,
+                  })
+                }
+              />
+              <motion.div
+                {...modalContainerAnimation}
+                style={modalGpuStyle}
+                className="relative z-10 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 max-w-md w-full shadow-2xl"
+              >
+                <button
+                  onClick={() =>
+                    setShareSeasonModal({
+                      ...shareSeasonModal,
+                      isOpen: false,
+                    })
+                  }
+                  className="absolute top-4 right-4 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:text-white transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+                <h3 className="text-xl font-bold mb-2">Share Series</h3>
+                <p className="text-zinc-500 dark:text-zinc-400 mb-6">
+                  Select which seasons of "{shareSeasonModal.content.title}" you
+                  want to share{" "}
+                  {shareSeasonModal.mode === "whatsapp"
+                    ? "on WhatsApp"
+                    : "with links"}
+                  .
+                </p>
+
+                <div className="max-h-60 overflow-y-auto space-y-2 mb-6 pr-2 custom-scrollbar">
+                  <label
+                    className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer border transition-colors ${
+                      selectedShareSeasons.length ===
+                      shareSeasonModal.seasons.length
+                        ? "bg-emerald-500/10 border-emerald-500 text-emerald-500"
+                        : "bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800/50"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={
+                        selectedShareSeasons.length ===
+                        shareSeasonModal.seasons.length
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedShareSeasons(
+                            shareSeasonModal.seasons.map((s) =>
+                              Number(s.seasonNumber)
+                            )
+                          );
+                        } else {
+                          setSelectedShareSeasons([]);
+                        }
+                      }}
+                      className="w-5 h-5 rounded border-zinc-300 dark:border-zinc-700 text-emerald-500 focus:ring-emerald-500/20 bg-white dark:bg-zinc-950"
+                    />
+                    <span className="font-medium">All Seasons</span>
+                  </label>
+                  <div className="h-px bg-zinc-100 dark:bg-zinc-800 my-2" />
+                  {shareSeasonModal.seasons.map((season) => (
+                    <label
+                      key={season.id}
+                      className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer border transition-colors ${
+                        selectedShareSeasons.includes(Number(season.seasonNumber))
+                          ? "bg-emerald-500/10 border-emerald-500 text-emerald-500"
+                          : "bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800/50"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedShareSeasons.includes(
+                          Number(season.seasonNumber)
+                        )}
+                        onChange={(e) => {
+                          const num = Number(season.seasonNumber);
+                          if (e.target.checked) {
+                            setSelectedShareSeasons((prev) => [...prev, num]);
+                          } else {
+                            setSelectedShareSeasons((prev) =>
+                              prev.filter((s) => s !== num)
+                            );
+                          }
+                        }}
+                        className="w-5 h-5 rounded border-zinc-300 dark:border-zinc-700 text-emerald-500 focus:ring-emerald-500/20 bg-white dark:bg-zinc-950"
+                      />
+                      <span className="font-medium">
+                        Season {season.seasonNumber}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex justify-end gap-3">
+                  <button
+                    onClick={() =>
+                      setShareSeasonModal({
+                        ...shareSeasonModal,
+                        isOpen: false,
+                      })
+                    }
+                    className="px-6 py-2 rounded-xl font-medium hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (shareSeasonModal.content) {
+                        const content = shareSeasonModal.content;
+                        const mode = shareSeasonModal.mode;
+                        const seasons = selectedShareSeasons;
+                        setShareSeasonModal({
+                          ...shareSeasonModal,
+                          isOpen: false,
+                        });
+                        setTimeout(() => {
+                          handleSharePipeline(content, mode, seasons);
+                        }, 150);
+                      }
+                    }}
+                    disabled={selectedShareSeasons.length === 0}
+                    className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-2 rounded-xl font-bold transition-colors flex items-center gap-2"
+                  >
+                    {shareSeasonModal.mode === "whatsapp" ? (
+                      <MessageCircle className="w-4 h-4" />
+                    ) : (
+                      <Share2 className="w-4 h-4" />
+                    )}{" "}
+                    Share ({selectedShareSeasons.length})
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* Share Anyway Confirm Modal */}
+        <ConfirmModal
+          isOpen={shareAnywayConfig.isOpen}
+          title="Missing Data"
+          message="Failed to fetch missing metadata from TMDB. Would you like to share with available data anyway?"
+          confirmText="Share Anyway"
+          cancelText="Cancel"
+          onConfirm={() => {
+            if (shareAnywayConfig.content) {
+              if (shareAnywayConfig.mode === "whatsapp") {
+                executeWhatsappShare(shareAnywayConfig.content);
+              } else {
+                executeShare(shareAnywayConfig.content);
+              }
+              setShareAnywayConfig({
+                isOpen: false,
+                content: null,
+                mode: "standard",
+              });
+            }
+          }}
+          onCancel={() =>
+            setShareAnywayConfig({
+              isOpen: false,
+              content: null,
+              mode: "standard",
+            })
+          }
+        />
+
+        {/* Share Result / Fallback Modal */}
+        <Modal
+          isOpen={shareResultModal.isOpen}
+          onClose={() =>
+            setShareResultModal((prev) => ({ ...prev, isOpen: false }))
+          }
+          title={shareResultModal.title}
+          maxWidth="max-w-2xl"
+        >
+          <div className="flex flex-col gap-4">
+            <p className="text-zinc-600 dark:text-zinc-400 text-sm">
+              Please copy the content below manually.
+            </p>
+            <textarea
+              readOnly
+              className="w-full h-64 p-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm font-mono whitespace-pre-wrap outline-none"
+              value={shareResultModal.text}
+            />
+            <div className="flex justify-end gap-3 mt-2">
+              <button
+                onClick={() =>
+                  setShareResultModal((prev) => ({ ...prev, isOpen: false }))
+                }
+                className="px-4 py-2 rounded-xl text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium transition-colors"
+              >
+                Close
+              </button>
+              <button
+                onClick={() => {
+                  const textArea = document.createElement("textarea");
+                  textArea.value = shareResultModal.text;
+                  textArea.style.top = "0";
+                  textArea.style.left = "0";
+                  textArea.style.position = "fixed";
+                  document.body.appendChild(textArea);
+                  textArea.focus();
+                  textArea.select();
+                  try {
+                    document.execCommand("copy");
+                    showAlert("Success", "Copied to clipboard!", "success");
+                  } catch (err) {
+                    showAlert("Error", "Failed to copy.", "error");
+                  } finally {
+                    try {
+                      if (textArea.parentNode)
+                        textArea.parentNode.removeChild(textArea);
+                    } catch (e) {}
+                  }
+                }}
+                className="bg-emerald-500 hover:bg-emerald-600 text-white px-6 py-2 rounded-xl font-bold transition-colors flex items-center gap-2"
+              >
+                <Copy className="w-4 h-4" /> Copy
+              </button>
+            </div>
+          </div>
+        </Modal>
+      </>
+    );
+  }
+);
+
+ContentShareModal.displayName = "ContentShareModal";
+export default ContentShareModal;
