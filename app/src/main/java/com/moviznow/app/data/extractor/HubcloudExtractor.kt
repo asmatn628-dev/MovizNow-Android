@@ -526,10 +526,21 @@ object HubcloudExtractor {
         }
 
         if (tgGoUrl.isEmpty()) {
-            val tgGoRegex = Pattern.compile("href=[\"'](https?://[^\"']+/tg/go[^\"']*)[\"']", Pattern.CASE_INSENSITIVE)
+            val tgGoRegex = Pattern.compile("href=[\"']([^\"']*/tg/go[^\"']*)[\"']", Pattern.CASE_INSENSITIVE)
             val m = tgGoRegex.matcher(html)
             if (m.find()) {
-                tgGoUrl = m.group(1).orEmpty().replace("&amp;", "&")
+                val rawFound = m.group(1).orEmpty().replace("&amp;", "&")
+                if (rawFound.isNotBlank()) {
+                    tgGoUrl = resolveUrl(baseUrl, rawFound)
+                }
+            }
+        }
+
+        if (tgDirectUrl.isEmpty()) {
+            val tgDirectRegex = Pattern.compile("(tg://resolve\\?[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE)
+            val m = tgDirectRegex.matcher(html)
+            if (m.find()) {
+                tgDirectUrl = m.group(1).orEmpty().replace("&amp;", "&")
             }
         }
 

@@ -1247,15 +1247,42 @@ class FirestoreRepository(private val context: Context) {
                 }
 
                 if (!newPassword.isNullOrBlank()) {
+                    val userEmail = auth.currentUser?.email ?: _currentUserProfile.value?.email
+                    var passwordSetClientSide = false
                     try {
                         auth.currentUser?.updatePassword(newPassword)?.await()
+                        passwordSetClientSide = true
                     } catch (pwdErr: Exception) {
-                        val userEmail = auth.currentUser?.email ?: _currentUserProfile.value?.email
                         if (!userEmail.isNullOrBlank()) {
-                            val cred = com.google.firebase.auth.EmailAuthProvider.getCredential(userEmail, newPassword)
-                            auth.currentUser?.linkWithCredential(cred)?.await()
-                        } else {
-                            throw pwdErr
+                            try {
+                                val cred = com.google.firebase.auth.EmailAuthProvider.getCredential(userEmail, newPassword)
+                                auth.currentUser?.linkWithCredential(cred)?.await()
+                                passwordSetClientSide = true
+                            } catch (_: Exception) {
+                                // Fall through to backend Admin SDK password sync (e.g. when requires-recent-login)
+                            }
+                        }
+                    }
+
+                    if (!passwordSetClientSide) {
+                        val (backendOk, _) = setAccountPasswordViaBackend(
+                            uid = uid,
+                            phone = cleanPhone,
+                            email = userEmail,
+                            password = newPassword
+                        )
+                        if (!backendOk) {
+                            throw IllegalStateException("Could not set password. Please sign out and sign in again.")
+                        }
+                    } else if (cleanPhone.isNotBlank()) {
+                        // Also sync phone-login credential ({digits}@moviznow.com) via backend on best-effort basis
+                        runCatching {
+                            setAccountPasswordViaBackend(
+                                uid = uid,
+                                phone = cleanPhone,
+                                email = userEmail,
+                                password = newPassword
+                            )
                         }
                     }
                     updates["hasPassword"] = true
@@ -1275,9 +1302,7 @@ class FirestoreRepository(private val context: Context) {
 
                 // Add/update phone number in whitelisted_phones ONLY when user has created a password
                 val hasPasswordNow = !newPassword.isNullOrBlank() || hadPassword
-                val stdPreviousPhone = standardizePhone(previousPhone).ifBlank { previousPhone.trim() }
-                val isPhoneChanged = cleanPhone != stdPreviousPhone
-                if (hasPasswordNow && (!newPassword.isNullOrBlank() || isPhoneChanged)) {
+                if (hasPasswordNow) {
                     if (cleanPhone.isNotBlank()) {
                         linkPhoneToUid(cleanPhone, uid, oldPhone = previousPhone)
                     } else if (previousPhone.isNotBlank()) {
@@ -1757,15 +1782,58 @@ class FirestoreRepository(private val context: Context) {
                             firebaseUser = res.user
                         } catch (createErr: Exception) {
                             if (candidateEmail != "$stdDigits@moviznow.com") {
-                                val res = auth.createUserWithEmailAndPassword("$stdDigits@moviznow.com", password).await()
-                                firebaseUser = res.user
-                            } else {
-                                throw createErr
+                                try {
+                                    val res = auth.createUserWithEmailAndPassword("$stdDigits@moviznow.com", password).await()
+                                    firebaseUser = res.user
+                                } catch (_: Exception) {}
+                            }
+                            if (firebaseUser == null) {
+                                // Fallback to backend Admin SDK password sync if Auth record already exists
+                                val (backendOk, customToken) = setAccountPasswordViaBackend(
+                                    uid = record.uid,
+                                    phone = stdPhone,
+                                    email = candidateEmail,
+                                    password = password
+                                )
+                                if (backendOk) {
+                                    if (!customToken.isNullOrBlank()) {
+                                        try {
+                                            val res = auth.signInWithCustomToken(customToken).await()
+                                            firebaseUser = res.user
+                                        } catch (_: Exception) {}
+                                    }
+                                    if (firebaseUser == null) {
+                                        for (cand in signInCandidates) {
+                                            try {
+                                                val res = auth.signInWithEmailAndPassword(cand, password).await()
+                                                if (res.user != null) {
+                                                    firebaseUser = res.user
+                                                    break
+                                                }
+                                            } catch (_: Exception) {}
+                                        }
+                                    }
+                                }
+                                if (firebaseUser == null) {
+                                    throw createErr
+                                }
                             }
                         }
                     }
                 } else {
-                    firebaseUser.updatePassword(password).await()
+                    try {
+                        firebaseUser.updatePassword(password).await()
+                    } catch (_: Exception) {
+                        val (backendOk, _) = setAccountPasswordViaBackend(
+                            uid = record.uid ?: firebaseUser.uid,
+                            phone = stdPhone,
+                            email = candidateEmail,
+                            password = password
+                        )
+                        if (!backendOk) {
+                            throw IllegalStateException("Failed to set password")
+                        }
+                    }
                 }
 
                 if (firebaseUser == null) {
@@ -1862,6 +1930,44 @@ class FirestoreRepository(private val context: Context) {
         }
     }
 
+    private fun setAccountPasswordViaBackend(
+        uid: String?,
+        phone: String?,
+        email: String?,
+        password: String
+    ): Pair<Boolean, String?> {
+        return try {
+            val url = java.net.URL("https://moviznow.com/api/email/set-account-password")
+            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = org.json.JSONObject().apply {
+                if (!uid.isNullOrBlank()) put("uid", uid)
+                if (!phone.isNullOrBlank()) put("phone", phone)
+                if (!email.isNullOrBlank()) put("email", email)
+                put("password", password)
+            }
+            conn.outputStream.use { os ->
+                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) return Pair(false, null)
+            val json = org.json.JSONObject(body)
+            val ok = json.optBoolean("ok", false)
+            val customToken = json.optString("customToken", "").takeIf { it.isNotBlank() }
+            Pair(ok, customToken)
+        } catch (_: Exception) {
+            Pair(false, null)
+        }
+    }
+
     /**
      * Helper to dispatch welcome / security login alert email ONLY when a user explicitly signs in or registers.
      */
@@ -1905,7 +2011,19 @@ class FirestoreRepository(private val context: Context) {
         }
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                user.updatePassword(newPassword).await()
+                val userPhone = _currentUserProfile.value?.phone?.takeIf { it.isNotBlank() } ?: user.phoneNumber.orEmpty()
+                val userEmail = user.email ?: _currentUserProfile.value?.email
+                try {
+                    user.updatePassword(newPassword).await()
+                } catch (pwdErr: Exception) {
+                    val (backendOk, _) = setAccountPasswordViaBackend(
+                        uid = user.uid,
+                        phone = userPhone,
+                        email = userEmail,
+                        password = newPassword
+                    )
+                    if (!backendOk) throw pwdErr
+                }
                 val nowUtc = ChunkMetaUtils.getUtcVersion()
                 val batch = firestore.batch()
                 batch.update(
@@ -1934,9 +2052,9 @@ class FirestoreRepository(private val context: Context) {
                 }
 
                 val syncedProfile = _currentUserProfile.value
-                val userPhone = syncedProfile?.phone?.takeIf { it.isNotBlank() } ?: user.phoneNumber.orEmpty()
-                if (userPhone.isNotBlank()) {
-                    linkPhoneToUid(userPhone, user.uid)
+                val finalPhone = syncedProfile?.phone?.takeIf { it.isNotBlank() } ?: userPhone
+                if (finalPhone.isNotBlank()) {
+                    linkPhoneToUid(finalPhone, user.uid)
                 }
 
                 com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
