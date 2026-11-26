@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,13 +52,24 @@ fun TelegramDownloadModal(
     isOpen: Boolean,
     onClose: () -> Unit,
     contentItem: ContentItem?,
-    languageManager: LanguageManager
+    languageManager: LanguageManager,
+    selectedLink: StreamLink? = null,
+    selectedLinkSubtitle: String? = null
 ) {
     var cachedItem by remember { mutableStateOf(contentItem) }
     if (contentItem != null) {
         cachedItem = contentItem
     }
+    var cachedSelectedLink by remember { mutableStateOf(selectedLink) }
+    var cachedSelectedSubtitle by remember { mutableStateOf(selectedLinkSubtitle) }
+    if (isOpen) {
+        cachedSelectedLink = selectedLink
+        cachedSelectedSubtitle = selectedLinkSubtitle
+    }
+
     val activeContent = contentItem ?: cachedItem ?: return
+    val activeSelectedLink = if (isOpen) selectedLink else cachedSelectedLink
+    val activeSelectedSubtitle = if (isOpen) selectedLinkSubtitle else cachedSelectedSubtitle
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -69,37 +81,65 @@ fun TelegramDownloadModal(
     fun isHubcloudLink(url: String): Boolean {
         val l = url.lowercase()
         return l.contains("hubcloud") || l.contains("hubcould") || l.contains("hubdrive") ||
-                l.contains("moviesdrive") || l.contains("skymovies") || l.contains("mdrive") ||
-                l.contains("filmygo") || l.contains("t.me") || l.contains("telegram")
+                l.contains("vcloud") || l.contains("moviesdrive") || l.contains("skymovies") ||
+                l.contains("mdrive") || l.contains("filmygo") || l.contains("t.me") ||
+                l.contains("telegram") || l.contains("tg://")
     }
 
-    fun openTelegramOrBrowser(url: String) {
-        try {
-            val uri = Uri.parse(url)
+    fun openTelegramOrBrowser(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        return try {
+            val uri = Uri.parse(trimmed)
             val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            true
         } catch (e: Exception) {
-            Toast.makeText(context, "Could not open link: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+            val httpsFallback = HubcloudExtractor.toHttpsTelegramUrl(trimmed)
+            if (!httpsFallback.isNullOrBlank() && httpsFallback != trimmed) {
+                try {
+                    val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(httpsFallback)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallbackIntent)
+                    return true
+                } catch (_: Exception) {}
+            }
+            Toast.makeText(
+                context,
+                t("Failed to resolve Telegram link"),
+                Toast.LENGTH_SHORT
+            ).show()
+            false
         }
     }
 
-    fun handleResolveAndDownload(id: String, link: StreamLink) {
+    fun handleResolveAndDownload(id: String, link: StreamLink, closeOnSuccess: Boolean = false) {
+        if (resolvingLinkId != null) return
         coroutineScope.launch {
             resolvingLinkId = id
             try {
-                if (link.url.startsWith("tg://") || link.url.contains("t.me/")) {
-                    openTelegramOrBrowser(link.url)
-                    resolvingLinkId = null
-                    return@launch
+                val resolvedTgUrl = HubcloudExtractor.resolveTelegramUrl(link.url)
+                if (!resolvedTgUrl.isNullOrBlank()) {
+                    val launched = openTelegramOrBrowser(resolvedTgUrl)
+                    if (launched && closeOnSuccess) {
+                        onClose()
+                    }
+                } else {
+                    Toast.makeText(
+                        context,
+                        t("Failed to resolve Telegram link"),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
-
-                val extraction = HubcloudExtractor.extract(link.url)
-                val targetUrl = extraction.directUrl ?: link.url
-                openTelegramOrBrowser(targetUrl)
             } catch (e: Exception) {
-                openTelegramOrBrowser(link.url)
+                Toast.makeText(
+                    context,
+                    t("An error occurred fetching Telegram link"),
+                    Toast.LENGTH_SHORT
+                ).show()
             } finally {
                 resolvingLinkId = null
             }
@@ -122,7 +162,14 @@ fun TelegramDownloadModal(
         val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
         val screenWidthDp = configuration.screenWidthDp.coerceAtLeast(320)
 
-        val modalMaxWidth = if (isLandscape) (screenWidthDp * 0.88f).coerceIn(520f, 680f).dp else 520.dp
+        val isSingleConfirmMode = activeSelectedLink != null
+        val modalMaxWidth = if (isSingleConfirmMode) {
+            420.dp
+        } else if (isLandscape) {
+            (screenWidthDp * 0.88f).coerceIn(520f, 680f).dp
+        } else {
+            520.dp
+        }
         val modalMaxHeight = if (isLandscape) (screenHeightDp * 0.90f).dp else (screenHeightDp * 0.86f).coerceAtMost(620f).dp
         val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.098f).coerceIn(36f, 40f).dp else 42.dp
 
@@ -148,92 +195,284 @@ fun TelegramDownloadModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = modalMaxWidth)
-                    .heightIn(max = modalMaxHeight)
+                    .then(
+                        if (isSingleConfirmMode) Modifier.wrapContentHeight()
+                        else Modifier.heightIn(max = modalMaxHeight)
+                    )
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Header
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                if (activeSelectedLink != null) {
+                    val singleId = "selected_${activeSelectedLink.id.ifBlank { activeSelectedLink.url }}"
+                    val isResolvingSingle = resolvingLinkId == singleId
+                    val linkLabel = activeSelectedLink.name.ifBlank { "1080p HD" }
+                    val sizeLabel = if (activeSelectedLink.size.isNotBlank()) {
+                        "${activeSelectedLink.size} ${activeSelectedLink.unit}".trim()
+                    } else ""
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF09090B))
-                            .padding(horizontal = if (isLandscape) 16.dp else 18.dp, vertical = if (isLandscape) 10.dp else 14.dp)
+                            .padding(20.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFF24A1DE).copy(alpha = 0.15f),
-                                modifier = Modifier.size(if (isLandscape) 34.dp else 38.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Download,
-                                        contentDescription = null,
-                                        tint = Color(0xFF24A1DE),
-                                        modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF24A1DE).copy(alpha = 0.15f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Send,
+                                            contentDescription = null,
+                                            tint = Color(0xFF24A1DE),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = t("Download via Telegram"),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 16.sp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = activeContent.title,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFA1A1AA),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = t("Telegram Download"),
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = if (isLandscape) 15.sp else 16.sp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = activeContent.title,
-                                    fontSize = 12.sp,
-                                    color = Color(0xFFA1A1AA),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+
+                            IconButton(
+                                onClick = animateAndDismiss,
+                                enabled = !isResolvingSingle,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .focusRequester(closeBtnRequester)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = Color(0xFFA1A1AA),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        IconButton(
-                            onClick = animateAndDismiss,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .focusRequester(closeBtnRequester)
-                                .tvFocusTarget(
-                                    label = "Close Telegram Download",
-                                    category = "DIALOG",
-                                    actionHint = "OK • Close",
-                                    shape = CircleShape,
-                                    scaleOnFocus = 1.08f
-                                )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF27272A).copy(alpha = 0.55f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3F3F46)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = Color(0xFFA1A1AA),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (!activeSelectedSubtitle.isNullOrBlank()) {
+                                        "$activeSelectedSubtitle • $linkLabel"
+                                    } else {
+                                        linkLabel
+                                    },
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (sizeLabel.isNotBlank()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = sizeLabel,
+                                        color = Color(0xFF10B981),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = t("Are you sure you want to download this file via Telegram?"),
+                            color = Color(0xFFD4D4D8),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = animateAndDismiss,
+                                enabled = !isResolvingSingle,
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3F3F46)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD4D4D8)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Text(
+                                    text = t("Cancel"),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    handleResolveAndDownload(
+                                        id = singleId,
+                                        link = activeSelectedLink,
+                                        closeOnSuccess = true
+                                    )
+                                },
+                                enabled = !isResolvingSingle,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(44.dp)
+                                    .focusRequester(firstActionRequester)
+                            ) {
+                                if (isResolvingSingle) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Resolving...",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Send,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = t("Open in Telegram"),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Header
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF09090B))
+                                .padding(horizontal = if (isLandscape) 16.dp else 18.dp, vertical = if (isLandscape) 10.dp else 14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF24A1DE).copy(alpha = 0.15f),
+                                    modifier = Modifier.size(if (isLandscape) 34.dp else 38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null,
+                                            tint = Color(0xFF24A1DE),
+                                            modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = t("Telegram Download"),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = if (isLandscape) 15.sp else 16.sp,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = activeContent.title,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFA1A1AA),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
 
-                    HorizontalDivider(color = Color(0xFF27272A), thickness = 0.5.dp)
+                            IconButton(
+                                onClick = animateAndDismiss,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .focusRequester(closeBtnRequester)
+                                    .tvFocusTarget(
+                                        label = "Close Telegram Download",
+                                        category = "DIALOG",
+                                        actionHint = "OK • Close",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.08f
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = Color(0xFFA1A1AA),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
 
-                    // Links Content
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(if (isLandscape) 12.dp else 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 16.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .remoteStepScroll(listState = listState, stepDp = 180.dp)
-                    ) {
-                        var assignedInitialFocus = false
+                        HorizontalDivider(color = Color(0xFF27272A), thickness = 0.5.dp)
 
-                        // Movie Links
-                        if (activeContent.type == "movie") {
+                        // Links Content
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(if (isLandscape) 12.dp else 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 16.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .remoteStepScroll(listState = listState, stepDp = 180.dp)
+                        ) {
+                            var assignedInitialFocus = false
+
+                            // Movie Links (or Series root links)
                             val validMovieLinks = activeContent.movieLinks.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
                             if (validMovieLinks.isNotEmpty()) {
                                 item {
@@ -256,11 +495,11 @@ fun TelegramDownloadModal(
                                         isLandscape = isLandscape,
                                         buttonHeight = actionBtnHeight,
                                         buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
-                                        onDownloadClick = { handleResolveAndDownload(id, link) },
+                                        onDownloadClick = { handleResolveAndDownload(id, link, closeOnSuccess = true) },
                                         buttonText = t("Download via Telegram")
                                     )
                                 }
-                            } else {
+                            } else if (activeContent.type == "movie") {
                                 item {
                                     Text(
                                         text = t("No downloadable links found for this movie."),
@@ -269,64 +508,83 @@ fun TelegramDownloadModal(
                                     )
                                 }
                             }
-                        }
 
-                        // Web Series Seasons & Episodes
-                        if (activeContent.type == "series") {
-                            if (activeContent.seasons.isEmpty()) {
-                                item {
-                                    Text(
-                                        text = t("No season links available."),
-                                        color = Color(0xFF71717A),
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            } else {
-                                activeContent.seasons.forEachIndexed { sIdx, season ->
+                            // Web Series Seasons & Episodes
+                            if (activeContent.type == "series") {
+                                if (activeContent.seasons.isEmpty() && validMovieLinks.isEmpty()) {
                                     item {
                                         Text(
-                                            text = "${t("Season")} ${season.seasonNumber}: ${season.title}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = Color.White
+                                            text = t("No season links available."),
+                                            color = Color(0xFF71717A),
+                                            fontSize = 13.sp
                                         )
                                     }
+                                } else {
+                                    activeContent.seasons.forEachIndexed { sIdx, season ->
+                                        item {
+                                            Text(
+                                                text = "${t("Season")} ${season.seasonNumber}: ${season.title}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = Color.White
+                                            )
+                                        }
 
-                                    itemsIndexed(season.episodes) { eIdx, episode ->
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = Color(0xFF27272A).copy(alpha = 0.4f),
-                                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF3F3F46)),
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                                        ) {
-                                            Column(modifier = Modifier.padding(if (isLandscape) 10.dp else 12.dp)) {
-                                                Text(
-                                                    text = "Ep ${episode.episodeNumber} - ${episode.title}",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
+                                        val seasonPacks = (season.seasonZipLinks + season.seasonMkvLinks).filter { it.url.isNotBlank() }
+                                        if (seasonPacks.isNotEmpty()) {
+                                            itemsIndexed(seasonPacks) { pIdx, packLink ->
+                                                val id = "sp_${season.seasonNumber}_$pIdx"
+                                                val useInitialRequester = sIdx == 0 && pIdx == 0 && !assignedInitialFocus
+                                                if (useInitialRequester) assignedInitialFocus = true
+                                                TelegramLinkCard(
+                                                    title = packLink.name.ifEmpty { "Season ${season.seasonNumber} Full Pack" },
+                                                    sizeStr = if (packLink.size.isNotEmpty()) "${packLink.size} ${packLink.unit}" else "",
+                                                    isResolving = resolvingLinkId == id,
+                                                    isLandscape = isLandscape,
+                                                    buttonHeight = actionBtnHeight,
+                                                    buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
+                                                    onDownloadClick = { handleResolveAndDownload(id, packLink, closeOnSuccess = true) },
+                                                    buttonText = t("Download via Telegram")
                                                 )
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                val epLinks = episode.links.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
-                                                if (epLinks.isNotEmpty()) {
-                                                    epLinks.forEachIndexed { lIdx, l ->
-                                                        val id = "se_${season.seasonNumber}_${episode.episodeNumber}_$lIdx"
-                                                        val useInitialRequester = sIdx == 0 && eIdx == 0 && lIdx == 0 && !assignedInitialFocus
-                                                        if (useInitialRequester) assignedInitialFocus = true
-                                                        TelegramLinkCard(
-                                                            title = l.name.ifEmpty { "Episode Link" },
-                                                            sizeStr = if (l.size.isNotEmpty()) "${l.size} ${l.unit}" else "",
-                                                            isResolving = resolvingLinkId == id,
-                                                            isLandscape = isLandscape,
-                                                            buttonHeight = actionBtnHeight,
-                                                            buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
-                                                            onDownloadClick = { handleResolveAndDownload(id, l) },
-                                                            buttonText = t("Download via Telegram")
-                                                        )
-                                                        Spacer(modifier = Modifier.height(6.dp))
+                                            }
+                                        }
+
+                                        itemsIndexed(season.episodes) { eIdx, episode ->
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = Color(0xFF27272A).copy(alpha = 0.4f),
+                                                border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF3F3F46)),
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                            ) {
+                                                Column(modifier = Modifier.padding(if (isLandscape) 10.dp else 12.dp)) {
+                                                    Text(
+                                                        text = "Ep ${episode.episodeNumber} - ${episode.title}",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White
+                                                    )
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    val epLinks = episode.links.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
+                                                    if (epLinks.isNotEmpty()) {
+                                                        epLinks.forEachIndexed { lIdx, l ->
+                                                            val id = "se_${season.seasonNumber}_${episode.episodeNumber}_$lIdx"
+                                                            val useInitialRequester = sIdx == 0 && eIdx == 0 && lIdx == 0 && !assignedInitialFocus
+                                                            if (useInitialRequester) assignedInitialFocus = true
+                                                            TelegramLinkCard(
+                                                                title = l.name.ifEmpty { "Episode Link" },
+                                                                sizeStr = if (l.size.isNotEmpty()) "${l.size} ${l.unit}" else "",
+                                                                isResolving = resolvingLinkId == id,
+                                                                isLandscape = isLandscape,
+                                                                buttonHeight = actionBtnHeight,
+                                                                buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
+                                                                onDownloadClick = { handleResolveAndDownload(id, l, closeOnSuccess = true) },
+                                                                buttonText = t("Download via Telegram")
+                                                            )
+                                                            Spacer(modifier = Modifier.height(6.dp))
+                                                        }
+                                                    } else {
+                                                        Text(text = t("No links available"), fontSize = 11.sp, color = Color(0xFF71717A))
                                                     }
-                                                } else {
-                                                    Text(text = t("No links available"), fontSize = 11.sp, color = Color(0xFF71717A))
                                                 }
                                             }
                                         }

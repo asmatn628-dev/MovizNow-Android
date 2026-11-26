@@ -19,6 +19,8 @@
         <package android:name="com.mxtech.videoplayer.pro" />
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="org.telegram.plus" />
         <package android:name="com.whatsapp" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -27,6 +29,10 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tg" />
         </intent>
     </queries>
 

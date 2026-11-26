@@ -277,6 +277,8 @@ fun MovieDetailsScreen(
     var activeTrailerUrl by remember(content.id) { mutableStateOf(currentContent.trailerUrl) }
     var activeTrailerTitle by remember(content.id) { mutableStateOf(currentContent.title) }
     var showTelegramDownloadModal by remember { mutableStateOf(false) }
+    var selectedTelegramLink by remember { mutableStateOf<StreamLink?>(null) }
+    var selectedTelegramSubtitle by remember { mutableStateOf<String?>(null) }
 
     var showPlaybackModal by remember { mutableStateOf(false) }
     var activePlaybackTitle by remember { mutableStateOf("") }
@@ -894,8 +896,10 @@ fun MovieDetailsScreen(
         }
     }
 
-    fun handleTelegramLink(link: StreamLink, seasonNumber: Int? = null) {
+    fun handleTelegramLink(link: StreamLink, seasonNumber: Int? = null, subtitle: String? = null) {
         if (!verifyAccess(link = link, seasonNumber = seasonNumber)) return
+        selectedTelegramLink = link
+        selectedTelegramSubtitle = subtitle
         showTelegramDownloadModal = true
     }
 
@@ -1543,8 +1547,8 @@ fun MovieDetailsScreen(
                             episode = ep
                         )
                     },
-                    onTelegramEpisode = { sNum, _, link ->
-                        handleTelegramLink(link, sNum)
+                    onTelegramEpisode = { sNum, ep, link ->
+                        handleTelegramLink(link, sNum, "S$sNum E${ep.episodeNumber}")
                     },
                     onDownloadSeasonZip = { season, packLink ->
                         handleLinkAction(
@@ -1589,7 +1593,7 @@ fun MovieDetailsScreen(
                         )
                     },
                     onTelegramSeasonPack = { season, packLink ->
-                        handleTelegramLink(packLink, season.seasonNumber)
+                        handleTelegramLink(packLink, season.seasonNumber, "Season ${season.seasonNumber} Pack")
                     },
                     isSeasonAccessible = { season ->
                         RoleUtils.isSeasonAccessible(season, userProfile, currentContent)
@@ -2359,9 +2363,15 @@ fun MovieDetailsScreen(
         }
         TelegramDownloadModal(
             isOpen = showTelegramDownloadModal,
-            onClose = { showTelegramDownloadModal = false },
+            onClose = {
+                showTelegramDownloadModal = false
+                selectedTelegramLink = null
+                selectedTelegramSubtitle = null
+            },
             contentItem = currentContent,
-            languageManager = langMgr
+            languageManager = langMgr,
+            selectedLink = selectedTelegramLink,
+            selectedLinkSubtitle = selectedTelegramSubtitle
         )
     }
 }

@@ -386,4 +386,326 @@ object HubcloudExtractor {
             }
         }
     }
+
+    private data class TgScanResult(
+        val tgGoUrl: String = "",
+        val tgDirectUrl: String = "",
+        val gatewayUrl: String = "",
+        val nextGenUrl: String = ""
+    )
+
+    fun formatTgUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim().replace("&amp;", "&")
+        if (trimmed.isEmpty()) return trimmed
+        if (trimmed.startsWith("tg://", ignoreCase = true)) return trimmed
+        return try {
+            val uri = java.net.URI(trimmed)
+            val host = uri.host?.lowercase().orEmpty()
+            if (host.contains("t.me") || host.contains("telegram.me")) {
+                val pathSegments = uri.path?.trim('/')?.split('/')?.filter { it.isNotBlank() }.orEmpty()
+                val domain = pathSegments.firstOrNull().orEmpty()
+                val query = uri.rawQuery.orEmpty()
+                val startParam = query.split('&')
+                    .mapNotNull { part ->
+                        val idx = part.indexOf('=')
+                        if (idx > 0 && part.substring(0, idx).equals("start", ignoreCase = true)) {
+                            part.substring(idx + 1)
+                        } else null
+                    }
+                    .firstOrNull()
+
+                when {
+                    domain.isNotBlank() && !domain.startsWith("+") && !startParam.isNullOrBlank() ->
+                        "tg://resolve?domain=$domain&start=$startParam"
+                    domain.isNotBlank() && !domain.startsWith("+") && pathSegments.size == 1 ->
+                        "tg://resolve?domain=$domain"
+                    else -> trimmed
+                }
+            } else {
+                trimmed
+            }
+        } catch (_: Exception) {
+            trimmed
+        }
+    }
+
+    /**
+     * Converts a `tg://resolve?domain=BOT&start=PARAM` deep link into a standard
+     * `https://t.me/BOT?start=PARAM` web/universal link as a fallback.
+     */
+    fun toHttpsTelegramUrl(url: String): String? {
+        val trimmed = url.trim().replace("&amp;", "&")
+        if (trimmed.startsWith("https://t.me/") || trimmed.startsWith("https://telegram.me/")) {
+            return trimmed
+        }
+        if (!trimmed.startsWith("tg://", ignoreCase = true)) return null
+        return try {
+            val queryPart = trimmed.substringAfter("?", "")
+            if (queryPart.isBlank()) return null
+            var domain = ""
+            var start = ""
+            var post = ""
+            for (pair in queryPart.split("&")) {
+                val idx = pair.indexOf('=')
+                if (idx <= 0) continue
+                val k = pair.substring(0, idx).lowercase()
+                val v = pair.substring(idx + 1)
+                when (k) {
+                    "domain" -> domain = v
+                    "start" -> start = v
+                    "post" -> post = v
+                }
+            }
+            if (domain.isBlank()) return null
+            when {
+                start.isNotBlank() -> "https://t.me/$domain?start=$start"
+                post.isNotBlank() -> "https://t.me/$domain/$post"
+                else -> "https://t.me/$domain"
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isIgnoredTelegramChannel(href: String): Boolean {
+        val lower = href.lowercase()
+        return lower.contains("t.me/hubcloudreport") ||
+            lower.contains("t.me/hubdrive") ||
+            lower.contains("t.me/joinchat")
+    }
+
+    private fun scanHtmlForTelegramLinks(html: String, baseUrl: String): TgScanResult {
+        var tgGoUrl = ""
+        var tgDirectUrl = ""
+        var gatewayUrl = ""
+        var nextGenUrl = ""
+
+        val anchorPattern = Pattern.compile("<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val matcher = anchorPattern.matcher(html)
+
+        while (matcher.find()) {
+            val rawHref = matcher.group(1).orEmpty().trim().replace("&amp;", "&")
+            if (rawHref.isEmpty()) continue
+            val innerHtml = matcher.group(2).orEmpty()
+            val text = innerHtml.replace(Regex("<[^>]*>"), "").trim().lowercase()
+            val lowerHtml = innerHtml.lowercase()
+            val lowerHref = rawHref.lowercase()
+
+            if (isIgnoredTelegramChannel(lowerHref)) continue
+
+            when {
+                lowerHref.contains("/tg/go") -> {
+                    tgGoUrl = resolveUrl(baseUrl, rawHref)
+                }
+                lowerHref.startsWith("tg://") || lowerHref.contains("t.me/") || lowerHref.contains("telegram.me/") -> {
+                    tgDirectUrl = rawHref
+                }
+                text.contains("telegram") || lowerHtml.contains("fa-telegram") -> {
+                    if (tgGoUrl.isEmpty()) {
+                        tgGoUrl = resolveUrl(baseUrl, rawHref)
+                    }
+                }
+                lowerHref.contains("gamerxyt.com") -> {
+                    if (gatewayUrl.isEmpty()) {
+                        gatewayUrl = resolveUrl(baseUrl, rawHref)
+                    }
+                }
+                text.contains("generate direct download link") ||
+                    text.contains("download link") ||
+                    text.contains("proceed to download") ||
+                    lowerHref.contains("hubcloud.php") ||
+                    lowerHref.contains("sportverse.cc") ||
+                    lowerHref.contains("gadgetscloud") ||
+                    lowerHref.contains("generator") ||
+                    lowerHref.contains("vcloud.php") -> {
+                    if (nextGenUrl.isEmpty()) {
+                        nextGenUrl = resolveUrl(baseUrl, rawHref)
+                    }
+                }
+            }
+        }
+
+        if (tgGoUrl.isEmpty()) {
+            val tgGoRegex = Pattern.compile("href=[\"'](https?://[^\"']+/tg/go[^\"']*)[\"']", Pattern.CASE_INSENSITIVE)
+            val m = tgGoRegex.matcher(html)
+            if (m.find()) {
+                tgGoUrl = m.group(1).orEmpty().replace("&amp;", "&")
+            }
+        }
+
+        if (gatewayUrl.isEmpty()) {
+            val gxRegex = Pattern.compile("href=[\"'](https?://[^\"']*gamerxyt\\.com[^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
+            val m = gxRegex.matcher(html)
+            if (m.find()) {
+                gatewayUrl = m.group(1).orEmpty().replace("&amp;", "&")
+            }
+        }
+
+        if (nextGenUrl.isEmpty()) {
+            val gw = findGatewayUrl(html, baseUrl)
+            if (!gw.isNullOrBlank()) {
+                nextGenUrl = gw.replace("&amp;", "&")
+            }
+        }
+
+        return TgScanResult(
+            tgGoUrl = tgGoUrl,
+            tgDirectUrl = tgDirectUrl,
+            gatewayUrl = gatewayUrl,
+            nextGenUrl = nextGenUrl
+        )
+    }
+
+    private fun extractTelegramTargetFromTgGoPage(tgGoUrl: String, referer: String? = null): String? {
+        val noRedirectClient = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        var currentUrl = tgGoUrl.replace("&amp;", "&")
+        var currentReferer = referer
+
+        for (hop in 0 until 6) {
+            val reqBuilder = Request.Builder().url(currentUrl)
+            BROWSER_HEADERS.forEach { (k, v) -> reqBuilder.header(k, v) }
+            if (!currentReferer.isNullOrBlank()) {
+                reqBuilder.header("Referer", currentReferer)
+            }
+
+            val response = noRedirectClient.newCall(reqBuilder.build()).execute()
+            val location = response.header("Location")?.trim()?.replace("&amp;", "&")
+            val body = response.body?.string().orEmpty()
+
+            if (!location.isNullOrBlank()) {
+                if (location.startsWith("tg://", ignoreCase = true) ||
+                    ((location.contains("t.me/") || location.contains("telegram.me/")) && !isIgnoredTelegramChannel(location))
+                ) {
+                    return formatTgUrl(location)
+                }
+                if (response.code in 300..399) {
+                    currentReferer = currentUrl
+                    currentUrl = resolveUrl(currentUrl, location)
+                    continue
+                }
+            }
+
+            // Check direct tg:// URL in HTML (meta refresh, anchor href, or JS script)
+            val tgSchemeMatcher = Pattern.compile("(tg://resolve\\?[^\\s\"'<>]+|tg://[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE).matcher(body)
+            if (tgSchemeMatcher.find()) {
+                val found = tgSchemeMatcher.group(1).orEmpty().replace("&amp;", "&")
+                if (found.isNotBlank()) return formatTgUrl(found)
+            }
+
+            // Check https://t.me/... or https://telegram.me/... in HTML
+            val tMeMatcher = Pattern.compile("(https?://(?:t\\.me|telegram\\.me)/[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE).matcher(body)
+            while (tMeMatcher.find()) {
+                val candidate = tMeMatcher.group(1).orEmpty().replace("&amp;", "&")
+                if (candidate.isNotBlank() && !isIgnoredTelegramChannel(candidate)) {
+                    return formatTgUrl(candidate)
+                }
+            }
+
+            break
+        }
+        return null
+    }
+
+    private fun resolveTelegramViaBackendApi(rawUrl: String): String? {
+        return try {
+            val encoded = java.net.URLEncoder.encode(rawUrl, "UTF-8")
+            val apiUrl = "https://moviznow.com/api/resolve-tg?url=$encoded"
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/json")
+                .build()
+            val res = client.newCall(req).execute()
+            if (!res.isSuccessful) return null
+            val body = res.body?.string().orEmpty()
+            val urlMatch = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(body)
+            if (urlMatch.find()) {
+                val extracted = urlMatch.group(1).orEmpty()
+                    .replace("\\/", "/")
+                    .replace("\\u0026", "&")
+                    .trim()
+                if (extracted.isNotBlank()) formatTgUrl(extracted) else null
+            } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Resolves a HubCloud / VCloud / HubDrive / direct link into a Telegram Bot deep link
+     * (`tg://resolve?domain=...&start=...` or `https://t.me/...`).
+     */
+    suspend fun resolveTelegramUrl(rawUrl: String): String? = withContext(Dispatchers.IO) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return@withContext null
+
+        if (trimmed.startsWith("tg://", ignoreCase = true) ||
+            trimmed.contains("t.me/", ignoreCase = true) ||
+            trimmed.contains("telegram.me/", ignoreCase = true)
+        ) {
+            return@withContext formatTgUrl(trimmed)
+        }
+
+        val targetUrl = normalizeUrl(trimmed)
+        var tgGoTarget = ""
+
+        try {
+            // Hop 1: Fetch initial HubCloud / VCloud page
+            val hop1Html = fetchHtml(targetUrl)
+            var found = scanHtmlForTelegramLinks(hop1Html, targetUrl)
+
+            if (found.tgDirectUrl.isNotBlank()) {
+                return@withContext formatTgUrl(found.tgDirectUrl)
+            }
+
+            // Hop 2: Follow intermediate generator link if needed
+            var lastBaseUrl = targetUrl
+            if (found.tgGoUrl.isBlank() && found.gatewayUrl.isBlank() && found.nextGenUrl.isNotBlank()) {
+                val hop2Html = fetchHtml(found.nextGenUrl, referer = targetUrl)
+                lastBaseUrl = found.nextGenUrl
+                found = scanHtmlForTelegramLinks(hop2Html, found.nextGenUrl)
+                if (found.tgDirectUrl.isNotBlank()) {
+                    return@withContext formatTgUrl(found.tgDirectUrl)
+                }
+            }
+
+            tgGoTarget = found.tgGoUrl
+
+            // Hop 3: Follow gamerxyt.com or gateway page if needed
+            if (tgGoTarget.isBlank() && found.gatewayUrl.isNotBlank()) {
+                val gwHtml = fetchHtml(found.gatewayUrl, referer = lastBaseUrl)
+                val gwFound = scanHtmlForTelegramLinks(gwHtml, found.gatewayUrl)
+                if (gwFound.tgDirectUrl.isNotBlank()) {
+                    return@withContext formatTgUrl(gwFound.tgDirectUrl)
+                }
+                tgGoTarget = gwFound.tgGoUrl
+                lastBaseUrl = found.gatewayUrl
+            }
+
+            if (tgGoTarget.isNotBlank()) {
+                val resolvedFromGo = extractTelegramTargetFromTgGoPage(tgGoTarget, referer = lastBaseUrl)
+                if (!resolvedFromGo.isNullOrBlank()) {
+                    return@withContext resolvedFromGo
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to backend API resolver
+        }
+
+        // Fallback to MovizNow backend API (/api/resolve-tg) if direct mobile scraping was blocked by ISP/Cloudflare
+        val apiResolved = resolveTelegramViaBackendApi(trimmed)
+        if (!apiResolved.isNullOrBlank()) {
+            return@withContext apiResolved
+        }
+
+        // Last-resort fallback if we at least found the /tg/go redirect endpoint
+        if (tgGoTarget.isNotBlank()) {
+            return@withContext tgGoTarget
+        }
+
+        null
+    }
 }

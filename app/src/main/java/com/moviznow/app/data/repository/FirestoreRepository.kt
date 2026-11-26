@@ -1203,15 +1203,19 @@ class FirestoreRepository(private val context: Context) {
         onResult: (Boolean, String?) -> Unit
     ) {
         val uid = auth.currentUser?.uid ?: return onResult(false, "No active user session")
+        val previousPhone = _currentUserProfile.value?.phone.orEmpty()
+        val hadPassword = _currentUserProfile.value?.hasPassword == true
+        val cleanPhone = standardizePhone(phone).ifBlank { phone.trim() }
 
         // Optimistic local update
         _currentUserProfile.value?.let { current ->
             val updated = current.copy(
                 displayName = displayName,
-                phone = phone,
+                phone = cleanPhone,
                 city = city ?: current.city,
                 dateOfBirth = dateOfBirth?.trim() ?: current.dateOfBirth,
                 gender = gender?.trim() ?: current.gender,
+                hasPassword = current.hasPassword || !newPassword.isNullOrBlank(),
                 notificationPreferences = notificationPreferences ?: current.notificationPreferences
             )
             _currentUserProfile.value = updated
@@ -1223,7 +1227,7 @@ class FirestoreRepository(private val context: Context) {
                 val nowUtc = ChunkMetaUtils.getUtcVersion()
                 val updates = mutableMapOf<String, Any>(
                     "displayName" to displayName,
-                    "phone" to phone,
+                    "phone" to cleanPhone,
                     "android" to true,
                     "updatedAt" to nowUtc
                 )
@@ -1243,7 +1247,17 @@ class FirestoreRepository(private val context: Context) {
                 }
 
                 if (!newPassword.isNullOrBlank()) {
-                    auth.currentUser?.updatePassword(newPassword)?.await()
+                    try {
+                        auth.currentUser?.updatePassword(newPassword)?.await()
+                    } catch (pwdErr: Exception) {
+                        val userEmail = auth.currentUser?.email ?: _currentUserProfile.value?.email
+                        if (!userEmail.isNullOrBlank()) {
+                            val cred = com.google.firebase.auth.EmailAuthProvider.getCredential(userEmail, newPassword)
+                            auth.currentUser?.linkWithCredential(cred)?.await()
+                        } else {
+                            throw pwdErr
+                        }
+                    }
                     updates["hasPassword"] = true
                 }
 
@@ -1258,6 +1272,18 @@ class FirestoreRepository(private val context: Context) {
 
                 safeStorage.setUserProfileVersion(uid, nowUtc)
                 ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
+
+                // Add/update phone number in whitelisted_phones ONLY when user has created a password
+                val hasPasswordNow = !newPassword.isNullOrBlank() || hadPassword
+                val stdPreviousPhone = standardizePhone(previousPhone).ifBlank { previousPhone.trim() }
+                val isPhoneChanged = cleanPhone != stdPreviousPhone
+                if (hasPasswordNow && (!newPassword.isNullOrBlank() || isPhoneChanged)) {
+                    if (cleanPhone.isNotBlank()) {
+                        linkPhoneToUid(cleanPhone, uid, oldPhone = previousPhone)
+                    } else if (previousPhone.isNotBlank()) {
+                        removePhoneForUid(uid)
+                    }
+                }
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
@@ -1472,11 +1498,13 @@ class FirestoreRepository(private val context: Context) {
         }
     }
 
-    suspend fun linkPhoneToUid(phone: String, uid: String) {
+    suspend fun linkPhoneToUid(phone: String, uid: String, oldPhone: String? = null) {
         if (phone.isBlank() || uid.isBlank()) return
         val standardized = standardizePhone(phone).ifBlank { phone.trim() }
         val stdDigits = standardized.replace(Regex("\\D"), "")
         val last10 = if (stdDigits.length >= 10) stdDigits.takeLast(10) else ""
+        val oldPhoneDigits = oldPhone?.replace(Regex("\\D"), "").orEmpty()
+        val oldPhoneLast10 = if (oldPhoneDigits.length >= 10) oldPhoneDigits.takeLast(10) else ""
 
         try {
             val docRef = firestore.collection("settings").document("whitelisted_phones")
@@ -1497,9 +1525,15 @@ class FirestoreRepository(private val context: Context) {
                         (stdDigits.isNotBlank() && itemDigits == stdDigits) ||
                         (last10.length >= 7 && itemDigits.endsWith(last10))
 
-                val isSameUid = existingUid == uid
+                val isOldPhoneMatch = oldPhoneDigits.isNotBlank() && (
+                        itemDigits == oldPhoneDigits ||
+                        (oldPhoneLast10.length == 10 && itemDigits.takeLast(10) == oldPhoneLast10)
+                )
 
-                if (isSameUid) {
+                val isSameUid = existingUid == uid
+                val isUserOldPhone = isSameUid || (isOldPhoneMatch && (existingUid == uid || existingUid.isNullOrBlank()))
+
+                if (isUserOldPhone) {
                     if (!foundAndUpdated) {
                         newNumbers.add("$standardized:$uid")
                         foundAndUpdated = true
@@ -1531,6 +1565,41 @@ class FirestoreRepository(private val context: Context) {
                 mapOf(
                     "numbers" to deduplicated,
                     "updatedAt" to isoNow
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            ).await()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    suspend fun removePhoneForUid(uid: String) {
+        if (uid.isBlank()) return
+        try {
+            val docRef = firestore.collection("settings").document("whitelisted_phones")
+            val snap = docRef.get().await()
+            if (!snap.exists()) return
+            val data = snap.data ?: emptyMap()
+            val rawNumbers = (data["numbers"] as? List<*>)
+                ?: (data["phones"] as? List<*>)
+                ?: emptyList<Any>()
+
+            val newNumbers = mutableListOf<String>()
+            for (item in rawNumbers) {
+                val (p, existingUid) = parseWhitelistedEntry(item)
+                if (p.isBlank()) continue
+                if (existingUid == uid) continue
+                if (!existingUid.isNullOrBlank()) {
+                    newNumbers.add("$p:$existingUid")
+                } else {
+                    newNumbers.add(p)
+                }
+            }
+
+            docRef.set(
+                mapOf(
+                    "numbers" to newNumbers.distinct(),
+                    "updatedAt" to ChunkMetaUtils.getUtcVersion()
                 ),
                 com.google.firebase.firestore.SetOptions.merge()
             ).await()
@@ -1858,7 +1927,18 @@ class FirestoreRepository(private val context: Context) {
                 safeStorage.setUserProfileVersion(user.uid, nowUtc)
                 ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowUtc)))
 
+                _currentUserProfile.value?.let { current ->
+                    val updated = current.copy(hasPassword = true, requirePasswordReset = false, android = true)
+                    _currentUserProfile.value = updated
+                    safeStorage.setCachedProfile(updated)
+                }
+
                 val syncedProfile = _currentUserProfile.value
+                val userPhone = syncedProfile?.phone?.takeIf { it.isNotBlank() } ?: user.phoneNumber.orEmpty()
+                if (userPhone.isNotBlank()) {
+                    linkPhoneToUid(userPhone, user.uid)
+                }
+
                 com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
                     context = context,
                     explicitUserId = syncedProfile?.uid ?: user.uid,
