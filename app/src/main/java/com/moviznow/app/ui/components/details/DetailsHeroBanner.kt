@@ -298,14 +298,14 @@ fun DetailsHeroBanner(
                     ) {
                         if (isDirectPlaying) {
                             androidx.compose.material3.CircularProgressIndicator(
-                                color = Color.Black,
+                                color = Color.White,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Starting…",
-                                color = Color.Black,
+                                color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1
@@ -314,14 +314,14 @@ fun DetailsHeroBanner(
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = "Play",
-                                tint = Color.Black,
+                                tint = Color.White,
                                 modifier = Modifier.size(19.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = playButtonLabel?.takeIf { it.isNotBlank() }
                                     ?: if (content.type.equals("series", ignoreCase = true)) "Play Series" else "Play Movie",
-                                color = Color.Black,
+                                color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1,
@@ -357,13 +357,13 @@ fun DetailsHeroBanner(
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Play in PlayerFU",
-                            tint = Color.Black,
+                            tint = Color.White,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = "Play",
-                            color = Color.Black,
+                            color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -386,7 +386,7 @@ fun DetailsHeroBanner(
                         )
                     }
                 }
-                val trailerTextColor = if (isYouTubeTrailer) Color.White else Color.Black
+                val trailerTextColor = Color.White
                 Box(
                     modifier = Modifier
                         .weight(1.05f)
@@ -480,7 +480,7 @@ fun DetailsHeroBanner(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "IMDb",
-                                color = Color.Black,
+                                color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Black
                             )
@@ -488,7 +488,7 @@ fun DetailsHeroBanner(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Open IMDb",
-                                tint = Color.Black,
+                                tint = Color.White,
                                 modifier = Modifier.size(13.dp)
                             )
                         }

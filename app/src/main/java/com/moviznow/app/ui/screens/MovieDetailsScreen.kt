@@ -1885,6 +1885,8 @@ fun MovieDetailsScreen(
                 candidates = activeCandidates,
                 linkName = activePlaybackLinkName,
                 linkSize = activePlaybackLinkSize,
+                contentId = currentContent.id,
+                posterUrl = currentContent.posterUrl,
                 isSeries = currentContent.type.equals("series", ignoreCase = true),
                 isZip = activePlaybackIsZip,
                 isMkv = activePlaybackIsMkv,

@@ -204,6 +204,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchIntentDeepLink(intent: android.content.Intent?) {
+        val explicitRoute = intent?.getStringExtra(com.moviznow.app.data.download.InAppDownloadManager.EXTRA_OPEN_ROUTE)
+        if (!explicitRoute.isNullOrBlank()) {
+            pendingDeepLinkFlow.value = PendingDeepLinkEvent(
+                com.moviznow.app.util.DeepLinkDestination.Screen(explicitRoute)
+            )
+            return
+        }
         val destination = com.moviznow.app.util.DeepLinkManager.resolveDestinationFromIntent(intent)
         if (destination != com.moviznow.app.util.DeepLinkDestination.None) {
             pendingDeepLinkFlow.value = PendingDeepLinkEvent(destination)
@@ -337,8 +344,12 @@ class MainActivity : AppCompatActivity() {
                 val favoritesGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                 val watchLaterGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                 val freeMoviesListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val downloadsListState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val moreListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val downloadManager = remember {
+                    com.moviznow.app.data.download.InAppDownloadManager.getInstance(this@MainActivity)
+                }
 
                 // Navigation Stack State
                 var currentRoute by remember { mutableStateOf("home") }
@@ -347,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                 val detailsContentStack = remember { mutableStateListOf<String>() }
                 var isNavigatingBack by remember { mutableStateOf(false) }
                 val tabOrder = remember {
-                    mapOf("home" to 0, "favorites" to 1, "watch_later" to 2, "more" to 3, "profile" to 3)
+                    mapOf("home" to 0, "favorites" to 1, "watch_later" to 2, "downloads" to 3, "more" to 4, "profile" to 4)
                 }
 
                 fun navigateTo(route: String) {
@@ -1315,6 +1326,23 @@ class MainActivity : AppCompatActivity() {
                                         lastOpenedContentId = homeUiState.lastOpenedContentId
                                     )
                                 }
+                                "downloads" -> {
+                                    DownloadsScreen(
+                                        downloadManager = downloadManager,
+                                        onPlayDownloadedFile = { filePath, fileTitle ->
+                                            activePlaybackSession = null
+                                            activeStreamCandidates = emptyList()
+                                            activeStreamUrl = android.net.Uri.fromFile(java.io.File(filePath)).toString()
+                                            activeStreamTitle = fileTitle
+                                            showInAppPlayer = true
+                                        },
+                                        onOpenContentDetails = { id ->
+                                            openContentDetails(id)
+                                        },
+                                        onExploreClick = { navigateTo("home") },
+                                        listState = downloadsListState
+                                    )
+                                }
                                 "more", "profile" -> {
                                     MoreScreen(
                                         userProfile = userProfile,
@@ -1501,7 +1529,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        val showBaseBottomBar = isUserLoggedIn && baseRoute in listOf("home", "favorites", "watch_later", "more", "profile")
+                        val showBaseBottomBar = isUserLoggedIn && baseRoute in listOf("home", "favorites", "watch_later", "downloads", "more", "profile")
                         if (isLandscape) {
                             Row(modifier = layer1Modifier) {
                                 renderBaseScreenBox(Modifier.weight(1f).fillMaxHeight())

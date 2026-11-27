@@ -386,23 +386,32 @@ private fun openBrowserUrl(context: Context, url: String) {
 
 private fun downloadFile(context: Context, url: String, fileName: String) {
     try {
-        val safeFileName = ContentFormatters.buildDownloadFileName(
-            displayTitle = fileName,
-            streamUrl = url
+        com.moviznow.app.data.download.InAppDownloadManager.getInstance(context).enqueueDownload(
+            streamUrl = url,
+            title = fileName,
+            subtitle = "Trailer / Sample"
         )
-        val request = DownloadManager.Request(Uri.parse(url)).apply {
-            setTitle(fileName)
-            setDescription("Downloading with MovizNow")
-            setMimeType(ContentFormatters.resolveDownloadMimeType(safeFileName))
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
-            setAllowedOverMetered(true)
-            setAllowedOverRoaming(true)
-        }
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        dm.enqueue(request)
-        Toast.makeText(context, "Download started: $safeFileName", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "High-speed download started: $fileName", Toast.LENGTH_SHORT).show()
     } catch (_: Exception) {
-        openBrowserUrl(context, url)
+        try {
+            val safeFileName = ContentFormatters.buildDownloadFileName(
+                displayTitle = fileName,
+                streamUrl = url
+            )
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setDescription("Downloading with MovizNow")
+                setMimeType(ContentFormatters.resolveDownloadMimeType(safeFileName))
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+            }
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(context, "Download started: $safeFileName", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            openBrowserUrl(context, url)
+        }
     }
 }

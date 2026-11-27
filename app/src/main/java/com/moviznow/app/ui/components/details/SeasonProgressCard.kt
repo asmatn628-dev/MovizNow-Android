@@ -1609,7 +1609,7 @@ fun StreamLinkActionCard(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isExtracting) {
                                 CircularProgressIndicator(
-                                    color = Color.Black,
+                                    color = Color.White,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -1617,14 +1617,14 @@ fun StreamLinkActionCard(
                                 Icon(
                                     imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.PlayArrow,
                                     contentDescription = "Play",
-                                    tint = if (isLocked) Color(0xFFEF4444) else Color.Black,
+                                    tint = if (isLocked) Color(0xFFEF4444) else Color.White,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isLocked) "Locked" else "Play",
-                                color = if (isLocked) Color(0xFFEF4444) else Color.Black,
+                                color = if (isLocked) Color(0xFFEF4444) else Color.White,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Black
                             )

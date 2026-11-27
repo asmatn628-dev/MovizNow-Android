@@ -30,12 +30,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.ui.theme.Emerald500
@@ -50,6 +52,8 @@ fun PlaybackOptionsModal(
     candidates: List<CandidateLink> = emptyList(),
     linkName: String = "",
     linkSize: String = "",
+    contentId: String = "",
+    posterUrl: String = "",
     isSeries: Boolean = false,
     isZip: Boolean = false,
     isMkv: Boolean = false,
@@ -59,6 +63,21 @@ fun PlaybackOptionsModal(
     onPlayInApp: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val isLightTheme = colorScheme.background.luminance() > 0.5f
+    val modalBgColor = if (isLightTheme) colorScheme.surface else Color(0xFF141418)
+    val modalBorderColor = if (isLightTheme) colorScheme.outline.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f)
+    val primaryTextColor = colorScheme.onSurface
+    val secondaryTextColor = colorScheme.onSurfaceVariant
+    val subtleSurfaceColor = if (isLightTheme) colorScheme.surfaceVariant else Color(0xFF27272A)
+    val chipUnselectedBg = if (isLightTheme) colorScheme.surfaceVariant else Color(0xFF18181B)
+    val chipUnselectedBorder = if (isLightTheme) colorScheme.outline.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
+    val emeraldAccentText = if (isLightTheme) Color(0xFF059669) else Color(0xFF34D399)
+    val mxAccentText = if (isLightTheme) Color(0xFF2563EB) else Color(0xFF60A5FA)
+    val vlcAccentText = if (isLightTheme) Color(0xFFEA580C) else Color(0xFFFB923C)
+    val warningAccentText = if (isLightTheme) Color(0xFFD97706) else Color(0xFFFBBF24)
+    val telegramAccentText = if (isLightTheme) Color(0xFF0284C7) else TelegramBlue
+
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenWidthDp > configuration.screenHeightDp
@@ -120,9 +139,9 @@ fun PlaybackOptionsModal(
     ) { animateAndDismiss ->
         Surface(
             shape = RoundedCornerShape(if (isLandscape) 20.dp else 22.dp),
-            color = Color(0xFF141418),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-            tonalElevation = 8.dp,
+            color = modalBgColor,
+            border = BorderStroke(1.dp, modalBorderColor),
+            tonalElevation = if (isLightTheme) 2.dp else 8.dp,
             shadowElevation = 20.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -150,7 +169,7 @@ fun PlaybackOptionsModal(
                             text = if (isZip) "Download Season Pack" else "Play Content",
                             fontSize = if (isLandscape) 16.5.sp else 18.sp,
                             fontWeight = FontWeight.Black,
-                            color = Color.White
+                            color = primaryTextColor
                         )
                         Spacer(modifier = Modifier.height(if (isLandscape) 2.dp else 4.dp))
                         Row(
@@ -166,7 +185,7 @@ fun PlaybackOptionsModal(
                                     }
                                 },
                                 fontSize = if (isLandscape) 12.sp else 12.5.sp,
-                                color = Color(0xFFA1A1AA),
+                                color = secondaryTextColor,
                                 maxLines = if (isLandscape) 1 else 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -175,13 +194,13 @@ fun PlaybackOptionsModal(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF10B981).copy(alpha = 0.12f))
-                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF10B981).copy(alpha = if (isLightTheme) 0.14f else 0.12f))
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = if (isLightTheme) 0.42f else 0.3f), RoundedCornerShape(6.dp))
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = linkSize,
-                                        color = Color(0xFF34D399),
+                                        color = emeraldAccentText,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -201,12 +220,12 @@ fun PlaybackOptionsModal(
                                 scaleOnFocus = 1.12f
                             )
                             .clip(CircleShape)
-                            .background(Color(0xFF27272A))
+                            .background(subtleSurfaceColor)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color(0xFFA1A1AA),
+                            tint = secondaryTextColor,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -219,7 +238,7 @@ fun PlaybackOptionsModal(
                             text = "Select Server",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFA1A1AA)
+                            color = secondaryTextColor
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(sortedCandidates) { index, cand ->
@@ -238,8 +257,8 @@ fun PlaybackOptionsModal(
                                 Surface(
                                     onClick = { selectedUrl = cand.url },
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isChosen) Emerald500 else Color(0xFF18181B),
-                                    border = if (isChosen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                    color = if (isChosen) Emerald500 else chipUnselectedBg,
+                                    border = if (isChosen) null else BorderStroke(1.dp, chipUnselectedBorder),
                                     modifier = Modifier.tvFocusTarget(
                                         label = label,
                                         category = "BUTTON",
@@ -249,7 +268,7 @@ fun PlaybackOptionsModal(
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (isChosen) Color.Black else Color.White,
+                                        color = if (isChosen) Color.White else primaryTextColor,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 11.dp, vertical = if (isLandscape) 6.dp else 8.dp)
@@ -290,13 +309,13 @@ fun PlaybackOptionsModal(
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                tint = Color.Black,
+                                tint = Color.White,
                                 modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = playLabel,
-                                color = Color.Black,
+                                color = Color.White,
                                 fontWeight = FontWeight.Black,
                                 fontSize = if (isLandscape) 13.sp else 14.5.sp,
                                 maxLines = 1,
@@ -318,8 +337,8 @@ fun PlaybackOptionsModal(
                                 scaleOnFocus = 1.03f
                             )
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Emerald500.copy(alpha = 0.14f))
-                            .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .background(Emerald500.copy(alpha = if (isLightTheme) 0.12f else 0.14f))
+                            .border(1.dp, Emerald500.copy(alpha = if (isLightTheme) 0.45f else 0.35f), RoundedCornerShape(12.dp))
                             .clickable {
                                 onDismiss()
                                 launchGenericPlayer(context, selectedUrl, title)
@@ -330,13 +349,13 @@ fun PlaybackOptionsModal(
                             Icon(
                                 imageVector = Icons.Default.PlayCircleOutline,
                                 contentDescription = null,
-                                tint = Color(0xFF34D399),
+                                tint = emeraldAccentText,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Play in Video Player",
-                                color = Color(0xFF34D399),
+                                color = emeraldAccentText,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = if (isLandscape) 12.5.sp else 13.5.sp,
                                 maxLines = 1,
@@ -364,8 +383,8 @@ fun PlaybackOptionsModal(
                                     scaleOnFocus = 1.04f
                                 )
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF3B82F6).copy(alpha = 0.16f))
-                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .background(Color(0xFF3B82F6).copy(alpha = if (isLightTheme) 0.11f else 0.16f))
+                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = if (isLightTheme) 0.42f else 0.35f), RoundedCornerShape(12.dp))
                                 .clickable {
                                     onDismiss()
                                     launchMxPlayer(context, selectedUrl, title)
@@ -376,13 +395,13 @@ fun PlaybackOptionsModal(
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = null,
-                                    tint = Color(0xFF60A5FA),
+                                    tint = mxAccentText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "MX Player",
-                                    color = Color(0xFF60A5FA),
+                                    color = mxAccentText,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp
                                 )
@@ -401,8 +420,8 @@ fun PlaybackOptionsModal(
                                     scaleOnFocus = 1.04f
                                 )
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFFF97316).copy(alpha = 0.16f))
-                                .border(1.dp, Color(0xFFF97316).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .background(Color(0xFFF97316).copy(alpha = if (isLightTheme) 0.11f else 0.16f))
+                                .border(1.dp, Color(0xFFF97316).copy(alpha = if (isLightTheme) 0.42f else 0.35f), RoundedCornerShape(12.dp))
                                 .clickable {
                                     onDismiss()
                                     launchVlc(context, selectedUrl, title)
@@ -413,13 +432,13 @@ fun PlaybackOptionsModal(
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = null,
-                                    tint = Color(0xFFFB923C),
+                                    tint = vlcAccentText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "VLC Player",
-                                    color = Color(0xFFFB923C),
+                                    color = vlcAccentText,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp
                                 )
@@ -462,13 +481,13 @@ fun PlaybackOptionsModal(
                             )
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.16f)
-                                else Color(0xFF27272A)
+                                if (reportedLocal) Color(0xFFF59E0B).copy(alpha = if (isLightTheme) 0.14f else 0.16f)
+                                else subtleSurfaceColor
                             )
                             .border(
                                 1.dp,
-                                if (reportedLocal) Color(0xFFF59E0B).copy(alpha = 0.35f)
-                                else Color.White.copy(alpha = 0.1f),
+                                if (reportedLocal) Color(0xFFF59E0B).copy(alpha = if (isLightTheme) 0.45f else 0.35f)
+                                else chipUnselectedBorder,
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable(enabled = !reportedLocal) {
@@ -484,20 +503,20 @@ fun PlaybackOptionsModal(
                                 Icon(
                                     imageVector = Icons.Default.ReportProblem,
                                     contentDescription = null,
-                                    tint = if (reportedLocal) Color(0xFFFBBF24) else Color(0xFFA1A1AA),
+                                    tint = if (reportedLocal) warningAccentText else secondaryTextColor,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (reportedLocal) "Link Reported" else "Report Link",
-                                    color = if (reportedLocal) Color(0xFFFBBF24) else Color.White,
+                                    color = if (reportedLocal) warningAccentText else primaryTextColor,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.5.sp
                                 )
                             }
                             Text(
                                 text = if (reportedLocal) "(Pending)" else "(if not Working)",
-                                color = if (reportedLocal) Color(0xFFFBBF24).copy(alpha = 0.8f) else Color(0xFF71717A),
+                                color = if (reportedLocal) warningAccentText.copy(alpha = 0.85f) else secondaryTextColor,
                                 fontSize = 9.5.sp
                             )
                         }
@@ -514,8 +533,8 @@ fun PlaybackOptionsModal(
                                 scaleOnFocus = 1.04f
                             )
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF27272A))
-                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                            .background(subtleSurfaceColor)
+                            .border(1.dp, chipUnselectedBorder, RoundedCornerShape(12.dp))
                             .clickable {
                                 copyToClipboard(context, selectedUrl)
                                 copied = true
@@ -526,13 +545,13 @@ fun PlaybackOptionsModal(
                             Icon(
                                 imageVector = if (copied) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
                                 contentDescription = null,
-                                tint = if (copied) Color(0xFF34D399) else Color.White,
+                                tint = if (copied) emeraldAccentText else primaryTextColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (copied) "Copied!" else "Copy Link",
-                                color = if (copied) Color(0xFF34D399) else Color.White,
+                                color = if (copied) emeraldAccentText else primaryTextColor,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp
                             )
@@ -562,7 +581,14 @@ fun PlaybackOptionsModal(
                             .background(downloadGradient)
                             .clickable {
                                 onDismiss()
-                                downloadVideo(context, selectedUrl, title, linkName)
+                                downloadVideo(
+                                    context = context,
+                                    streamUrl = selectedUrl,
+                                    title = title,
+                                    linkName = linkName,
+                                    contentId = contentId,
+                                    posterUrl = posterUrl
+                                )
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -596,8 +622,8 @@ fun PlaybackOptionsModal(
                                 scaleOnFocus = 1.03f
                             )
                             .clip(RoundedCornerShape(12.dp))
-                            .background(TelegramBlue.copy(alpha = 0.15f))
-                            .border(1.dp, TelegramBlue.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .background(TelegramBlue.copy(alpha = if (isLightTheme) 0.11f else 0.15f))
+                            .border(1.dp, TelegramBlue.copy(alpha = if (isLightTheme) 0.42f else 0.35f), RoundedCornerShape(12.dp))
                             .clickable {
                                 onDismiss()
                                 launchTelegram(context, selectedUrl, title)
@@ -608,13 +634,13 @@ fun PlaybackOptionsModal(
                             Icon(
                                 imageVector = Icons.Default.Send,
                                 contentDescription = null,
-                                tint = TelegramBlue,
+                                tint = telegramAccentText,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Share in Telegram",
-                                color = TelegramBlue,
+                                color = telegramAccentText,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = if (isLandscape) 12.sp else 12.5.sp,
                                 maxLines = 1,
@@ -698,31 +724,43 @@ private fun launchGenericPlayer(context: Context, streamUrl: String, title: Stri
     }
 }
 
-private fun downloadVideo(context: Context, streamUrl: String, title: String, linkName: String = "") {
+private fun downloadVideo(
+    context: Context,
+    streamUrl: String,
+    title: String,
+    linkName: String = "",
+    contentId: String = "",
+    posterUrl: String = ""
+) {
     try {
-        val fileName = ContentFormatters.buildDownloadFileName(
-            displayTitle = title,
+        val resolvedQuality = ContentFormatters.resolvePlaybackQuality(linkName)
+        InAppDownloadManager.getInstance(context).enqueueDownload(
             streamUrl = streamUrl,
-            linkName = linkName
+            title = title,
+            subtitle = resolvedQuality.ifBlank { linkName },
+            contentId = contentId,
+            posterUrl = posterUrl
         )
-        val request = DownloadManager.Request(Uri.parse(streamUrl))
-            .setTitle(title)
-            .setDescription("Downloading via MovizNow")
-            .setMimeType(ContentFormatters.resolveDownloadMimeType(fileName))
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(true)
-
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        dm.enqueue(request)
-        Toast.makeText(context, "Download started: $fileName", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "High-speed download started: $title", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         try {
-            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(streamUrl)).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(browserIntent)
+            val fileName = ContentFormatters.buildDownloadFileName(
+                displayTitle = title,
+                streamUrl = streamUrl,
+                linkName = linkName
+            )
+            val request = DownloadManager.Request(Uri.parse(streamUrl))
+                .setTitle(title)
+                .setDescription("Downloading via MovizNow")
+                .setMimeType(ContentFormatters.resolveDownloadMimeType(fileName))
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(context, "Download started: $fileName", Toast.LENGTH_LONG).show()
         } catch (_: Exception) {
             Toast.makeText(context, "Failed to start download: ${e.message}", Toast.LENGTH_LONG).show()
         }

@@ -229,6 +229,13 @@ fun MoreScreen(
                     onClick = { showThemeDialog = true }
                 )
                 HubMenuItem(
+                    icon = Icons.Default.Download,
+                    iconTint = Emerald500,
+                    title = "Downloads Manager",
+                    subtitle = "High-speed multi-thread downloads, pause & resume",
+                    onClick = { onNavigate("downloads") }
+                )
+                HubMenuItem(
                     icon = Icons.Default.CleaningServices,
                     iconTint = Emerald500,
                     title = "Clear Cached Media",

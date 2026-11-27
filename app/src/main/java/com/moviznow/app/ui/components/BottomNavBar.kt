@@ -24,6 +24,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Free : Screen("free", "Free", Icons.Default.PlayCircle)
     object Favorites : Screen("favorites", "Favorites", Icons.Default.Favorite)
     object WatchLater : Screen("watch_later", "Watchlist", Icons.Default.Bookmark)
+    object Downloads : Screen("downloads", "Downloads", Icons.Default.Download)
     object More : Screen("more", "More", Icons.Default.Menu)
 }
 
@@ -31,6 +32,7 @@ val bottomNavScreens = listOf(
     Screen.Home,
     Screen.Favorites,
     Screen.WatchLater,
+    Screen.Downloads,
     Screen.More
 )
 
