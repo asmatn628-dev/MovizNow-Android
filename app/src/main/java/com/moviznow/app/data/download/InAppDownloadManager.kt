@@ -689,17 +689,66 @@ class InAppDownloadManager private constructor(private val context: Context) {
         syncForegroundServiceState()
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
     private fun syncForegroundServiceState() {
         val hasActiveOrQueued = activeJobs.isNotEmpty() || _tasks.value.any {
             it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
         }
+        if (hasActiveOrQueued) {
+            acquireBackgroundLocks()
+        } else {
+            releaseBackgroundLocks()
+        }
+    }
+
+    private fun acquireBackgroundLocks() {
         runCatching {
-            val serviceIntent = Intent(context, MovizDownloadService::class.java)
-            if (hasActiveOrQueued) {
-                ContextCompat.startForegroundService(context, serviceIntent)
-            } else {
-                context.stopService(serviceIntent)
+            if (wakeLock == null) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "MovizNow:HighSpeedDownloadWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
             }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4L * 60L * 60L * 1000L)
+            }
+        }
+        runCatching {
+            if (wifiLock == null) {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(lockMode, "MovizNow:HighSpeedDownloadWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseBackgroundLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+            wakeLock = null
+        }
+        runCatching {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+            wifiLock = null
         }
     }
 
@@ -724,35 +773,6 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 activityContext.startActivity(appDetailsIntent)
             } catch (_: Exception) {}
         }
-    }
-
-    fun getForegroundServiceNotification(): Pair<Int, android.app.Notification> {
-        ensureNotificationChannels()
-        val activeTask = _tasks.value.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
-            ?: _tasks.value.firstOrNull { it.status == DownloadStatus.QUEUED }
-        if (activeTask != null) {
-            return buildTaskNotification(activeTask)
-        }
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_ROUTE, "downloads")
-        }
-        val contentPendingIntent = PendingIntent.getActivity(
-            context,
-            69999,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val fallback = NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
-            .setSmallIcon(R.drawable.ic_notification_logo)
-            .setContentTitle("Preparing download…")
-            .setContentIntent(contentPendingIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .build()
-        return 69999 to fallback
     }
 
     private fun startTaskWorker(taskId: String) {
@@ -1090,105 +1110,5 @@ class InAppDownloadManager private constructor(private val context: Context) {
             null
         }
     }
-}
-
-/**
- * Foreground Service that keeps background downloads alive when the app is minimized,
- * the screen is off, or Battery Saver / Doze mode is active.
- * Acquires a partial CPU WakeLock and High-Perf WifiLock while downloads are running,
- * and releases them immediately when all downloads complete or pause.
- */
-class MovizDownloadService : Service() {
-
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var lastForegroundId: Int = 69999
-
-    override fun onCreate() {
-        super.onCreate()
-        acquireLocks()
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        acquireLocks()
-        runCatching {
-            val manager = InAppDownloadManager.getInstance(applicationContext)
-            val (notifId, notification) = manager.getForegroundServiceNotification()
-            lastForegroundId = notifId
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(notifId, notification)
-            }
-        }
-        return START_STICKY
-    }
-
-    private fun acquireLocks() {
-        runCatching {
-            if (wakeLock == null) {
-                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = pm?.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "MovizNow:HighSpeedDownloadWakeLock"
-                )?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wakeLock?.isHeld == false) {
-                // Max 4 hours safety timeout per continuous session
-                wakeLock?.acquire(4L * 60L * 60L * 1000L)
-            }
-        }
-        runCatching {
-            if (wifiLock == null) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                @Suppress("DEPRECATION")
-                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm?.createWifiLock(lockMode, "MovizNow:HighSpeedDownloadWifiLock")?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wifiLock?.isHeld == false) {
-                wifiLock?.acquire()
-            }
-        }
-    }
-
-    private fun releaseLocks() {
-        runCatching {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-            wakeLock = null
-        }
-        runCatching {
-            if (wifiLock?.isHeld == true) {
-                wifiLock?.release()
-            }
-            wifiLock = null
-        }
-    }
-
-    override fun onDestroy() {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(
-                    if (lastForegroundId == 69999) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(lastForegroundId == 69999)
-            }
-        }
-        releaseLocks()
-        super.onDestroy()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 }
 
