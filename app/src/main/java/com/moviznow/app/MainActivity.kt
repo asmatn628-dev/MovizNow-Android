@@ -1529,6 +1529,13 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
+                        val downloadTasks by downloadManager.tasks.collectAsState()
+                        val activeOrPendingDownloadsCount = remember(downloadTasks) {
+                            downloadTasks.count {
+                                it.status != com.moviznow.app.data.download.DownloadStatus.COMPLETED
+                            }
+                        }
+
                         val showBaseBottomBar = isUserLoggedIn && baseRoute in listOf("home", "favorites", "watch_later", "downloads", "more", "profile")
                         if (isLandscape) {
                             Row(modifier = layer1Modifier) {
@@ -1536,6 +1543,7 @@ class MainActivity : AppCompatActivity() {
                                 if (showBaseBottomBar) {
                                     BottomNavBar(
                                         currentRoute = baseRoute,
+                                        activeDownloadCount = activeOrPendingDownloadsCount,
                                         isVertical = true,
                                         onNavigate = { route ->
                                             isSearchActive = false
@@ -1550,6 +1558,7 @@ class MainActivity : AppCompatActivity() {
                                 if (showBaseBottomBar) {
                                     BottomNavBar(
                                         currentRoute = baseRoute,
+                                        activeDownloadCount = activeOrPendingDownloadsCount,
                                         isVertical = false,
                                         onNavigate = { route ->
                                             isSearchActive = false

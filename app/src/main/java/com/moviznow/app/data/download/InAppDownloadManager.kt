@@ -248,114 +248,116 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
+    fun buildTaskNotification(task: DownloadTaskItem): Pair<Int, android.app.Notification> {
+        ensureNotificationChannels()
+        val notifId = notificationIdFor(task.id)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ROUTE, "downloads")
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        fun actionPendingIntent(action: String, offset: Int): PendingIntent {
+            val broadcastIntent = Intent(context, DownloadNotificationReceiver::class.java).apply {
+                this.action = action
+                putExtra(EXTRA_TASK_ID, task.id)
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                notifId + offset,
+                broadcastIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val displayTitle = task.fileName.ifBlank { task.title }
+
+        val channelId = when (task.status) {
+            DownloadStatus.COMPLETED, DownloadStatus.FAILED -> CHANNEL_COMPLETE_ID
+            else -> CHANNEL_PROGRESS_ID
+        }
+
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notification_logo)
+            .setContentIntent(contentPendingIntent)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+
+        when (task.status) {
+            DownloadStatus.QUEUED -> {
+                builder
+                    .setContentTitle(displayTitle)
+                    .setContentText("Queued for high-speed download…")
+                    .setProgress(100, 0, true)
+                    .setOngoing(true)
+                    .addAction(0, "Pause", actionPendingIntent(ACTION_PAUSE, 1))
+                    .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
+            }
+            DownloadStatus.DOWNLOADING -> {
+                val sizePart = if (task.totalBytes > 0L) {
+                    "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+                } else {
+                    formatBytes(task.downloadedBytes)
+                }
+                val speedPart = if (task.speedBytesPerSec > 0L) " • ${formatSpeed(task.speedBytesPerSec)}" else ""
+                val etaPart = if (task.etaSeconds > 0L) " • ${formatEta(task.etaSeconds)} left" else ""
+                builder
+                    .setContentTitle(displayTitle)
+                    .setContentText("${task.progressPercent}% • $sizePart$speedPart$etaPart")
+                    .setSubText("${task.threadCount}x Turbo")
+                    .setProgress(100, task.progressPercent, task.totalBytes <= 0L)
+                    .setOngoing(true)
+                    .addAction(0, "Pause", actionPendingIntent(ACTION_PAUSE, 1))
+                    .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
+            }
+            DownloadStatus.PAUSED -> {
+                val sizePart = if (task.totalBytes > 0L) {
+                    "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+                } else {
+                    formatBytes(task.downloadedBytes)
+                }
+                builder
+                    .setContentTitle("Paused • $displayTitle")
+                    .setContentText("${task.progressPercent}% ($sizePart)")
+                    .setProgress(100, task.progressPercent, false)
+                    .setOngoing(false)
+                    .addAction(0, "Resume", actionPendingIntent(ACTION_RESUME, 2))
+                    .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
+            }
+            DownloadStatus.COMPLETED -> {
+                builder
+                    .setContentTitle("Download Complete")
+                    .setContentText("$displayTitle • ${formatBytes(task.totalBytes)}")
+                    .setProgress(0, 0, false)
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            }
+            DownloadStatus.FAILED -> {
+                builder
+                    .setContentTitle("Download Failed • $displayTitle")
+                    .setContentText(task.errorMessage ?: "Tap to retry in Downloads")
+                    .setProgress(0, 0, false)
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .addAction(0, "Retry", actionPendingIntent(ACTION_RESUME, 2))
+                    .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
+            }
+        }
+
+        return notifId to builder.build()
+    }
+
     private fun syncTaskNotification(task: DownloadTaskItem) {
         if (!hasNotificationPermission()) return
         runCatching {
-            val notifId = notificationIdFor(task.id)
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_OPEN_ROUTE, "downloads")
-            }
-            val contentPendingIntent = PendingIntent.getActivity(
-                context,
-                notifId,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            fun actionPendingIntent(action: String, offset: Int): PendingIntent {
-                val broadcastIntent = Intent(context, DownloadNotificationReceiver::class.java).apply {
-                    this.action = action
-                    putExtra(EXTRA_TASK_ID, task.id)
-                }
-                return PendingIntent.getBroadcast(
-                    context,
-                    notifId + offset,
-                    broadcastIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            }
-
-            val displayTitle = if (task.subtitle.isNotBlank() && !task.title.contains(task.subtitle, ignoreCase = true)) {
-                "${task.title} (${task.subtitle})"
-            } else {
-                task.title
-            }
-
-            val channelId = when (task.status) {
-                DownloadStatus.COMPLETED, DownloadStatus.FAILED -> CHANNEL_COMPLETE_ID
-                else -> CHANNEL_PROGRESS_ID
-            }
-
-            val builder = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_notification_logo)
-                .setContentIntent(contentPendingIntent)
-                .setOnlyAlertOnce(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-
-            when (task.status) {
-                DownloadStatus.QUEUED -> {
-                    builder
-                        .setContentTitle(displayTitle)
-                        .setContentText("Queued for high-speed download…")
-                        .setProgress(100, 0, true)
-                        .setOngoing(true)
-                        .addAction(0, "Pause", actionPendingIntent(ACTION_PAUSE, 1))
-                        .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
-                }
-                DownloadStatus.DOWNLOADING -> {
-                    val sizePart = if (task.totalBytes > 0L) {
-                        "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
-                    } else {
-                        formatBytes(task.downloadedBytes)
-                    }
-                    val speedPart = if (task.speedBytesPerSec > 0L) " • ${formatSpeed(task.speedBytesPerSec)}" else ""
-                    val etaPart = if (task.etaSeconds > 0L) " • ${formatEta(task.etaSeconds)} left" else ""
-                    builder
-                        .setContentTitle(displayTitle)
-                        .setContentText("${task.progressPercent}% • $sizePart$speedPart$etaPart")
-                        .setSubText("${task.threadCount}x Turbo")
-                        .setProgress(100, task.progressPercent, task.totalBytes <= 0L)
-                        .setOngoing(true)
-                        .addAction(0, "Pause", actionPendingIntent(ACTION_PAUSE, 1))
-                        .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
-                }
-                DownloadStatus.PAUSED -> {
-                    val sizePart = if (task.totalBytes > 0L) {
-                        "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
-                    } else {
-                        formatBytes(task.downloadedBytes)
-                    }
-                    builder
-                        .setContentTitle("Paused • $displayTitle")
-                        .setContentText("${task.progressPercent}% ($sizePart)")
-                        .setProgress(100, task.progressPercent, false)
-                        .setOngoing(false)
-                        .addAction(0, "Resume", actionPendingIntent(ACTION_RESUME, 2))
-                        .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
-                }
-                DownloadStatus.COMPLETED -> {
-                    builder
-                        .setContentTitle("Download Complete")
-                        .setContentText("$displayTitle • ${formatBytes(task.totalBytes)}")
-                        .setProgress(0, 0, false)
-                        .setOngoing(false)
-                        .setAutoCancel(true)
-                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                }
-                DownloadStatus.FAILED -> {
-                    builder
-                        .setContentTitle("Download Failed • $displayTitle")
-                        .setContentText(task.errorMessage ?: "Tap to retry in Downloads Manager")
-                        .setProgress(0, 0, false)
-                        .setOngoing(false)
-                        .setAutoCancel(true)
-                        .addAction(0, "Retry", actionPendingIntent(ACTION_RESUME, 2))
-                        .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
-                }
-            }
-
-            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            val (notifId, notification) = buildTaskNotification(task)
+            NotificationManagerCompat.from(context).notify(notifId, notification)
         }
     }
 
@@ -389,19 +391,22 @@ class InAppDownloadManager private constructor(private val context: Context) {
             // Any task that was DOWNLOADING or QUEUED when the process died becomes PAUSED so user can resume cleanly
             val normalized = loaded.map { item ->
                 val f = File(item.filePath)
+                val cleanTitle = ContentFormatters.formatInAppDownloadTitle(item.title, item.subtitle)
                 if (item.status == DownloadStatus.COMPLETED && !f.exists()) {
                     item.copy(
+                        title = cleanTitle,
                         status = DownloadStatus.FAILED,
                         errorMessage = "File was removed from storage"
                     )
                 } else if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
                     item.copy(
+                        title = cleanTitle,
                         status = DownloadStatus.PAUSED,
                         speedBytesPerSec = 0L,
                         etaSeconds = -1L
                     )
                 } else {
-                    item.copy(speedBytesPerSec = 0L, etaSeconds = -1L)
+                    item.copy(title = cleanTitle, speedBytesPerSec = 0L, etaSeconds = -1L)
                 }
             }
             _tasks.value = normalized
@@ -439,6 +444,21 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
+    private fun resolveSupportContactNumber(): String {
+        return try {
+            val settingsPrefs = context.getSharedPreferences("moviznow_settings_prefs", Context.MODE_PRIVATE)
+            val rawJson = settingsPrefs.getString("cached_app_settings", null)
+            val rawSupport = if (!rawJson.isNullOrBlank()) {
+                org.json.JSONObject(rawJson).optString("supportNumber", "")
+            } else {
+                ""
+            }
+            ContentFormatters.formatContactNumber(rawSupport)
+        } catch (_: Exception) {
+            ContentFormatters.formatContactNumber(null)
+        }
+    }
+
     /**
      * Enqueues a new high-speed download or resumes an existing one for the same URL/title.
      */
@@ -450,8 +470,19 @@ class InAppDownloadManager private constructor(private val context: Context) {
         posterUrl: String = ""
     ): DownloadTaskItem {
         val cleanUrl = streamUrl.trim()
+        val contactNumber = resolveSupportContactNumber()
+        val inAppTitle = ContentFormatters.formatInAppDownloadTitle(title, subtitle)
+        val rawFileName = ContentFormatters.buildDownloadFileName(
+            displayTitle = title,
+            streamUrl = cleanUrl,
+            linkName = subtitle,
+            contactNumber = contactNumber
+        )
         val existing = _tasks.value.firstOrNull {
-            it.streamUrl == cleanUrl || (it.title == title && it.subtitle == subtitle && it.status != DownloadStatus.COMPLETED)
+            it.streamUrl == cleanUrl ||
+                ((it.title == inAppTitle || it.title == title || it.fileName == rawFileName) &&
+                    it.subtitle == subtitle &&
+                    it.status != DownloadStatus.COMPLETED)
         }
         if (existing != null) {
             if (existing.status == DownloadStatus.PAUSED || existing.status == DownloadStatus.FAILED) {
@@ -460,11 +491,6 @@ class InAppDownloadManager private constructor(private val context: Context) {
             return existing
         }
 
-        val rawFileName = ContentFormatters.buildDownloadFileName(
-            displayTitle = title,
-            streamUrl = cleanUrl,
-            linkName = subtitle
-        )
         val downloadsDir = getDownloadsDirectory()
         val targetFile = resolveUniqueFile(downloadsDir, rawFileName)
         val mimeType = ContentFormatters.resolveDownloadMimeType(targetFile.name)
@@ -473,7 +499,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val newTask = DownloadTaskItem(
             id = taskId,
             contentId = contentId,
-            title = title,
+            title = inAppTitle,
             subtitle = subtitle,
             posterUrl = posterUrl,
             streamUrl = cleanUrl,
@@ -700,13 +726,13 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
-    fun buildForegroundEngineNotification(): android.app.Notification {
+    fun getForegroundServiceNotification(): Pair<Int, android.app.Notification> {
         ensureNotificationChannels()
-        val runningTasks = _tasks.value.filter {
-            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+        val activeTask = _tasks.value.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
+            ?: _tasks.value.firstOrNull { it.status == DownloadStatus.QUEUED }
+        if (activeTask != null) {
+            return buildTaskNotification(activeTask)
         }
-        val activeCount = runningTasks.size.coerceAtLeast(1)
-        val totalSpeed = runningTasks.sumOf { it.speedBytesPerSec }
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_ROUTE, "downloads")
@@ -717,16 +743,16 @@ class InAppDownloadManager private constructor(private val context: Context) {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val speedLabel = if (totalSpeed > 0L) " • ${formatSpeed(totalSpeed)}" else ""
-        return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
+        val fallback = NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_notification_logo)
-            .setContentTitle("MovizNow Background Download Engine")
-            .setContentText("$activeCount download(s) active in background$speedLabel")
+            .setContentTitle("Preparing download…")
             .setContentIntent(contentPendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .build()
+        return 69999 to fallback
     }
 
     private fun startTaskWorker(taskId: String) {
@@ -1076,6 +1102,7 @@ class MovizDownloadService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var lastForegroundId: Int = 69999
 
     override fun onCreate() {
         super.onCreate()
@@ -1086,11 +1113,12 @@ class MovizDownloadService : Service() {
         acquireLocks()
         runCatching {
             val manager = InAppDownloadManager.getInstance(applicationContext)
-            val notification = manager.buildForegroundEngineNotification()
+            val (notifId, notification) = manager.getForegroundServiceNotification()
+            lastForegroundId = notifId
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(69999, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
-                startForeground(69999, notification)
+                startForeground(notifId, notification)
             }
         }
         return START_STICKY
@@ -1147,6 +1175,16 @@ class MovizDownloadService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(
+                    if (lastForegroundId == 69999) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(lastForegroundId == 69999)
+            }
+        }
         releaseLocks()
         super.onDestroy()
     }

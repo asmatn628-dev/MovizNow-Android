@@ -62,7 +62,6 @@ fun DownloadsScreen(
 
     var selectedFilter by remember { mutableStateOf("all") } // all, active, completed
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var showAddUrlDialog by remember { mutableStateOf(false) }
     var taskPendingDelete by remember { mutableStateOf<DownloadTaskItem?>(null) }
 
     val activeTasksCount = remember(tasks) {
@@ -145,16 +144,19 @@ fun DownloadsScreen(
                                 )
                             }
 
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "Downloads Manager",
+                                        text = "Downloads",
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
@@ -162,10 +164,12 @@ fun DownloadsScreen(
                                     ) {
                                         Text(
                                             text = "${threadsPerTask}x TURBO",
-                                            fontSize = 9.5.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.Black,
                                             color = Emerald500,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
                                 }
@@ -177,57 +181,34 @@ fun DownloadsScreen(
                                     },
                                     fontSize = 12.sp,
                                     color = if (totalAggregateSpeed > 0L) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (totalAggregateSpeed > 0L) FontWeight.Bold else FontWeight.Medium
+                                    fontWeight = if (totalAggregateSpeed > 0L) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            // Add Direct Link Download Button
-                            IconButton(
-                                onClick = { showAddUrlDialog = true },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("add_download_url_button")
-                                    .tvFocusTarget(
-                                        label = "Add Direct Download URL",
-                                        category = "DOWNLOADS",
-                                        actionHint = "OK • Add URL",
-                                        shape = CircleShape
-                                    )
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surface)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddLink,
-                                    contentDescription = "Add Download URL",
-                                    tint = Emerald500,
-                                    modifier = Modifier.size(19.dp)
+                        // Speed & Threads Settings Button
+                        IconButton(
+                            onClick = { showSettingsSheet = true },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("download_settings_button")
+                                .tvFocusTarget(
+                                    label = "Download Speed & Threads Settings",
+                                    category = "DOWNLOADS",
+                                    actionHint = "OK • Settings",
+                                    shape = CircleShape
                                 )
-                            }
-
-                            // Speed & Threads Settings Button
-                            IconButton(
-                                onClick = { showSettingsSheet = true },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("download_settings_button")
-                                    .tvFocusTarget(
-                                        label = "Download Speed & Threads Settings",
-                                        category = "DOWNLOADS",
-                                        actionHint = "OK • Settings",
-                                        shape = CircleShape
-                                    )
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surface)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Tune,
-                                    contentDescription = "Download Settings",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surface)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Download Settings",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
 
@@ -508,10 +489,8 @@ fun DownloadsScreen(
                     onOpenExternal = {
                         openDownloadedFileExternally(context, task)
                     },
-                    onCopyLink = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Download URL", task.streamUrl))
-                        Toast.makeText(context, "Download link copied!", Toast.LENGTH_SHORT).show()
+                    onShareFile = {
+                        shareDownloadedFile(context, task)
                     },
                     onOpenContent = if (task.contentId.isNotBlank() && onOpenContentDetails != null) {
                         { onOpenContentDetails(task.contentId) }
@@ -543,14 +522,35 @@ fun DownloadsScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Remove Download?",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { taskPendingDelete = null },
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("close_remove_download_dialog")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Text(
-                        text = "Remove Download?",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = targetToDelete.title,
+                        text = com.moviznow.app.data.util.ContentFormatters.formatInAppDownloadTitle(
+                            targetToDelete.title,
+                            targetToDelete.subtitle
+                        ),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -558,20 +558,26 @@ fun DownloadsScreen(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { taskPendingDelete = null }) {
-                            Text("Cancel")
-                        }
                         if (targetToDelete.status == DownloadStatus.COMPLETED) {
                             OutlinedButton(
                                 onClick = {
                                     downloadManager.removeDownload(targetToDelete.id, deleteFile = false)
                                     taskPendingDelete = null
                                 },
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text("Remove From List Only", fontSize = 12.sp)
+                                Text(
+                                    text = "Remove From List Only",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                         Button(
@@ -581,9 +587,17 @@ fun DownloadsScreen(
                                 Toast.makeText(context, "Download removed", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                         ) {
-                            Text("Delete File", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                text = "Delete File",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -805,88 +819,6 @@ fun DownloadsScreen(
             }
         }
     }
-
-    // Add Custom Direct Download URL Dialog
-    if (showAddUrlDialog) {
-        var customUrl by remember { mutableStateOf("") }
-        var customTitle by remember { mutableStateOf("") }
-        AnimatedModalDialog(
-            visible = true,
-            onDismissRequest = { showAddUrlDialog = false },
-            style = ModalAnimationStyle.CONTAINER
-        ) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .widthIn(max = 460.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "New High-Speed Download",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    OutlinedTextField(
-                        value = customTitle,
-                        onValueChange = { customTitle = it },
-                        label = { Text("File Title (optional)") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("custom_download_title_input")
-                    )
-                    OutlinedTextField(
-                        value = customUrl,
-                        onValueChange = { customUrl = it },
-                        label = { Text("Direct Video / File URL") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("custom_download_url_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                    ) {
-                        TextButton(onClick = { showAddUrlDialog = false }) {
-                            Text("Cancel")
-                        }
-                        Button(
-                            onClick = {
-                                val trimmedUrl = customUrl.trim()
-                                if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) {
-                                    val title = customTitle.trim().ifBlank {
-                                        trimmedUrl.substringAfterLast("/").substringBefore("?").ifBlank { "MovizNow_Video" }
-                                    }
-                                    downloadManager.enqueueDownload(
-                                        streamUrl = trimmedUrl,
-                                        title = title
-                                    )
-                                    showAddUrlDialog = false
-                                    Toast.makeText(context, "Added to high-speed download queue", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Please enter a valid http/https link", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("start_custom_download_button")
-                        ) {
-                            Text("Start Download", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -897,7 +829,7 @@ private fun DownloadTaskCard(
     onRetry: () -> Unit,
     onPlayInApp: () -> Unit,
     onOpenExternal: () -> Unit,
-    onCopyLink: () -> Unit,
+    onShareFile: () -> Unit,
     onOpenContent: (() -> Unit)?,
     onDelete: () -> Unit
 ) {
@@ -1020,7 +952,10 @@ private fun DownloadTaskCard(
                     }
 
                     Text(
-                        text = task.title,
+                        text = com.moviznow.app.data.util.ContentFormatters.formatInAppDownloadTitle(
+                            task.title,
+                            task.subtitle
+                        ),
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1087,7 +1022,7 @@ private fun DownloadTaskCard(
                 )
             }
 
-            // Action Buttons Bar (Pause / Resume / Play / External / Copy / Delete)
+            // Action Buttons Bar (Pause / Resume / Play / External / Delete)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1213,24 +1148,25 @@ private fun DownloadTaskCard(
                     }
                 }
 
-                // Copy Stream Link Button
+                // Share Downloaded File Button
                 IconButton(
-                    onClick = onCopyLink,
+                    onClick = onShareFile,
                     modifier = Modifier
                         .size(38.dp)
+                        .testTag("share_download_${task.id}")
                         .tvFocusTarget(
-                            label = "Copy Download Link",
+                            label = "Share ${task.fileName.ifBlank { task.title }}",
                             category = "DOWNLOAD",
                             shape = RoundedCornerShape(10.dp)
                         )
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surface)
+                        .background(Emerald500.copy(alpha = 0.14f))
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy Link",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Share File",
+                        tint = Emerald500,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -1257,6 +1193,64 @@ private fun DownloadTaskCard(
                 }
             }
         }
+    }
+}
+
+private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
+    if (task.status != DownloadStatus.COMPLETED) {
+        Toast.makeText(
+            context,
+            "Please wait for the download to finish before sharing the file",
+            Toast.LENGTH_SHORT
+        ).show()
+        return
+    }
+    try {
+        val originalFileName = com.moviznow.app.data.util.ContentFormatters.buildDownloadFileName(
+            displayTitle = task.fileName.ifBlank { task.title },
+            streamUrl = task.streamUrl,
+            linkName = task.subtitle
+        )
+        var file = File(task.filePath)
+        if (file.exists() && file.name != originalFileName) {
+            val renamedTarget = File(file.parentFile, originalFileName)
+            if (!renamedTarget.exists() && file.renameTo(renamedTarget)) {
+                file = renamedTarget
+            }
+        }
+
+        val uri: Uri = if (file.exists()) {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.provider",
+                file,
+                originalFileName
+            )
+        } else if (!task.publicMediaUri.isNullOrBlank()) {
+            Uri.parse(task.publicMediaUri)
+        } else {
+            Toast.makeText(context, "Downloaded file not found on device", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val mimeType = task.mimeType.ifBlank {
+            com.moviznow.app.data.util.ContentFormatters.resolveDownloadMimeType(originalFileName)
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, originalFileName)
+            putExtra(Intent.EXTRA_SUBJECT, originalFileName)
+            clipData = ClipData.newUri(context.contentResolver, originalFileName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(
+            Intent.createChooser(shareIntent, "Share $originalFileName").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    } catch (e: Exception) {
+        Toast.makeText(context, "Unable to share file: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
     }
 }
 

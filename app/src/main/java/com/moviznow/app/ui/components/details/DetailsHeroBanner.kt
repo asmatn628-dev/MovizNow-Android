@@ -357,13 +357,13 @@ fun DetailsHeroBanner(
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Play in PlayerFU",
-                            tint = Color.White,
+                            tint = Color.Black,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = "Play",
-                            color = Color.White,
+                            color = Color.Black,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -480,7 +480,7 @@ fun DetailsHeroBanner(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "IMDb",
-                                color = Color.White,
+                                color = Color.Black,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Black
                             )
@@ -488,7 +488,7 @@ fun DetailsHeroBanner(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Open IMDb",
-                                tint = Color.White,
+                                tint = Color.Black,
                                 modifier = Modifier.size(13.dp)
                             )
                         }

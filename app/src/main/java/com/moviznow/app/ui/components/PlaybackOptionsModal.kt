@@ -734,14 +734,14 @@ private fun downloadVideo(
 ) {
     try {
         val resolvedQuality = ContentFormatters.resolvePlaybackQuality(linkName)
-        InAppDownloadManager.getInstance(context).enqueueDownload(
+        val task = InAppDownloadManager.getInstance(context).enqueueDownload(
             streamUrl = streamUrl,
             title = title,
             subtitle = resolvedQuality.ifBlank { linkName },
             contentId = contentId,
             posterUrl = posterUrl
         )
-        Toast.makeText(context, "High-speed download started: $title", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "High-speed download started: ${task.title}", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
         try {
             val fileName = ContentFormatters.buildDownloadFileName(
@@ -750,7 +750,7 @@ private fun downloadVideo(
                 linkName = linkName
             )
             val request = DownloadManager.Request(Uri.parse(streamUrl))
-                .setTitle(title)
+                .setTitle(fileName)
                 .setDescription("Downloading via MovizNow")
                 .setMimeType(ContentFormatters.resolveDownloadMimeType(fileName))
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

@@ -110,6 +110,8 @@ class SettingsManager(private val context: Context) {
         // Instant load from disk cache with zero direct Firestore startup connection
         val cached = loadCachedSettings()
         _settings.value = cached
+        com.moviznow.app.data.util.ContentFormatters.activeSupportNumber =
+            com.moviznow.app.data.util.ContentFormatters.formatContactNumber(cached.supportNumber)
         if (cached.githubToken.isNotBlank()) {
             com.moviznow.app.data.security.GitHubAuthSecurity.setRemoteToken(cached.githubToken)
         }
@@ -230,6 +232,8 @@ class SettingsManager(private val context: Context) {
                 )
 
                 com.moviznow.app.data.security.GitHubAuthSecurity.setRemoteToken(updated.githubToken)
+                com.moviznow.app.data.util.ContentFormatters.activeSupportNumber =
+                    com.moviznow.app.data.util.ContentFormatters.formatContactNumber(updated.supportNumber)
                 _settings.value = updated
                 saveSettingsToPrefs(updated)
                 true

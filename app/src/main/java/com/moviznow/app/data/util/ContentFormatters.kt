@@ -145,11 +145,56 @@ object ContentFormatters {
         }
     }
 
+    @Volatile
+    var activeSupportNumber: String = "03416286423"
+
+    private val TRAILING_MOVIZNOW_REGEX = Regex("""\s*-\s*MovizNow(?:\s+\S+)?$""", RegexOption.IGNORE_CASE)
+    private val TRAILING_QUALITY_REGEX = Regex(
+        """\s*-\s*(?:2160p|1440p|1080p|720p|480p|360p|240p|4k|uhd|fhd|hd|sd|web-dl|webrip|bluray|hdrip|camrip|hdts|pre-dvd)(?:\s+.*)?$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun formatInAppDownloadTitle(rawTitle: String, qualitySubtitle: String = ""): String {
+        var cleaned = rawTitle
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+        val extMatch = MEDIA_EXTENSION_REGEX.find(cleaned)
+        if (extMatch != null) {
+            cleaned = cleaned.substring(0, extMatch.range.first).trim()
+        }
+        cleaned = cleaned.replace(TRAILING_MOVIZNOW_REGEX, "").trim()
+        val sub = qualitySubtitle.trim()
+        if (sub.isNotBlank() && cleaned.endsWith(" - $sub", ignoreCase = true)) {
+            cleaned = cleaned.substring(0, cleaned.length - (" - $sub").length).trim()
+        } else {
+            cleaned = cleaned.replace(TRAILING_QUALITY_REGEX, "").trim()
+        }
+        return cleaned.ifBlank { rawTitle.trim() }
+    }
+
+    fun formatContactNumber(rawNumber: String? = null): String {
+        val candidate = rawNumber?.trim()?.takeIf { it.isNotBlank() }
+            ?: activeSupportNumber.trim().takeIf { it.isNotBlank() }
+            ?: "03416286423"
+        var cleaned = candidate.replace(" ", "").replace("-", "")
+        if (cleaned.startsWith("+92")) {
+            cleaned = "0" + cleaned.substring(3)
+        } else if (cleaned.startsWith("+")) {
+            cleaned = cleaned.substring(1)
+        } else if (cleaned.startsWith("92") && cleaned.length >= 11) {
+            cleaned = "0" + cleaned.substring(2)
+        } else if (!cleaned.startsWith("0") && cleaned.length == 10 && cleaned.all { it.isDigit() }) {
+            cleaned = "0$cleaned"
+        }
+        return cleaned.ifBlank { "03416286423" }
+    }
+
     fun buildDownloadFileName(
         displayTitle: String,
         streamUrl: String = "",
         linkName: String = "",
-        forceMkvForVideo: Boolean = true
+        forceMkvForVideo: Boolean = true,
+        contactNumber: String? = null
     ): String {
         val sanitizedBase = displayTitle
             .replace(ILLEGAL_FILENAME_CHARS_REGEX, " ")
@@ -159,13 +204,38 @@ object ContentFormatters {
             .ifBlank { "MovizNow_Video" }
 
         val baseExtMatch = MEDIA_EXTENSION_REGEX.find(sanitizedBase)
-        if (baseExtMatch != null) {
-            val baseExt = baseExtMatch.groupValues.getOrNull(1)?.lowercase()
-            return if (forceMkvForVideo && baseExt == "mp4") {
-                sanitizedBase.replace(MEDIA_EXTENSION_REGEX, ".mkv")
-            } else {
-                sanitizedBase
-            }
+        val rawWithoutExt = if (baseExtMatch != null) {
+            sanitizedBase.substring(0, baseExtMatch.range.first).trim().trim('.')
+        } else {
+            sanitizedBase
+        }.replace(TRAILING_MOVIZNOW_REGEX, "").trim()
+
+        val cleanQuality = resolvePlaybackQuality(linkName)
+        val baseWithQuality = if (
+            cleanQuality.isNotBlank() &&
+            !rawWithoutExt.endsWith(" - $cleanQuality", ignoreCase = true) &&
+            !TRAILING_QUALITY_REGEX.containsMatchIn(rawWithoutExt)
+        ) {
+            "$rawWithoutExt - $cleanQuality"
+        } else {
+            rawWithoutExt
+        }
+
+        val resolvedContact = formatContactNumber(contactNumber)
+        val brandingSuffix = " - MovizNow $resolvedContact"
+        val brandedBase = if (
+            baseWithQuality.endsWith(brandingSuffix, ignoreCase = true) ||
+            baseWithQuality.contains(" - MovizNow ", ignoreCase = true)
+        ) {
+            baseWithQuality
+        } else {
+            "$baseWithQuality$brandingSuffix"
+        }
+
+        val baseExt = baseExtMatch?.groupValues?.getOrNull(1)?.lowercase()
+        if (baseExt != null) {
+            val finalBaseExt = if (forceMkvForVideo && baseExt == "mp4") "mkv" else baseExt
+            return "$brandedBase.$finalBaseExt"
         }
 
         val urlPath = streamUrl.substringBefore('?').substringBefore('#')
@@ -177,7 +247,7 @@ object ContentFormatters {
             !urlExt.isNullOrBlank() && (!forceMkvForVideo || urlExt != "mp4") -> urlExt
             else -> "mkv"
         }
-        return "$sanitizedBase.$ext"
+        return "$brandedBase.$ext"
     }
 
     fun resolveDownloadMimeType(fileName: String): String {
