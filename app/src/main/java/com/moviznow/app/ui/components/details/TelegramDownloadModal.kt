@@ -381,7 +381,7 @@ fun TelegramDownloadModal(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = t("Open in Telegram"),
+                                        text = t("Open Telegram"),
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White

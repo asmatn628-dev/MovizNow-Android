@@ -613,7 +613,7 @@ fun PlaybackOptionsModal(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Share / Open in Telegram",
+                                text = "Share in Telegram",
                                 color = TelegramBlue,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = if (isLandscape) 12.sp else 12.5.sp,
