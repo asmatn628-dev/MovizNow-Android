@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -401,8 +402,11 @@ fun LoginScreen(
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(20.dp)),
                         contentAlignment = Alignment.Center
                     ) {
+                        val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
                         Image(
-                            painter = painterResource(id = R.drawable.ic_moviznow_logo),
+                            painter = painterResource(
+                                id = if (isDarkSurface) R.drawable.ic_moviznow_logo_dark else R.drawable.ic_moviznow_logo_light
+                            ),
                             contentDescription = "MovizNow Logo",
                             modifier = Modifier.size(54.dp)
                         )

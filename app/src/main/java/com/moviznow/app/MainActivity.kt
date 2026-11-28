@@ -1692,10 +1692,13 @@ class MainActivity : AppCompatActivity() {
 
                         // Layer 2: MovieDetailsScreen Overlay (slides directly over CollectionModal or Base Screen)
                         var renderedDetailsId by remember { mutableStateOf(selectedContentId) }
-                        LaunchedEffect(selectedContentId, isShowingDetails) {
-                            if (isShowingDetails && !selectedContentId.isNullOrBlank()) {
-                                renderedDetailsId = selectedContentId
-                            }
+                        val wasShowingDetails = remember { mutableStateOf(false) }
+                        val animateInnerDetailsSwitch = isShowingDetails && wasShowingDetails.value
+                        SideEffect {
+                            wasShowingDetails.value = isShowingDetails
+                        }
+                        if (isShowingDetails && !selectedContentId.isNullOrBlank()) {
+                            renderedDetailsId = selectedContentId
                         }
 
                         androidx.compose.animation.AnimatedVisibility(
@@ -1738,14 +1741,21 @@ class MainActivity : AppCompatActivity() {
                                 AnimatedContent(
                                     targetState = renderedDetailsId.orEmpty(),
                                     transitionSpec = {
-                                        if (isNavigatingBack) {
-                                            (slideInHorizontally(tween(280, easing = smoothMotionEasing)) { -it / 4 } + fadeIn(tween(200)))
-                                                .togetherWith(slideOutHorizontally(tween(260, easing = smoothMotionEasing)) { it } + fadeOut(tween(180)))
-                                                .apply { targetContentZIndex = -1f }
-                                        } else {
-                                            (slideInHorizontally(tween(280, easing = smoothMotionEasing)) { it } + fadeIn(tween(150)))
-                                                .togetherWith(slideOutHorizontally(tween(260, easing = smoothMotionEasing)) { -it / 4 } + fadeOut(tween(180)))
-                                                .apply { targetContentZIndex = 1f }
+                                        when {
+                                            !animateInnerDetailsSwitch -> {
+                                                androidx.compose.animation.EnterTransition.None
+                                                    .togetherWith(androidx.compose.animation.ExitTransition.None)
+                                            }
+                                            isNavigatingBack -> {
+                                                (slideInHorizontally(tween(280, easing = smoothMotionEasing)) { -it / 4 } + fadeIn(tween(200)))
+                                                    .togetherWith(slideOutHorizontally(tween(260, easing = smoothMotionEasing)) { it } + fadeOut(tween(180)))
+                                                    .apply { targetContentZIndex = -1f }
+                                            }
+                                            else -> {
+                                                (slideInHorizontally(tween(280, easing = smoothMotionEasing)) { it } + fadeIn(tween(150)))
+                                                    .togetherWith(slideOutHorizontally(tween(260, easing = smoothMotionEasing)) { -it / 4 } + fadeOut(tween(180)))
+                                                    .apply { targetContentZIndex = 1f }
+                                            }
                                         }
                                     },
                                     modifier = Modifier.fillMaxSize(),

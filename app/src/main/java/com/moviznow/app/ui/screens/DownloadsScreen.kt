@@ -918,36 +918,66 @@ private fun DownloadTaskCard(
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = statusColor.copy(alpha = 0.16f)
+                        Row(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = statusLabel,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Black,
-                                color = statusColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (task.subtitle.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(5.dp),
-                                color = MaterialTheme.colorScheme.surface
+                                color = statusColor.copy(alpha = 0.16f)
                             ) {
                                 Text(
-                                    text = task.subtitle,
+                                    text = statusLabel,
                                     fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Black,
+                                    color = statusColor,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
+                            if (task.subtitle.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = MaterialTheme.colorScheme.surface
+                                ) {
+                                    Text(
+                                        text = task.subtitle,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Share Downloaded File Button (Top-Right Corner)
+                        IconButton(
+                            onClick = onShareFile,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(34.dp)
+                                .testTag("share_download_${task.id}")
+                                .tvFocusTarget(
+                                    label = "Share ${task.fileName.ifBlank { task.title }}",
+                                    category = "DOWNLOAD",
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Emerald500.copy(alpha = 0.14f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share File",
+                                tint = Emerald500,
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
                     }
 
@@ -1124,7 +1154,7 @@ private fun DownloadTaskCard(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Play Offline", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                                Text("Play", fontSize = 12.sp, fontWeight = FontWeight.Black)
                             }
                         }
 
@@ -1143,31 +1173,15 @@ private fun DownloadTaskCard(
                         ) {
                             Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isZipFile) "Open Zip" else "External Player", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isZipFile) "Open Zip" else "External Player",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                }
-
-                // Share Downloaded File Button
-                IconButton(
-                    onClick = onShareFile,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("share_download_${task.id}")
-                        .tvFocusTarget(
-                            label = "Share ${task.fileName.ifBlank { task.title }}",
-                            category = "DOWNLOAD",
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Emerald500.copy(alpha = 0.14f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share File",
-                        tint = Emerald500,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
 
                 // Delete / Cancel Button

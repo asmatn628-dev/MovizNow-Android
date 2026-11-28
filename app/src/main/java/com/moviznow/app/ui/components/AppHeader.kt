@@ -133,7 +133,9 @@ fun AppHeader(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Image(
-                                    painter = painterResource(id = R.drawable.ic_moviznow_logo),
+                                    painter = painterResource(
+                                        id = if (isDarkTheme) R.drawable.ic_moviznow_logo_dark else R.drawable.ic_moviznow_logo_light
+                                    ),
                                     contentDescription = "MovizNow Logo",
                                     modifier = Modifier.size(24.dp)
                                 )
@@ -412,7 +414,9 @@ fun AppHeader(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Image(
-                                painter = painterResource(id = R.drawable.ic_moviznow_logo),
+                                painter = painterResource(
+                                    id = if (isDarkTheme) R.drawable.ic_moviznow_logo_dark else R.drawable.ic_moviznow_logo_light
+                                ),
                                 contentDescription = "MovizNow Logo",
                                 modifier = Modifier.size(24.dp)
                             )
