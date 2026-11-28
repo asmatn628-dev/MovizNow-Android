@@ -34,7 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.model.CollectionItem
 import com.moviznow.app.data.model.ContentItem
 import androidx.compose.foundation.shape.CircleShape
-import com.moviznow.app.ui.components.AnimatedModalDialog
+import com.moviznow.app.ui.components.AnimatedModalOverlay
 import com.moviznow.app.ui.components.ContentCard
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -59,7 +59,8 @@ fun CollectionModal(
     watchedSet: Set<String> = emptySet(),
     lastOpenedContentId: String? = null,
     sortOrder: String? = null,
-    onSortOrderChange: ((String) -> Unit)? = null
+    onSortOrderChange: ((String) -> Unit)? = null,
+    isForeground: Boolean = true
 ) {
     var cachedCollection by remember { mutableStateOf(collection) }
     if (collection != null) {
@@ -105,19 +106,19 @@ fun CollectionModal(
         }
     }
 
-    AnimatedModalDialog(
+    AnimatedModalOverlay(
         visible = collection != null,
-        onDismissRequest = onClose,
+        onBackdropClick = onClose,
         style = ModalAnimationStyle.FULLSCREEN,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        dismissOnBackdropClick = false
+        dismissOnBackdropClick = false,
+        backHandlerEnabled = isForeground
     ) { animateAndDismiss ->
         val configuration = LocalConfiguration.current
         val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
         val closeFocusRequester = remember { FocusRequester() }
 
-        LaunchedEffect(collection) {
-            if (collection != null) {
+        LaunchedEffect(collection, isForeground) {
+            if (collection != null && isForeground) {
                 kotlinx.coroutines.delay(90L)
                 runCatching { closeFocusRequester.requestFocus() }
             }

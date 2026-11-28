@@ -178,7 +178,6 @@ fun HomeScreen(
     lastExportedAtPkt: String = "",
     newContentAddedVersion: Long = 0L,
     homeUiState: HomeUiState = remember { HomeUiState() },
-    isHomeActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1992,46 +1991,6 @@ fun HomeScreen(
         }
     }
 }
-
-    // Modal Overlays (only shown while Home is active so Details/other screens open above immediately;
-    // HomeUiState preserves activeModalCollection, gridState, and sortOrder for seamless Back restoration)
-    if (isHomeActive) {
-        CollectionModal(
-            collection = homeUiState.activeModalCollection,
-            onClose = {
-                homeUiState.activeModalCollection = null
-                homeUiState.collectionModalSortOrder = "default"
-            },
-            contentMap = contentMap,
-            onContentClick = handleContentOpen,
-            favorites = favorites,
-            watchLater = watchLater,
-            watched = watchedList,
-            onToggleFavorite = onToggleFavorite,
-            onToggleWatchLater = onToggleWatchLater,
-            userProfile = userProfile,
-            gridState = homeUiState.collectionModalGridState,
-            watchedSet = watchedSet,
-            lastOpenedContentId = homeUiState.lastOpenedContentId,
-            sortOrder = homeUiState.collectionModalSortOrder,
-            onSortOrderChange = { homeUiState.collectionModalSortOrder = it }
-        )
-
-        CollectionsGridModal(
-            isOpen = homeUiState.isCollectionsGridModalOpen,
-            onClose = { homeUiState.isCollectionsGridModalOpen = false },
-            collections = otherCollections,
-            contentMap = contentMap,
-            onSelectCollection = { col ->
-                if (homeUiState.activeModalCollection?.id != col.id) {
-                    homeUiState.collectionModalSortOrder = "default"
-                    coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
-                }
-                homeUiState.activeModalCollection = col
-            },
-            gridState = homeUiState.collectionsGridModalState
-        )
-    }
 
     VersionInfoModal(
         isOpen = homeUiState.isVersionModalOpen,

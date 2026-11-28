@@ -54,6 +54,8 @@ import com.moviznow.app.data.model.StreamLink
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.*
+import com.moviznow.app.ui.components.home.CollectionModal
+import com.moviznow.app.ui.components.home.CollectionsGridModal
 import com.moviznow.app.ui.screens.*
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.MovizNowTheme
@@ -491,6 +493,13 @@ class MainActivity : AppCompatActivity() {
                         }
                         navigationBackStack.size > 1 -> {
                             navigateBack()
+                        }
+                        homeUiState.activeModalCollection != null -> {
+                            homeUiState.activeModalCollection = null
+                            homeUiState.collectionModalSortOrder = "default"
+                        }
+                        homeUiState.isCollectionsGridModalOpen -> {
+                            homeUiState.isCollectionsGridModalOpen = false
                         }
                         else -> {
                             val now = System.currentTimeMillis()
@@ -1052,34 +1061,78 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                val isShowingDetails = isUserLoggedIn &&
+                    isCatalogLoaded &&
+                    currentRoute == "details" &&
+                    !selectedContentId.isNullOrBlank()
+                val isPendingStandardUser = userProfile?.isPendingStandardUser == true
+
+                val baseRoute = remember(currentRoute, navigationBackStack.size) {
+                    if (currentRoute == "details") {
+                        navigationBackStack.lastOrNull { it != "details" } ?: "home"
+                    } else {
+                        currentRoute
+                    }
+                }
+
+                val isCollectionOverlayVisible = isUserLoggedIn &&
+                    isCatalogLoaded &&
+                    baseRoute == "home" &&
+                    (homeUiState.activeModalCollection != null || homeUiState.isCollectionsGridModalOpen)
+
+                val smoothMotionEasing = remember { CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f) }
+                val detailsParallaxProgress by animateFloatAsState(
+                    targetValue = if (isShowingDetails) 1f else 0f,
+                    animationSpec = tween(
+                        durationMillis = if (isShowingDetails) 320 else 280,
+                        easing = smoothMotionEasing
+                    ),
+                    label = "DetailsParallaxProgress"
+                )
+
+                val baseContentFocusRequester = remember { FocusRequester() }
+                val detailsContentFocusRequester = remember { FocusRequester() }
+
+                // Clear stale focus whenever foreground layer changes so keyboard/remote
+                // focus never stays trapped on hidden background screens, and when remote
+                // mode is active, immediately move focus into the active screen body.
+                LaunchedEffect(isShowingDetails, currentRoute, selectedContentId, isOverlayBlockingMain, isCollectionOverlayVisible, isCatalogLoaded) {
+                    focusManager.clearFocus(force = true)
+                    focusController.clearActiveHighlight()
+                    if (focusController.isRemoteMode && !isOverlayBlockingMain && !isCollectionOverlayVisible) {
+                        kotlinx.coroutines.delay(90)
+                        try {
+                            if (isShowingDetails) {
+                                detailsContentFocusRequester.requestFocus()
+                            } else {
+                                baseContentFocusRequester.requestFocus()
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
                     topBar = {
                         if (!isLandscape) {
-                            renderAppHeader(false)
+                            Box(
+                                modifier = Modifier.focusProperties {
+                                    if (isShowingDetails || isOverlayBlockingMain || isCollectionOverlayVisible) {
+                                        canFocus = false
+                                    }
+                                }
+                            ) {
+                                renderAppHeader(false)
+                            }
                         }
                     },
                     containerColor = MaterialTheme.colorScheme.background
                 ) { innerPadding ->
-                    val isShowingDetails = isUserLoggedIn &&
-                        isCatalogLoaded &&
-                        currentRoute == "details" &&
-                        !selectedContentId.isNullOrBlank()
-
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(top = if (isLandscape) 0.dp else innerPadding.calculateTopPadding())
                     ) {
-                        val baseRoute = remember(currentRoute, navigationBackStack.size) {
-                            if (currentRoute == "details") {
-                                navigationBackStack.lastOrNull { it != "details" } ?: "home"
-                            } else {
-                                currentRoute
-                            }
-                        }
-
-                        val isPendingStandardUser = userProfile?.isPendingStandardUser == true
                         val baseTransitionState = remember(isUserLoggedIn, isCatalogLoaded, isPendingStandardUser, baseRoute) {
                             when {
                                 !isUserLoggedIn -> "auth_login"
@@ -1088,48 +1141,17 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        val smoothMotionEasing = remember { CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f) }
-                        val detailsParallaxProgress by animateFloatAsState(
-                            targetValue = if (isShowingDetails) 1f else 0f,
-                            animationSpec = tween(
-                                durationMillis = if (isShowingDetails) 320 else 280,
-                                easing = smoothMotionEasing
-                            ),
-                            label = "DetailsParallaxProgress"
-                        )
-
-                        val baseContentFocusRequester = remember { FocusRequester() }
-                        val detailsContentFocusRequester = remember { FocusRequester() }
-
-                        // Clear stale focus whenever foreground layer changes so keyboard/remote
-                        // focus never stays trapped on hidden background screens, and when remote
-                        // mode is active, immediately move focus into the active screen body.
-                        LaunchedEffect(isShowingDetails, currentRoute, selectedContentId, isOverlayBlockingMain, isCatalogLoaded) {
-                            focusManager.clearFocus(force = true)
-                            focusController.clearActiveHighlight()
-                            if (focusController.isRemoteMode && !isOverlayBlockingMain) {
-                                kotlinx.coroutines.delay(90)
-                                try {
-                                    if (isShowingDetails) {
-                                        detailsContentFocusRequester.requestFocus()
-                                    } else {
-                                        baseContentFocusRequester.requestFocus()
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                        }
-
                         // Layer 1: AppHeader (Landscape rail) + Base Screen + BottomNavBar
                         // Keeps constant dimensions even while MovieDetailsScreen overlays full-bleed on Layer 2.
                         val layer1Modifier = Modifier
                             .fillMaxSize()
                             .focusProperties {
-                                if (isShowingDetails || isOverlayBlockingMain) {
+                                if (isShowingDetails || isOverlayBlockingMain || isCollectionOverlayVisible) {
                                     canFocus = false
                                 }
                             }
                             .graphicsLayer {
-                                if (detailsParallaxProgress > 0f) {
+                                if (detailsParallaxProgress > 0f && !isCollectionOverlayVisible) {
                                     translationX = -size.width * 0.14f * detailsParallaxProgress
                                     alpha = (1f - detailsParallaxProgress).coerceIn(0f, 1f)
                                 }
@@ -1140,12 +1162,12 @@ class MainActivity : AppCompatActivity() {
                                 Box(
                                     modifier = Modifier
                                         .focusProperties {
-                                            if (isShowingDetails || isOverlayBlockingMain) {
+                                            if (isShowingDetails || isOverlayBlockingMain || isCollectionOverlayVisible) {
                                                 canFocus = false
                                             }
                                         }
                                         .graphicsLayer {
-                                            if (detailsParallaxProgress > 0f) {
+                                            if (detailsParallaxProgress > 0f && !isCollectionOverlayVisible) {
                                                 alpha = (1f - detailsParallaxProgress).coerceIn(0f, 1f)
                                             }
                                         }
@@ -1281,8 +1303,7 @@ class MainActivity : AppCompatActivity() {
                                         reviews = reviews,
                                         lastExportedAtPkt = lastExportedAtPkt,
                                         newContentAddedVersion = newContentAddedVersion,
-                                        homeUiState = homeUiState,
-                                        isHomeActive = (currentRoute == "home")
+                                        homeUiState = homeUiState
                                     )
                                 }
                                 "free" -> {
@@ -1576,8 +1597,90 @@ class MainActivity : AppCompatActivity() {
                         }
                             }
                         }
+                    }
+                    }
 
-                        // Soft dark scrim over Layer 1 during MovieDetailsScreen transition (covers full viewport including landscape rail)
+                        // Layer 1.5: In-Window Collection & All-Collections Overlays
+                        // Mounted directly beneath Layer 2 (MovieDetailsScreen) so tapping an item
+                        // slides Details directly over the Collection without showing HomeScreen,
+                        // and pressing Back returns directly to the same Collection & scroll position.
+                        if (isUserLoggedIn && isCatalogLoaded && baseRoute == "home") {
+                            val collectionContentMap = remember(allContent) { allContent.associateBy { it.id } }
+                            val watchedIdsList = remember(watchedSet) { watchedSet.toList() }
+                            val otherCollections = remember(collections) {
+                                collections.filter { c ->
+                                    c.id != "71aWpZf98jb7zG6gtmgwG0" &&
+                                    c.id != "7R6Mc6ofAVfe5XSK3PMR" &&
+                                    c.id != "99gpp9l0t5nhv" &&
+                                    c.id != "aWpZf98jb7zG6gtmgwG0" &&
+                                    c.id != "trending" &&
+                                    c.id != "newly_added" &&
+                                    c.id != "scroll_trending" &&
+                                    c.id != "scroll_newly_added" &&
+                                    !c.title.equals("trending", ignoreCase = true) &&
+                                    !c.title.equals("trending now", ignoreCase = true) &&
+                                    !c.title.equals("newly added", ignoreCase = true) &&
+                                    c.contentIds.isNotEmpty()
+                                }.sortedBy { it.order }
+                            }
+                            val isCollectionForeground = !isShowingDetails && !isOverlayBlockingMain
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .focusProperties {
+                                        if (!isCollectionForeground) {
+                                            canFocus = false
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        if (isCollectionOverlayVisible && detailsParallaxProgress > 0f) {
+                                            translationX = -size.width * 0.14f * detailsParallaxProgress
+                                            alpha = (1f - detailsParallaxProgress).coerceIn(0f, 1f)
+                                        }
+                                    }
+                            ) {
+                                CollectionModal(
+                                    collection = homeUiState.activeModalCollection,
+                                    onClose = {
+                                        homeUiState.activeModalCollection = null
+                                        homeUiState.collectionModalSortOrder = "default"
+                                    },
+                                    contentMap = collectionContentMap,
+                                    onContentClick = { id -> openContentDetails(id) },
+                                    favorites = favoritesSet,
+                                    watchLater = watchLaterSet,
+                                    watched = watchedIdsList,
+                                    onToggleFavorite = { id -> firestoreRepo.toggleFavorite(id) },
+                                    onToggleWatchLater = { id -> firestoreRepo.toggleWatchLater(id) },
+                                    userProfile = userProfile,
+                                    gridState = homeUiState.collectionModalGridState,
+                                    watchedSet = watchedSet,
+                                    lastOpenedContentId = homeUiState.lastOpenedContentId,
+                                    sortOrder = homeUiState.collectionModalSortOrder,
+                                    onSortOrderChange = { homeUiState.collectionModalSortOrder = it },
+                                    isForeground = isCollectionForeground
+                                )
+
+                                CollectionsGridModal(
+                                    isOpen = homeUiState.isCollectionsGridModalOpen,
+                                    onClose = { homeUiState.isCollectionsGridModalOpen = false },
+                                    collections = otherCollections,
+                                    contentMap = collectionContentMap,
+                                    onSelectCollection = { col ->
+                                        if (homeUiState.activeModalCollection?.id != col.id) {
+                                            homeUiState.collectionModalSortOrder = "default"
+                                            coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+                                        }
+                                        homeUiState.activeModalCollection = col
+                                    },
+                                    gridState = homeUiState.collectionsGridModalState,
+                                    isForeground = isCollectionForeground
+                                )
+                            }
+                        }
+
+                        // Soft dark scrim over Layer 1 / Layer 1.5 during MovieDetailsScreen transition
                         if (detailsParallaxProgress > 0.001f) {
                             Box(
                                 modifier = Modifier
@@ -1587,7 +1690,7 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // Layer 2: MovieDetailsScreen Overlay (silky-smooth GPU slide over mounted HomeScreen)
+                        // Layer 2: MovieDetailsScreen Overlay (slides directly over CollectionModal or Base Screen)
                         var renderedDetailsId by remember { mutableStateOf(selectedContentId) }
                         LaunchedEffect(selectedContentId, isShowingDetails) {
                             if (isShowingDetails && !selectedContentId.isNullOrBlank()) {
@@ -1611,7 +1714,7 @@ class MainActivity : AppCompatActivity() {
                             ),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .focusProperties {
@@ -1622,8 +1725,16 @@ class MainActivity : AppCompatActivity() {
                                     .focusRequester(detailsContentFocusRequester)
                                     .focusGroup()
                                     .background(MaterialTheme.colorScheme.background)
-                                    .navigationBarsPadding()
                             ) {
+                                if (!isLandscape) {
+                                    renderAppHeader(false)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                ) {
                                 AnimatedContent(
                                     targetState = renderedDetailsId.orEmpty(),
                                     transitionSpec = {
@@ -1725,6 +1836,7 @@ class MainActivity : AppCompatActivity() {
                                             onContentUpdated = { updated -> catalogRepo.updateContentItem(updated) }
                                         )
                                     }
+                                }
                                 }
                             }
                         }
@@ -1963,9 +2075,6 @@ class MainActivity : AppCompatActivity() {
                                 languageManager = languageManager
                             )
                         }
-
-                    }
-                    }
 
                     // Top-level Fullscreen & PiP In-App Player (rendered outside Scaffold so AppHeader & BottomNavBar never show in player or PiP)
                     InAppPlayer(

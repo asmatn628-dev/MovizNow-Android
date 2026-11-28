@@ -38,7 +38,7 @@ import coil.request.ImageRequest
 import androidx.compose.foundation.shape.CircleShape
 import com.moviznow.app.data.model.CollectionItem
 import com.moviznow.app.data.model.ContentItem
-import com.moviznow.app.ui.components.AnimatedModalDialog
+import com.moviznow.app.ui.components.AnimatedModalOverlay
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
@@ -51,22 +51,23 @@ fun CollectionsGridModal(
     collections: List<CollectionItem>,
     contentMap: Map<String, ContentItem>,
     onSelectCollection: (CollectionItem) -> Unit,
-    gridState: LazyGridState = rememberLazyGridState()
+    gridState: LazyGridState = rememberLazyGridState(),
+    isForeground: Boolean = true
 ) {
-    AnimatedModalDialog(
+    AnimatedModalOverlay(
         visible = isOpen,
-        onDismissRequest = onClose,
+        onBackdropClick = onClose,
         style = ModalAnimationStyle.FULLSCREEN,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
         backdropColor = Color.Black.copy(alpha = 0.72f),
-        dismissOnBackdropClick = true
+        dismissOnBackdropClick = true,
+        backHandlerEnabled = isForeground
     ) { animateAndDismiss ->
         val configuration = LocalConfiguration.current
         val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
         val closeFocusRequester = remember { FocusRequester() }
 
-        LaunchedEffect(isOpen) {
-            if (isOpen) {
+        LaunchedEffect(isOpen, isForeground) {
+            if (isOpen && isForeground) {
                 kotlinx.coroutines.delay(90L)
                 runCatching { closeFocusRequester.requestFocus() }
             }

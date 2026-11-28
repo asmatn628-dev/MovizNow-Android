@@ -303,6 +303,8 @@ fun AnimatedModalOverlay(
     onBackdropClick: () -> Unit,
     style: ModalAnimationStyle = ModalAnimationStyle.POPOVER,
     backdropColor: Color = Color.Black.copy(alpha = 0.62f),
+    dismissOnBackdropClick: Boolean = true,
+    backHandlerEnabled: Boolean = true,
     contentAlignment: Alignment = Alignment.TopCenter,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.(animateAndDismiss: () -> Unit) -> Unit
@@ -412,7 +414,7 @@ fun AnimatedModalOverlay(
 
     if (!isMounted) return
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = backHandlerEnabled) {
         triggerDismiss()
     }
 
@@ -421,8 +423,12 @@ fun AnimatedModalOverlay(
             .fillMaxSize()
             .graphicsLayer { alpha = backdropAlpha.value }
             .background(backdropColor)
-            .pointerInput(Unit) {
-                detectTapGestures { triggerDismiss() }
+            .pointerInput(dismissOnBackdropClick) {
+                detectTapGestures {
+                    if (dismissOnBackdropClick) {
+                        triggerDismiss()
+                    }
+                }
             },
         contentAlignment = contentAlignment
     ) {
