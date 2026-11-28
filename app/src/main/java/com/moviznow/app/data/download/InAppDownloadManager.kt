@@ -11,6 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -35,7 +39,9 @@ import kotlinx.serialization.json.Json
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.RandomAccessFile
@@ -130,9 +136,9 @@ class InAppDownloadManager private constructor(private val context: Context) {
         private const val PREFS_NAME = "moviznow_inapp_downloads"
         private const val KEY_TASKS_JSON = "download_tasks_v1"
         private const val keyMaxConcurrent = "max_concurrent_downloads"
-        private const val keyThreadsPerTask = "threads_per_task"
+        private const val keyThreadsPerTask = "threads_per_task_v2"
         private const val MIN_MULTIPART_SIZE_BYTES = 2L * 1024L * 1024L // 2 MB
-        private const val BUFFER_SIZE = 64 * 1024 // 64 KB buffer for high throughput
+        private const val BUFFER_SIZE = 128 * 1024 // 128 KB buffer for stable high throughput
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -176,16 +182,20 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Use HTTP/1.1 so each parallel byte-range thread opens its own dedicated TCP socket
+    // instead of multiplexing over a single HTTP/2 socket (which causes head-of-line stalls and speed drops).
     private val httpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 48
-                maxRequestsPerHost = 16
+                maxRequests = 64
+                maxRequestsPerHost = 24
             }
         )
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .connectTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -193,7 +203,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
     private val _tasks = MutableStateFlow<List<DownloadTaskItem>>(emptyList())
     val tasks: StateFlow<List<DownloadTaskItem>> = _tasks.asStateFlow()
 
-    private val _threadsPerTask = MutableStateFlow(prefs.getInt(keyThreadsPerTask, 4).coerceIn(1, 8))
+    private val _threadsPerTask = MutableStateFlow(prefs.getInt(keyThreadsPerTask, 1).coerceIn(1, 8))
     val threadsPerTask: StateFlow<Int> = _threadsPerTask.asStateFlow()
 
     private val _maxConcurrentTasks = MutableStateFlow(prefs.getInt(keyMaxConcurrent, 2).coerceIn(1, 4))
@@ -201,10 +211,118 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
+    private val networkRetryTaskIds = ConcurrentHashMap.newKeySet<String>()
 
     init {
         ensureNotificationChannels()
         loadSavedTasks()
+        registerNetworkMonitor()
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } else {
+            @Suppress("DEPRECATION")
+            cm.activeNetworkInfo?.isConnected == true
+        }
+    }
+
+    private fun isTransientNetworkError(t: Throwable?): Boolean {
+        if (t == null) return false
+        var curr: Throwable? = t
+        while (curr != null) {
+            if (curr is java.net.SocketTimeoutException ||
+                curr is java.io.InterruptedIOException ||
+                curr is java.io.IOException
+            ) {
+                return true
+            }
+            val msg = (curr.localizedMessage ?: curr.message ?: "").lowercase()
+            if (isNetworkErrorMessage(msg)) return true
+            curr = curr.cause
+        }
+        return false
+    }
+
+    private fun isNetworkErrorMessage(msg: String?): Boolean {
+        if (msg.isNullOrBlank()) return false
+        val lower = msg.lowercase()
+        return lower.contains("abort") ||
+            lower.contains("reset") ||
+            lower.contains("timeout") ||
+            lower.contains("timed out") ||
+            lower.contains("time out") ||
+            lower.contains("socket") ||
+            lower.contains("network") ||
+            lower.contains("unreachable") ||
+            lower.contains("resolve host") ||
+            lower.contains("unable to resolve") ||
+            lower.contains("failed to connect") ||
+            lower.contains("broken pipe") ||
+            lower.contains("closed") ||
+            lower.contains("eof") ||
+            lower.contains("ssl") ||
+            lower.contains("interrupted") ||
+            lower.contains("connection") ||
+            lower.contains("waiting for network") ||
+            lower.contains("auto-retry")
+    }
+
+    private fun registerNetworkMonitor() {
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch {
+                        delay(800L)
+                        if (isNetworkAvailable()) {
+                            autoResumeNetworkInterruptedTasks()
+                        }
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        scope.launch {
+                            autoResumeNetworkInterruptedTasks()
+                        }
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(callback)
+            } else {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, callback)
+            }
+        }
+    }
+
+    private fun autoResumeNetworkInterruptedTasks() {
+        val candidates = _tasks.value.filter { task ->
+            task.status == DownloadStatus.FAILED &&
+                (networkRetryTaskIds.contains(task.id) || isNetworkErrorMessage(task.errorMessage))
+        }
+        if (candidates.isEmpty()) return
+        candidates.forEach { task ->
+            networkRetryTaskIds.remove(task.id)
+            resumeDownload(task.id)
+        }
+    }
+
+    private suspend fun awaitNetworkAvailable(pauseFlag: AtomicBoolean, maxWaitMs: Long = 180_000L): Boolean {
+        val start = System.currentTimeMillis()
+        while (!pauseFlag.get() && System.currentTimeMillis() - start < maxWaitMs) {
+            if (isNetworkAvailable()) return true
+            delay(1500L)
+        }
+        return isNetworkAvailable()
     }
 
     private fun ensureNotificationChannels() {
@@ -286,6 +404,8 @@ class InAppDownloadManager private constructor(private val context: Context) {
             .setSmallIcon(R.drawable.ic_notification_logo)
             .setContentIntent(contentPendingIntent)
             .setOnlyAlertOnce(true)
+            .setSilent(task.status != DownloadStatus.COMPLETED && task.status != DownloadStatus.FAILED)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         when (task.status) {
@@ -353,11 +473,31 @@ class InAppDownloadManager private constructor(private val context: Context) {
         return notifId to builder.build()
     }
 
-    private fun syncTaskNotification(task: DownloadTaskItem) {
+    private val lastNotificationPostTime = ConcurrentHashMap<String, Long>()
+
+    private fun syncTaskNotification(task: DownloadTaskItem, force: Boolean = true) {
         if (!hasNotificationPermission()) return
+        val now = System.currentTimeMillis()
+        if (!force && task.status == DownloadStatus.DOWNLOADING) {
+            val lastPost = lastNotificationPostTime[task.id] ?: 0L
+            // Throttle ongoing progress notification updates to ~1 second so Android's
+            // NotificationManagerService never rate-limits or freezes the notification in background.
+            if (now - lastPost < 900L) return
+        }
+        lastNotificationPostTime[task.id] = now
         runCatching {
             val (notifId, notification) = buildTaskNotification(task)
-            NotificationManagerCompat.from(context).notify(notifId, notification)
+            val isOngoingTask = task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED
+            val updatedViaForeground = if (isOngoingTask) {
+                MovizDownloadService.updateForegroundIfActive(notifId, notification)
+            } else {
+                MovizDownloadService.detachIfMatching(notifId)
+                false
+            }
+            if (!updatedViaForeground) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.notify(notifId, notification)
+            }
         }
     }
 
@@ -399,18 +539,41 @@ class InAppDownloadManager private constructor(private val context: Context) {
                         errorMessage = "File was removed from storage"
                     )
                 } else if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
+                    val effectiveThreads = if (item.parts.size <= 1) _threadsPerTask.value else item.threadCount
                     item.copy(
                         title = cleanTitle,
                         status = DownloadStatus.PAUSED,
+                        threadCount = effectiveThreads,
                         speedBytesPerSec = 0L,
                         etaSeconds = -1L
                     )
                 } else {
-                    item.copy(title = cleanTitle, speedBytesPerSec = 0L, etaSeconds = -1L)
+                    val effectiveThreads = if (item.parts.size <= 1 && item.status != DownloadStatus.COMPLETED) {
+                        _threadsPerTask.value
+                    } else {
+                        item.threadCount
+                    }
+                    if (item.status == DownloadStatus.FAILED && isNetworkErrorMessage(item.errorMessage)) {
+                        networkRetryTaskIds.add(item.id)
+                    }
+                    item.copy(
+                        title = cleanTitle,
+                        threadCount = effectiveThreads,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = -1L
+                    )
                 }
             }
             _tasks.value = normalized
             persistTasks(normalized)
+            if (isNetworkAvailable() && networkRetryTaskIds.isNotEmpty()) {
+                scope.launch {
+                    delay(1500L)
+                    if (isNetworkAvailable()) {
+                        autoResumeNetworkInterruptedTasks()
+                    }
+                }
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -425,7 +588,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
-    private fun updateTask(id: String, persist: Boolean = true, transform: (DownloadTaskItem) -> DownloadTaskItem) {
+    private fun updateTask(
+        id: String,
+        persist: Boolean = true,
+        forceNotification: Boolean = true,
+        transform: (DownloadTaskItem) -> DownloadTaskItem
+    ) {
         val current = _tasks.value
         var changed = false
         var updatedItem: DownloadTaskItem? = null
@@ -440,7 +608,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             if (persist) {
                 persistTasks(updated)
             }
-            updatedItem?.let { syncTaskNotification(it) }
+            updatedItem?.let { syncTaskNotification(it, force = forceNotification) }
         }
     }
 
@@ -536,6 +704,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
     fun pauseDownload(id: String) {
         pauseFlags[id]?.set(true)
+        networkRetryTaskIds.remove(id)
         activeJobs.remove(id)?.cancel()
         updateTask(id, persist = true) {
             it.copy(
@@ -569,15 +738,15 @@ class InAppDownloadManager private constructor(private val context: Context) {
         pauseFlags[id]?.set(false)
         activeJobs.remove(id)?.cancel()
         val f = File(task.filePath)
-        val keepPartial = task.supportsRange && f.exists() && task.parts.isNotEmpty()
-        if (!keepPartial && f.exists()) {
+        val hasPartialFile = f.exists() && (task.parts.isNotEmpty() || f.length() > 0L)
+        if (!hasPartialFile && f.exists()) {
             runCatching { f.delete() }
         }
         updateTask(id, persist = true) {
             it.copy(
                 status = DownloadStatus.QUEUED,
-                downloadedBytes = if (keepPartial) it.downloadedBytes else 0L,
-                parts = if (keepPartial) it.parts else emptyList(),
+                downloadedBytes = if (hasPartialFile) it.downloadedBytes.coerceAtLeast(f.length()) else 0L,
+                parts = if (hasPartialFile) it.parts else emptyList(),
                 errorMessage = null,
                 speedBytesPerSec = 0L,
                 etaSeconds = -1L,
@@ -698,9 +867,45 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
         if (hasActiveOrQueued) {
             acquireBackgroundLocks()
+            runCatching {
+                val serviceIntent = Intent(context, MovizDownloadService::class.java)
+                ContextCompat.startForegroundService(context, serviceIntent)
+            }
         } else {
             releaseBackgroundLocks()
+            runCatching {
+                context.stopService(Intent(context, MovizDownloadService::class.java))
+            }
         }
+    }
+
+    fun getForegroundServiceNotification(): Pair<Int, android.app.Notification> {
+        ensureNotificationChannels()
+        val activeTask = _tasks.value.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
+            ?: _tasks.value.firstOrNull { it.status == DownloadStatus.QUEUED }
+        if (activeTask != null) {
+            return buildTaskNotification(activeTask)
+        }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ROUTE, "downloads")
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            69999,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val fallback = NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
+            .setSmallIcon(R.drawable.ic_notification_logo)
+            .setContentTitle("Preparing download…")
+            .setContentIntent(contentPendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .build()
+        return 69999 to fallback
     }
 
     private fun acquireBackgroundLocks() {
@@ -782,18 +987,57 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val job = scope.launch {
             try {
                 executeDownloadTask(taskId, pauseFlag)
+                networkRetryTaskIds.remove(taskId)
             } catch (ce: CancellationException) {
                 // Handled by pause / cancel
             } catch (e: Exception) {
                 if (!pauseFlag.get()) {
-                    updateTask(taskId, persist = true) {
+                    val isNetErr = isTransientNetworkError(e)
+                    if (isNetErr) {
+                        networkRetryTaskIds.add(taskId)
+                    }
+                    val rawMsg = (e.localizedMessage ?: e.message ?: "").lowercase()
+                    val isTimeout = e is java.net.SocketTimeoutException ||
+                        e is java.io.InterruptedIOException ||
+                        rawMsg.contains("timeout") ||
+                        rawMsg.contains("timed out") ||
+                        rawMsg.contains("time out")
+                    val friendlyMessage = when {
+                        isTimeout -> "Connection timed out — waiting for network to auto-retry"
+                        isNetErr -> "Network interrupted — waiting for network to auto-retry"
+                        else -> e.localizedMessage ?: "Download interrupted"
+                    }
+                    updateTask(taskId, persist = true, forceNotification = true) {
                         it.copy(
                             status = DownloadStatus.FAILED,
                             speedBytesPerSec = 0L,
                             etaSeconds = -1L,
-                            errorMessage = e.localizedMessage ?: "Download interrupted",
+                            errorMessage = friendlyMessage,
                             updatedAt = System.currentTimeMillis()
                         )
+                    }
+                    if (isNetErr) {
+                        scope.launch {
+                            // Wait for network if currently offline, or wait 4s for connection to stabilize on timeout
+                            if (!isNetworkAvailable()) {
+                                awaitNetworkAvailable(pauseFlag, maxWaitMs = 600_000L)
+                                delay(1500L)
+                            } else {
+                                delay(4000L)
+                                if (!isNetworkAvailable()) {
+                                    awaitNetworkAvailable(pauseFlag, maxWaitMs = 600_000L)
+                                    delay(1500L)
+                                }
+                            }
+                            val current = _tasks.value.firstOrNull { it.id == taskId }
+                            if (isNetworkAvailable() &&
+                                !pauseFlag.get() &&
+                                current?.status == DownloadStatus.FAILED &&
+                                networkRetryTaskIds.contains(taskId)
+                            ) {
+                                resumeDownload(taskId)
+                            }
+                        }
                     }
                 }
             } finally {
@@ -810,35 +1054,59 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val supportsRange: Boolean
     )
 
-    private fun probeServer(url: String): ProbeResult {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Range", "bytes=0-0")
-            .header("Accept-Encoding", "identity")
-            .get()
-            .build()
+    private suspend fun probeServer(url: String, pauseFlag: AtomicBoolean): ProbeResult {
+        var attempt = 0
+        while (true) {
+            try {
+                if (!isNetworkAvailable()) {
+                    awaitNetworkAvailable(pauseFlag, maxWaitMs = 180_000L)
+                }
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Range", "bytes=0-0")
+                    .header("Accept-Encoding", "identity")
+                    .get()
+                    .build()
 
-        httpClient.newCall(req).execute().use { resp ->
-            val finalUrl = resp.request.url.toString()
-            if (!resp.isSuccessful && resp.code != 206) {
-                throw IllegalStateException("Server returned HTTP ${resp.code}")
-            }
-            val code = resp.code
-            val contentRange = resp.header("Content-Range").orEmpty()
-            val acceptRanges = resp.header("Accept-Ranges").orEmpty()
+                httpClient.newCall(req).execute().use { resp ->
+                    val finalUrl = resp.request.url.toString()
+                    if (!resp.isSuccessful && resp.code != 206) {
+                        throw IllegalStateException("Server returned HTTP ${resp.code}")
+                    }
+                    val code = resp.code
+                    val contentRange = resp.header("Content-Range").orEmpty()
+                    val acceptRanges = resp.header("Accept-Ranges").orEmpty()
 
-            if (code == 206 && contentRange.contains("/")) {
-                val totalStr = contentRange.substringAfterLast("/").trim()
-                val total = totalStr.toLongOrNull() ?: -1L
-                if (total > 0L) {
-                    return ProbeResult(finalUrl, total, supportsRange = true)
+                    if (code == 206 && contentRange.contains("/")) {
+                        val totalStr = contentRange.substringAfterLast("/").trim()
+                        val total = totalStr.toLongOrNull() ?: -1L
+                        if (total > 0L) {
+                            return ProbeResult(finalUrl, total, supportsRange = true)
+                        }
+                    }
+
+                    val bodyLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                    val supportsRange = code == 206 || acceptRanges.equals("bytes", ignoreCase = true)
+                    return ProbeResult(finalUrl, bodyLen, supportsRange = supportsRange && bodyLen > 0L)
+                }
+            } catch (e: Exception) {
+                runCatching { httpClient.connectionPool.evictAll() }
+                if (pauseFlag.get() || !isTransientNetworkError(e)) {
+                    throw e
+                }
+                if (!isNetworkAvailable()) {
+                    val restored = awaitNetworkAvailable(pauseFlag, maxWaitMs = 180_000L)
+                    if (!restored) throw e
+                    attempt = 0
+                } else {
+                    attempt++
+                    if (attempt >= 8) {
+                        throw e
+                    }
+                    delay(1200L * attempt.coerceAtMost(5))
                 }
             }
-
-            val bodyLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-            val supportsRange = code == 206 || acceptRanges.equals("bytes", ignoreCase = true)
-            return ProbeResult(finalUrl, bodyLen, supportsRange = supportsRange && bodyLen > 0L)
         }
     }
 
@@ -864,42 +1132,58 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 supportsRange = initialTask.supportsRange
             )
         } else {
-            probeServer(initialTask.streamUrl)
+            probeServer(initialTask.streamUrl, pauseFlag)
         }
 
         val totalBytes = probe.contentLength
         val canMultipart = probe.supportsRange && totalBytes >= MIN_MULTIPART_SIZE_BYTES
         val configuredThreads = _threadsPerTask.value.coerceIn(1, 8)
-        val threadCount = if (canMultipart) configuredThreads else 1
+        val desiredThreads = if (canMultipart) configuredThreads else 1
 
-        // Step 2: Prepare or restore byte ranges
-        val partRanges: List<DownloadPartRange> = if (
-            canMultipart &&
+        // Check if existing saved parts can be collapsed into desiredThreads (e.g. when switching from 4x to 1x
+        // and secondary segments haven't downloaded bytes yet)
+        val canReuseExistingMultipart = canMultipart &&
             initialTask.parts.isNotEmpty() &&
             initialTask.totalBytes == totalBytes &&
-            targetFile.exists()
-        ) {
+            targetFile.exists() &&
+            (initialTask.parts.size == desiredThreads ||
+                initialTask.parts.drop(1).any { it.currentByte > it.startByte })
+
+        // Step 2: Prepare or restore byte ranges
+        val partRanges: List<DownloadPartRange> = if (canReuseExistingMultipart) {
             initialTask.parts
         } else if (canMultipart) {
+            val firstPartProgress = if (
+                targetFile.exists() &&
+                initialTask.totalBytes == totalBytes &&
+                initialTask.parts.isNotEmpty() &&
+                initialTask.parts.drop(1).all { it.currentByte <= it.startByte }
+            ) {
+                initialTask.parts.first().currentByte.coerceIn(0L, totalBytes)
+            } else {
+                0L
+            }
             RandomAccessFile(targetFile, "rw").use { raf ->
                 raf.setLength(totalBytes)
             }
-            val chunkSize = totalBytes / threadCount
-            (0 until threadCount).map { idx ->
+            val chunkSize = totalBytes / desiredThreads
+            (0 until desiredThreads).map { idx ->
                 val start = idx * chunkSize
-                val end = if (idx == threadCount - 1) totalBytes - 1 else (start + chunkSize - 1)
+                val end = if (idx == desiredThreads - 1) totalBytes - 1 else (start + chunkSize - 1)
+                val current = if (idx == 0 && firstPartProgress > start) {
+                    firstPartProgress.coerceAtMost(end + 1)
+                } else {
+                    start
+                }
                 DownloadPartRange(
                     index = idx,
                     startByte = start,
                     endByte = end,
-                    currentByte = start
+                    currentByte = current
                 )
             }
         } else {
-            val existingLen = if (probe.supportsRange && targetFile.exists()) targetFile.length() else 0L
-            if (!probe.supportsRange && targetFile.exists()) {
-                runCatching { targetFile.delete() }
-            }
+            val existingLen = if (targetFile.exists()) targetFile.length() else 0L
             listOf(
                 DownloadPartRange(
                     index = 0,
@@ -910,6 +1194,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             )
         }
 
+        val effectiveThreadCount = partRanges.size
         val partCurrentPositions = LongArray(partRanges.size) { idx -> partRanges[idx].currentByte }
         val initialDownloaded = partRanges.sumOf { (it.currentByte - it.startByte).coerceAtLeast(0L) }
         val totalDownloadedAtomic = AtomicLong(initialDownloaded)
@@ -919,27 +1204,38 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 totalBytes = totalBytes.coerceAtLeast(0L),
                 downloadedBytes = initialDownloaded,
                 supportsRange = probe.supportsRange,
-                threadCount = threadCount,
+                threadCount = effectiveThreadCount,
                 parts = partRanges
             )
         }
 
-        // Step 3: Progress & speed ticker job (updates UI smoothly every 500ms and persists every 2s)
-        var lastTickBytes = initialDownloaded
-        var lastTickTime = System.currentTimeMillis()
+        // Step 3: Progress & 3-second sliding-window speed ticker job
+        // Updates in-app UI smoothly every 500ms, updates system notification every 1000ms (avoiding rate limiting),
+        // and persists state every 2s.
+        val speedWindow = ArrayDeque<Pair<Long, Long>>()
+        speedWindow.addLast(System.currentTimeMillis() to initialDownloaded)
         var smoothedSpeed = 0L
-        var persistCounter = 0
+        var tickCounter = 0
 
         val tickerJob = launch {
             while (isActive && !pauseFlag.get()) {
                 delay(500L)
                 val now = System.currentTimeMillis()
                 val currentBytes = totalDownloadedAtomic.get()
-                val elapsedMs = (now - lastTickTime).coerceAtLeast(1L)
-                val instantSpeed = ((currentBytes - lastTickBytes) * 1000L) / elapsedMs
-                smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else ((smoothedSpeed * 6 + instantSpeed * 4) / 10)
-                lastTickBytes = currentBytes
-                lastTickTime = now
+                speedWindow.addLast(now to currentBytes)
+                while (speedWindow.size > 2 && now - speedWindow.first().first > 3000L) {
+                    speedWindow.removeFirst()
+                }
+                val oldestSample = speedWindow.first()
+                val windowElapsedMs = (now - oldestSample.first).coerceAtLeast(1L)
+                val windowDeltaBytes = (currentBytes - oldestSample.second).coerceAtLeast(0L)
+                val windowSpeed = (windowDeltaBytes * 1000L) / windowElapsedMs
+
+                smoothedSpeed = if (smoothedSpeed == 0L) {
+                    windowSpeed
+                } else {
+                    ((smoothedSpeed * 75 + windowSpeed * 25) / 100)
+                }
 
                 val eta = if (totalBytes > currentBytes && smoothedSpeed > 0L) {
                     (totalBytes - currentBytes) / smoothedSpeed
@@ -948,10 +1244,11 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 val snapshotParts = partRanges.mapIndexed { idx, p ->
                     p.copy(currentByte = partCurrentPositions[idx])
                 }
-                persistCounter++
-                val shouldPersist = (persistCounter % 4 == 0)
+                tickCounter++
+                val shouldPersist = (tickCounter % 4 == 0)
+                val shouldNotify = (tickCounter % 2 == 0)
 
-                updateTask(taskId, persist = shouldPersist) { item ->
+                updateTask(taskId, persist = shouldPersist, forceNotification = shouldNotify) { item ->
                     if (item.status != DownloadStatus.DOWNLOADING) item
                     else item.copy(
                         downloadedBytes = currentBytes,
@@ -985,13 +1282,24 @@ class InAppDownloadManager private constructor(private val context: Context) {
             workerJobs.awaitAll()
         } finally {
             tickerJob.cancel()
+            // Always persist exact byte positions of all segments so resume/auto-retry never loses progress
+            val latestParts = partRanges.mapIndexed { idx, p ->
+                p.copy(currentByte = partCurrentPositions[idx])
+            }
+            updateTask(taskId, persist = true, forceNotification = false) {
+                it.copy(
+                    downloadedBytes = totalDownloadedAtomic.get(),
+                    parts = latestParts,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
         }
 
         if (pauseFlag.get()) {
             val savedParts = partRanges.mapIndexed { idx, p ->
                 p.copy(currentByte = partCurrentPositions[idx])
             }
-            updateTask(taskId, persist = true) {
+            updateTask(taskId, persist = true, forceNotification = true) {
                 it.copy(
                     status = DownloadStatus.PAUSED,
                     downloadedBytes = totalDownloadedAtomic.get(),
@@ -1011,7 +1319,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             p.copy(currentByte = if (p.endByte >= 0L) p.endByte + 1 else partCurrentPositions[idx])
         }
 
-        updateTask(taskId, persist = true) {
+        updateTask(taskId, persist = true, forceNotification = true) {
             it.copy(
                 status = DownloadStatus.COMPLETED,
                 downloadedBytes = finalSize,
@@ -1026,7 +1334,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
-    private fun downloadPartWorker(
+    private suspend fun downloadPartWorker(
         url: String,
         targetFile: File,
         part: DownloadPartRange,
@@ -1038,48 +1346,108 @@ class InAppDownloadManager private constructor(private val context: Context) {
             return // This segment is already complete
         }
 
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Accept-Encoding", "identity")
+        var currentByteOffset = part.currentByte
+        var consecutiveZeroByteFailures = 0
+        val maxConsecutiveFailures = 12
 
-        if (supportsRange) {
-            val rangeHeader = if (part.endByte >= 0L) {
-                "bytes=${part.currentByte}-${part.endByte}"
-            } else {
-                "bytes=${part.currentByte}-"
-            }
-            reqBuilder.header("Range", rangeHeader)
-        }
+        while (!pauseFlag.get() && (part.endByte < 0L || currentByteOffset <= part.endByte)) {
+            var bytesReadThisConnection = 0L
+            try {
+                if (!isNetworkAvailable()) {
+                    awaitNetworkAvailable(pauseFlag, maxWaitMs = 180_000L)
+                    if (pauseFlag.get()) break
+                }
 
-        httpClient.newCall(reqBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful && response.code != 206) {
-                throw IllegalStateException("HTTP ${response.code} while downloading segment ${part.index + 1}")
-            }
-            val body = response.body ?: throw IllegalStateException("Empty response stream")
-            val input = body.byteStream()
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept-Encoding", "identity")
+                    .header("Connection", "keep-alive")
 
-            RandomAccessFile(targetFile, "rw").use { raf ->
-                var writeOffset = if (supportsRange && response.code == 206) part.currentByte else 0L
-                raf.seek(writeOffset)
-
-                val buffer = ByteArray(BUFFER_SIZE)
-                while (!pauseFlag.get()) {
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    val maxAllowed = if (part.endByte >= 0L) {
-                        ((part.endByte + 1) - writeOffset).coerceAtLeast(0L).toInt()
-                    } else read
-                    val bytesToWrite = minOf(read, maxAllowed)
-                    if (bytesToWrite <= 0) break
-
-                    raf.write(buffer, 0, bytesToWrite)
-                    writeOffset += bytesToWrite
-                    onBytesRead(bytesToWrite.toLong(), writeOffset)
-
-                    if (part.endByte >= 0L && writeOffset > part.endByte) {
-                        break
+                val shouldSendRange = supportsRange || currentByteOffset > 0L || part.startByte > 0L
+                if (shouldSendRange) {
+                    val rangeHeader = if (part.endByte >= 0L) {
+                        "bytes=$currentByteOffset-${part.endByte}"
+                    } else {
+                        "bytes=$currentByteOffset-"
                     }
+                    reqBuilder.header("Range", rangeHeader)
+                }
+
+                httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                    if (!response.isSuccessful && response.code != 206) {
+                        throw IllegalStateException("HTTP ${response.code} while downloading segment ${part.index + 1}")
+                    }
+                    val body = response.body ?: throw IllegalStateException("Empty response stream")
+                    val input = BufferedInputStream(body.byteStream(), BUFFER_SIZE)
+
+                    RandomAccessFile(targetFile, "rw").use { raf ->
+                        val isPartial = response.code == 206
+                        if (!isPartial && currentByteOffset > part.startByte) {
+                            // Server ignored Range header and restarted from 0
+                            val rollback = currentByteOffset - part.startByte
+                            currentByteOffset = part.startByte
+                            onBytesRead(-rollback, currentByteOffset)
+                        }
+                        var writeOffset = if (isPartial) currentByteOffset else 0L
+                        raf.seek(writeOffset)
+
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        while (!pauseFlag.get()) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            val maxAllowed = if (part.endByte >= 0L) {
+                                ((part.endByte + 1) - writeOffset).coerceAtLeast(0L).toInt()
+                            } else read
+                            val bytesToWrite = minOf(read, maxAllowed)
+                            if (bytesToWrite <= 0) break
+
+                            raf.write(buffer, 0, bytesToWrite)
+                            writeOffset += bytesToWrite
+                            currentByteOffset = writeOffset
+                            bytesReadThisConnection += bytesToWrite.toLong()
+                            // Any successful data transfer resets consecutive failure count
+                            consecutiveZeroByteFailures = 0
+                            onBytesRead(bytesToWrite.toLong(), writeOffset)
+
+                            if (part.endByte >= 0L && writeOffset > part.endByte) {
+                                break
+                            }
+                        }
+                    }
+                }
+
+                // If non-ranged stream or finished whole byte range, exit retry loop
+                if (part.endByte < 0L || currentByteOffset > part.endByte || pauseFlag.get()) {
+                    break
+                }
+            } catch (e: Exception) {
+                if (pauseFlag.get()) break
+                // Evict stale sockets on "Software caused connection abort", socket reset, or timeout
+                runCatching { httpClient.connectionPool.evictAll() }
+
+                // If we actually received bytes before the socket aborted/timed out, reset consecutive failure counter
+                if (bytesReadThisConnection > 0L) {
+                    consecutiveZeroByteFailures = 0
+                } else {
+                    consecutiveZeroByteFailures++
+                }
+
+                if (!isTransientNetworkError(e) || consecutiveZeroByteFailures >= maxConsecutiveFailures) {
+                    throw e
+                }
+
+                if (!isNetworkAvailable()) {
+                    // Network dropped (e.g. Wi-Fi to Mobile Data handoff or temporary signal loss):
+                    // wait for network restore without exhausting retries.
+                    val restored = awaitNetworkAvailable(pauseFlag, maxWaitMs = 180_000L)
+                    if (!restored && consecutiveZeroByteFailures >= maxConsecutiveFailures) {
+                        throw e
+                    }
+                    consecutiveZeroByteFailures = 0
+                } else {
+                    val backoffMs = (1000L * consecutiveZeroByteFailures.coerceIn(1, 6))
+                    delay(backoffMs)
                 }
             }
         }
@@ -1110,5 +1478,93 @@ class InAppDownloadManager private constructor(private val context: Context) {
             null
         }
     }
+}
+
+/**
+ * Foreground Service using the existing `mediaPlayback` foregroundServiceType
+ * (requiring zero new permissions beyond the app's existing manifest permissions)
+ * so Android never freezes the download threads or notification updates when switching to another app.
+ */
+class MovizDownloadService : Service() {
+
+    companion object {
+        @Volatile
+        private var activeInstance: MovizDownloadService? = null
+
+        fun updateForegroundIfActive(notifId: Int, notification: android.app.Notification): Boolean {
+            val service = activeInstance ?: return false
+            return try {
+                service.applyForeground(notifId, notification)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun detachIfMatching(notifId: Int) {
+            val service = activeInstance ?: return
+            if (service.lastForegroundId == notifId) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        service.stopForeground(STOP_FOREGROUND_DETACH)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        service.stopForeground(false)
+                    }
+                }
+            }
+        }
+    }
+
+    private var lastForegroundId: Int = 69999
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+    }
+
+    internal fun applyForeground(notifId: Int, notification: android.app.Notification) {
+        val previousId = lastForegroundId
+        lastForegroundId = notifId
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(notifId, notification)
+        }
+        if (previousId == 69999 && notifId != 69999) {
+            runCatching {
+                (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(69999)
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
+        runCatching {
+            val manager = InAppDownloadManager.getInstance(applicationContext)
+            val (notifId, notification) = manager.getForegroundServiceNotification()
+            applyForeground(notifId, notification)
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(
+                    if (lastForegroundId == 69999) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(lastForegroundId == 69999)
+            }
+        }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
 }
 

@@ -115,6 +115,12 @@
             android:enabled="true"
             android:exported="false" />
 
+        <service
+            android:name=".data.download.MovizDownloadService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="androidx.media3.cast.DefaultCastOptionsProvider" />
