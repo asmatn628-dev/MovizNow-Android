@@ -172,6 +172,20 @@ object ContentFormatters {
         return cleaned.ifBlank { rawTitle.trim() }
     }
 
+    fun formatInAppDownloadNotificationTitle(rawTitle: String, qualitySubtitle: String = ""): String {
+        val cleanTitle = formatInAppDownloadTitle(rawTitle, qualitySubtitle)
+        val cleanQuality = qualitySubtitle.trim()
+        return if (
+            cleanQuality.isNotBlank() &&
+            !cleanTitle.endsWith(" - $cleanQuality", ignoreCase = true) &&
+            !cleanTitle.endsWith(" ($cleanQuality)", ignoreCase = true)
+        ) {
+            "$cleanTitle - $cleanQuality"
+        } else {
+            cleanTitle
+        }
+    }
+
     fun formatContactNumber(rawNumber: String? = null): String {
         val candidate = rawNumber?.trim()?.takeIf { it.isNotBlank() }
             ?: activeSupportNumber.trim().takeIf { it.isNotBlank() }

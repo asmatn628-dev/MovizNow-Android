@@ -68,6 +68,7 @@ fun TrailerDownloadDropdown(
     trailerUrl: String,
     sampleUrl: String? = null,
     title: String = "",
+    onDownloadStarted: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -242,6 +243,7 @@ fun TrailerDownloadDropdown(
                                 val sampleTitle = if (title.isNotBlank()) "${title.trim()} - Sample" else "MovizNow Sample"
                                 downloadFile(context, sampleUrl, sampleTitle)
                                 showDialog = false
+                                onDownloadStarted?.invoke()
                             }
                         )
                     }
@@ -391,15 +393,19 @@ private fun downloadFile(context: Context, url: String, fileName: String) {
             title = fileName,
             subtitle = "Trailer / Sample"
         )
-        Toast.makeText(context, "High-speed download started: ${task.fileName}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "High-speed download started: ${task.title}", Toast.LENGTH_SHORT).show()
     } catch (_: Exception) {
         try {
             val safeFileName = ContentFormatters.buildDownloadFileName(
                 displayTitle = fileName,
                 streamUrl = url
             )
+            val notificationTitle = ContentFormatters.formatInAppDownloadNotificationTitle(
+                rawTitle = fileName,
+                qualitySubtitle = "Trailer / Sample"
+            )
             val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle(safeFileName)
+                setTitle(notificationTitle)
                 setDescription("Downloading with MovizNow")
                 setMimeType(ContentFormatters.resolveDownloadMimeType(safeFileName))
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

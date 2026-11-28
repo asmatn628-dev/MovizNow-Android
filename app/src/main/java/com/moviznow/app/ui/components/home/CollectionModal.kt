@@ -57,7 +57,9 @@ fun CollectionModal(
     userProfile: UserProfile? = null,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
     watchedSet: Set<String> = emptySet(),
-    lastOpenedContentId: String? = null
+    lastOpenedContentId: String? = null,
+    sortOrder: String? = null,
+    onSortOrderChange: ((String) -> Unit)? = null
 ) {
     var cachedCollection by remember { mutableStateOf(collection) }
     if (collection != null) {
@@ -66,15 +68,23 @@ fun CollectionModal(
     val displayCollection = cachedCollection ?: return
 
     val context = LocalContext.current
-    var sortOrder by remember(displayCollection.id) { mutableStateOf("default") }
+    var internalSortOrder by remember(displayCollection.id) { mutableStateOf("default") }
+    val activeSortOrder = sortOrder ?: internalSortOrder
+    val updateSortOrder: (String) -> Unit = { next ->
+        if (onSortOrderChange != null) {
+            onSortOrderChange(next)
+        } else {
+            internalSortOrder = next
+        }
+    }
 
-    val sortedItems = remember(displayCollection, contentMap, sortOrder, userProfile) {
+    val sortedItems = remember(displayCollection, contentMap, activeSortOrder, userProfile) {
         val baseList = displayCollection.contentIds
             .distinct()
             .mapNotNull { contentMap[it] }
             .filter { RoleUtils.isContentPermittedForUser(userProfile, it) }
 
-        val ordered = when (sortOrder) {
+        val ordered = when (activeSortOrder) {
             "reverse" -> baseList.reversed()
             "newest" -> baseList.sortedByDescending { it.order }
             "az" -> baseList.sortedBy { it.title.lowercase() }
@@ -196,7 +206,7 @@ fun CollectionModal(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     Text(
-                                        text = when (sortOrder) {
+                                        text = when (activeSortOrder) {
                                             "reverse" -> "Reverse"
                                             "az" -> "A-Z"
                                             "newest" -> "Newest"
@@ -226,7 +236,7 @@ fun CollectionModal(
                                     DropdownMenuItem(
                                         text = { Text(label, fontSize = 12.sp) },
                                         onClick = {
-                                            sortOrder = k
+                                            updateSortOrder(k)
                                             sortMenuExpanded = false
                                         },
                                         modifier = Modifier.tvFocusTarget(

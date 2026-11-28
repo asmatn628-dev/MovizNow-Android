@@ -1,3 +1,8 @@
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -18,6 +23,17 @@ android {
         targetSdk = 36
         versionCode = 15
         versionName = "1.0.14"
+
+        val productionBuildTimePkt: String = providers.gradleProperty("productionBuildTimePkt")
+            .getOrElse(
+                ZonedDateTime.now(ZoneId.of("Asia/Karachi"))
+                    .format(DateTimeFormatter.ofPattern("MMM dd, yyyy • hh:mm a", Locale.US))
+            )
+        buildConfigField(
+            "String",
+            "PRODUCTION_BUILD_TIME_PKT",
+            "\"${productionBuildTimePkt.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

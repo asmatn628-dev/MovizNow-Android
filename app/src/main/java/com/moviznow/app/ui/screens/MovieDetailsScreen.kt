@@ -171,6 +171,7 @@ fun MovieDetailsScreen(
     onNavigateToReviews: () -> Unit = {},
     onNavigateToFavorites: (() -> Unit)? = null,
     onNavigateToWatchLater: (() -> Unit)? = null,
+    onNavigateToDownloads: () -> Unit = {},
     onToggleUpcomingSubscription: ((String) -> Unit)? = null,
     onContentUpdated: (ContentItem) -> Unit = {}
 ) {
@@ -1891,6 +1892,7 @@ fun MovieDetailsScreen(
                 isZip = activePlaybackIsZip,
                 isMkv = activePlaybackIsMkv,
                 onDismiss = { showPlaybackModal = false },
+                onDownloadStarted = onNavigateToDownloads,
                 onPlayInApp = { url ->
                     PlaybackProgressStore.savePreferredQuality(
                         context = context,

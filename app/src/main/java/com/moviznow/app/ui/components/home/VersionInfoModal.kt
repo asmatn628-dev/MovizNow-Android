@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,7 +29,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.moviznow.app.BuildConfig
-import com.moviznow.app.data.repository.RemoteCatalogTransport
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -43,21 +41,7 @@ fun VersionInfoModal(
     isOpen: Boolean,
     onClose: () -> Unit
 ) {
-    val context = LocalContext.current
-    val remoteTransport = remember(context) { RemoteCatalogTransport(context) }
-    var buildDateTime by remember {
-        mutableStateOf(remoteTransport.getCachedProductionBuildDateTime())
-    }
-
-    LaunchedEffect(isOpen) {
-        if (isOpen) {
-            remoteTransport.fetchProductionBuildDateTime().onSuccess { fetched ->
-                if (fetched.isNotBlank()) {
-                    buildDateTime = fetched
-                }
-            }
-        }
-    }
+    val buildDateTime = BuildConfig.PRODUCTION_BUILD_TIME_PKT
 
     val versionName = BuildConfig.VERSION_NAME.ifEmpty { "1.0.0" }
     val parts = versionName.split(".")
@@ -180,7 +164,7 @@ fun VersionInfoModal(
                     }
                 }
 
-                // PKT Production Build Date & Time Banner (from apk-version.json)
+                // PKT Production Build Date & Time Banner (baked at build time in Asia/Karachi PKT)
                 Surface(
                     color = Emerald500.copy(alpha = 0.1f),
                     shape = RoundedCornerShape(12.dp),
@@ -210,7 +194,7 @@ fun VersionInfoModal(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = buildDateTime.ifBlank { "Loading build date & time…" },
+                                    text = buildDateTime.ifBlank { "PKT Build" },
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace,

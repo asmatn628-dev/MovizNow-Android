@@ -60,7 +60,8 @@ fun PlaybackOptionsModal(
     isLinkReported: Boolean = false,
     onReportLink: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    onPlayInApp: (String) -> Unit
+    onPlayInApp: (String) -> Unit,
+    onDownloadStarted: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
@@ -589,6 +590,7 @@ fun PlaybackOptionsModal(
                                     contentId = contentId,
                                     posterUrl = posterUrl
                                 )
+                                onDownloadStarted?.invoke()
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -749,8 +751,12 @@ private fun downloadVideo(
                 streamUrl = streamUrl,
                 linkName = linkName
             )
+            val notificationTitle = ContentFormatters.formatInAppDownloadNotificationTitle(
+                rawTitle = title,
+                qualitySubtitle = ContentFormatters.resolvePlaybackQuality(linkName).ifBlank { linkName }
+            )
             val request = DownloadManager.Request(Uri.parse(streamUrl))
-                .setTitle(fileName)
+                .setTitle(notificationTitle)
                 .setDescription("Downloading via MovizNow")
                 .setMimeType(ContentFormatters.resolveDownloadMimeType(fileName))
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

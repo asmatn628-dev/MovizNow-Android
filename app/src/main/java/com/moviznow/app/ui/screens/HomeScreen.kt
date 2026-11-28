@@ -106,6 +106,7 @@ class HomeUiState {
     var isComingSoonVisible by mutableStateOf(true)
 
     var activeModalCollection by mutableStateOf<CollectionItem?>(null)
+    var collectionModalSortOrder by mutableStateOf("default")
     var isCollectionsGridModalOpen by mutableStateOf(false)
     var isVersionModalOpen by mutableStateOf(false)
     var pendingHomeView by mutableStateOf<String?>(null)
@@ -177,6 +178,7 @@ fun HomeScreen(
     lastExportedAtPkt: String = "",
     newContentAddedVersion: Long = 0L,
     homeUiState: HomeUiState = remember { HomeUiState() },
+    isHomeActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -492,12 +494,18 @@ fun HomeScreen(
         when {
             reqView == "trending" && trendingCollection != null -> {
                 homeUiState.isCollectionsGridModalOpen = false
+                if (homeUiState.activeModalCollection?.id != trendingCollection.id) {
+                    homeUiState.collectionModalSortOrder = "default"
+                }
                 homeUiState.activeModalCollection = trendingCollection
                 homeUiState.collectionModalGridState.scrollToItem(0)
                 homeUiState.pendingHomeView = null
             }
             reqView == "newly_added" && newlyAddedCollection != null -> {
                 homeUiState.isCollectionsGridModalOpen = false
+                if (homeUiState.activeModalCollection?.id != newlyAddedCollection.id) {
+                    homeUiState.collectionModalSortOrder = "default"
+                }
                 homeUiState.activeModalCollection = newlyAddedCollection
                 homeUiState.collectionModalGridState.scrollToItem(0)
                 homeUiState.pendingHomeView = null
@@ -537,6 +545,9 @@ fun HomeScreen(
                 }
                 if (matched != null) {
                     homeUiState.isCollectionsGridModalOpen = false
+                    if (homeUiState.activeModalCollection?.id != matched.id) {
+                        homeUiState.collectionModalSortOrder = "default"
+                    }
                     homeUiState.activeModalCollection = matched
                     homeUiState.collectionModalGridState.scrollToItem(0)
                     homeUiState.pendingCollectionId = null
@@ -1244,6 +1255,7 @@ fun HomeScreen(
                             )
                             .clickable {
                                 if (homeUiState.activeModalCollection?.id != matchCol.id) {
+                                    homeUiState.collectionModalSortOrder = "default"
                                     coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
                                 }
                                 homeUiState.activeModalCollection = matchCol
@@ -1312,6 +1324,7 @@ fun HomeScreen(
                         lastOpenedContentId = homeUiState.lastOpenedContentId,
                         onViewAllClick = {
                             if (homeUiState.activeModalCollection?.id != trendingCollection.id) {
+                                homeUiState.collectionModalSortOrder = "default"
                                 coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
                             }
                             homeUiState.activeModalCollection = trendingCollection
@@ -1345,6 +1358,7 @@ fun HomeScreen(
                         lastOpenedContentId = homeUiState.lastOpenedContentId,
                         onViewAllClick = {
                             if (homeUiState.activeModalCollection?.id != newlyAddedCollection.id) {
+                                homeUiState.collectionModalSortOrder = "default"
                                 coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
                             }
                             homeUiState.activeModalCollection = newlyAddedCollection
@@ -1363,6 +1377,7 @@ fun HomeScreen(
                         onToggleVisibility = { homeUiState.isCuratedVisible = !homeUiState.isCuratedVisible },
                         onSelectCollection = { col ->
                             if (homeUiState.activeModalCollection?.id != col.id) {
+                                homeUiState.collectionModalSortOrder = "default"
                                 coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
                             }
                             homeUiState.activeModalCollection = col
@@ -1978,36 +1993,45 @@ fun HomeScreen(
     }
 }
 
-    // Modal Overlays (kept mounted so opening and closing spring animations play smoothly)
-    CollectionModal(
-        collection = homeUiState.activeModalCollection,
-        onClose = { homeUiState.activeModalCollection = null },
-        contentMap = contentMap,
-        onContentClick = handleContentOpen,
-        favorites = favorites,
-        watchLater = watchLater,
-        watched = watchedList,
-        onToggleFavorite = onToggleFavorite,
-        onToggleWatchLater = onToggleWatchLater,
-        userProfile = userProfile,
-        gridState = homeUiState.collectionModalGridState,
-        watchedSet = watchedSet,
-        lastOpenedContentId = homeUiState.lastOpenedContentId
-    )
+    // Modal Overlays (only shown while Home is active so Details/other screens open above immediately;
+    // HomeUiState preserves activeModalCollection, gridState, and sortOrder for seamless Back restoration)
+    if (isHomeActive) {
+        CollectionModal(
+            collection = homeUiState.activeModalCollection,
+            onClose = {
+                homeUiState.activeModalCollection = null
+                homeUiState.collectionModalSortOrder = "default"
+            },
+            contentMap = contentMap,
+            onContentClick = handleContentOpen,
+            favorites = favorites,
+            watchLater = watchLater,
+            watched = watchedList,
+            onToggleFavorite = onToggleFavorite,
+            onToggleWatchLater = onToggleWatchLater,
+            userProfile = userProfile,
+            gridState = homeUiState.collectionModalGridState,
+            watchedSet = watchedSet,
+            lastOpenedContentId = homeUiState.lastOpenedContentId,
+            sortOrder = homeUiState.collectionModalSortOrder,
+            onSortOrderChange = { homeUiState.collectionModalSortOrder = it }
+        )
 
-    CollectionsGridModal(
-        isOpen = homeUiState.isCollectionsGridModalOpen,
-        onClose = { homeUiState.isCollectionsGridModalOpen = false },
-        collections = otherCollections,
-        contentMap = contentMap,
-        onSelectCollection = { col ->
-            if (homeUiState.activeModalCollection?.id != col.id) {
-                coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
-            }
-            homeUiState.activeModalCollection = col
-        },
-        gridState = homeUiState.collectionsGridModalState
-    )
+        CollectionsGridModal(
+            isOpen = homeUiState.isCollectionsGridModalOpen,
+            onClose = { homeUiState.isCollectionsGridModalOpen = false },
+            collections = otherCollections,
+            contentMap = contentMap,
+            onSelectCollection = { col ->
+                if (homeUiState.activeModalCollection?.id != col.id) {
+                    homeUiState.collectionModalSortOrder = "default"
+                    coroutineScope.launch { homeUiState.collectionModalGridState.scrollToItem(0) }
+                }
+                homeUiState.activeModalCollection = col
+            },
+            gridState = homeUiState.collectionsGridModalState
+        )
+    }
 
     VersionInfoModal(
         isOpen = homeUiState.isVersionModalOpen,

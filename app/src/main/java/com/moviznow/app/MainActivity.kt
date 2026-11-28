@@ -364,6 +364,9 @@ class MainActivity : AppCompatActivity() {
                 fun navigateTo(route: String) {
                     if (route == "home") {
                         isNavigatingBack = currentRoute != "home"
+                        homeUiState.activeModalCollection = null
+                        homeUiState.collectionModalSortOrder = "default"
+                        homeUiState.isCollectionsGridModalOpen = false
                         detailsContentStack.clear()
                         navigationBackStack.clear()
                         navigationBackStack.add("home")
@@ -1278,7 +1281,8 @@ class MainActivity : AppCompatActivity() {
                                         reviews = reviews,
                                         lastExportedAtPkt = lastExportedAtPkt,
                                         newContentAddedVersion = newContentAddedVersion,
-                                        homeUiState = homeUiState
+                                        homeUiState = homeUiState,
+                                        isHomeActive = (currentRoute == "home")
                                     )
                                 }
                                 "free" -> {
@@ -1716,6 +1720,7 @@ class MainActivity : AppCompatActivity() {
                                             onNavigateToReviews = { navigateTo("reviews") },
                                             onNavigateToFavorites = { navigateTo("favorites") },
                                             onNavigateToWatchLater = { navigateTo("watch_later") },
+                                            onNavigateToDownloads = { navigateTo("downloads") },
                                             onToggleUpcomingSubscription = { id -> firestoreRepo.toggleUpcomingSubscription(id) },
                                             onContentUpdated = { updated -> catalogRepo.updateContentItem(updated) }
                                         )
@@ -1754,12 +1759,15 @@ class MainActivity : AppCompatActivity() {
                                 title = activeStreamTitle.orEmpty(),
                                 streamUrl = activeStreamUrl!!,
                                 candidates = activeStreamCandidates,
+                                contentId = activePlaybackSession?.content?.id.orEmpty(),
+                                posterUrl = activePlaybackSession?.content?.posterUrl.orEmpty(),
                                 onDismiss = { showPlaybackOptions = false },
                                 onPlayInApp = { chosenUrl ->
                                     activeStreamUrl = chosenUrl
                                     activePlaybackSession = activePlaybackSession?.copy(streamUrl = chosenUrl)
                                     showInAppPlayer = true
-                                }
+                                },
+                                onDownloadStarted = { navigateTo("downloads") }
                             )
                         }
 

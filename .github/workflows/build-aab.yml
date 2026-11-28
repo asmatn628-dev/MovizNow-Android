@@ -186,9 +186,11 @@ jobs:
           TEST_VERSION: ${{ steps.config.outputs.test_version }}
           EFFECTIVE_TARGET: ${{ steps.config.outputs.effective_target }}
         run: |
-          echo "Running Gradle build with -PfastTest=$TEST_VERSION (target=$EFFECTIVE_TARGET)"
+          PKT_BUILD_TIME=$(TZ='Asia/Karachi' date '+%b %d, %Y • %I:%M %p')
+          echo "Running Gradle build with -PfastTest=$TEST_VERSION (target=$EFFECTIVE_TARGET, PKT=$PKT_BUILD_TIME)"
           GRADLE_COMMON_ARGS=(
             "-PfastTest=${TEST_VERSION}"
+            "-PproductionBuildTimePkt=${PKT_BUILD_TIME}"
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
             "--build-cache"
             "--stacktrace"

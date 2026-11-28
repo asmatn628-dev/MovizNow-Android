@@ -52,8 +52,14 @@ import java.util.concurrent.atomic.AtomicLong
 
 class DownloadNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val taskId = intent?.getStringExtra(InAppDownloadManager.EXTRA_TASK_ID) ?: return
         val manager = InAppDownloadManager.getInstance(context)
+        when (intent?.action) {
+            InAppDownloadManager.ACTION_PAUSE_ALL -> {
+                manager.pauseAll()
+                return
+            }
+        }
+        val taskId = intent?.getStringExtra(InAppDownloadManager.EXTRA_TASK_ID) ?: return
         when (intent.action) {
             InAppDownloadManager.ACTION_PAUSE -> manager.pauseDownload(taskId)
             InAppDownloadManager.ACTION_RESUME -> manager.resumeDownload(taskId)
@@ -127,8 +133,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
         const val ACTION_PAUSE = "com.moviznow.app.download.ACTION_PAUSE"
         const val ACTION_RESUME = "com.moviznow.app.download.ACTION_RESUME"
         const val ACTION_CANCEL = "com.moviznow.app.download.ACTION_CANCEL"
+        const val ACTION_PAUSE_ALL = "com.moviznow.app.download.ACTION_PAUSE_ALL"
         const val EXTRA_TASK_ID = "extra_download_task_id"
         const val EXTRA_OPEN_ROUTE = "open_route"
+
+        internal const val FOREGROUND_NOTIFICATION_ID = 69999
+        private const val DOWNLOAD_GROUP_KEY = "com.moviznow.app.ACTIVE_DOWNLOADS"
 
         private const val CHANNEL_PROGRESS_ID = "moviznow_downloads_progress"
         private const val CHANNEL_COMPLETE_ID = "moviznow_downloads_complete"
@@ -209,9 +219,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
     private val _maxConcurrentTasks = MutableStateFlow(prefs.getInt(keyMaxConcurrent, 2).coerceIn(1, 4))
     val maxConcurrentTasks: StateFlow<Int> = _maxConcurrentTasks.asStateFlow()
 
+    private val tasksLock = Any()
+    private val notificationLock = Any()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val networkRetryTaskIds = ConcurrentHashMap.newKeySet<String>()
+    private val activeChildNotificationIds = mutableSetOf<Int>()
 
     init {
         ensureNotificationChannels()
@@ -361,12 +374,20 @@ class InAppDownloadManager private constructor(private val context: Context) {
     }
 
     private fun cancelTaskNotification(taskId: String) {
-        runCatching {
-            NotificationManagerCompat.from(context).cancel(notificationIdFor(taskId))
+        val notifId = notificationIdFor(taskId)
+        synchronized(notificationLock) {
+            activeChildNotificationIds.remove(notifId)
+            lastNotificationPostTime.remove(taskId)
+            runCatching {
+                NotificationManagerCompat.from(context).cancel(notifId)
+            }
         }
     }
 
-    fun buildTaskNotification(task: DownloadTaskItem): Pair<Int, android.app.Notification> {
+    fun buildTaskNotification(
+        task: DownloadTaskItem,
+        groupKey: String? = null
+    ): Pair<Int, android.app.Notification> {
         ensureNotificationChannels()
         val notifId = notificationIdFor(task.id)
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -393,7 +414,10 @@ class InAppDownloadManager private constructor(private val context: Context) {
             )
         }
 
-        val displayTitle = task.fileName.ifBlank { task.title }
+        val displayTitle = ContentFormatters.formatInAppDownloadNotificationTitle(
+            rawTitle = task.title,
+            qualitySubtitle = task.subtitle
+        )
 
         val channelId = when (task.status) {
             DownloadStatus.COMPLETED, DownloadStatus.FAILED -> CHANNEL_COMPLETE_ID
@@ -407,6 +431,11 @@ class InAppDownloadManager private constructor(private val context: Context) {
             .setSilent(task.status != DownloadStatus.COMPLETED && task.status != DownloadStatus.FAILED)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setGroup(groupKey)
+
+        if (!groupKey.isNullOrBlank()) {
+            builder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+        }
 
         when (task.status) {
             DownloadStatus.QUEUED -> {
@@ -473,30 +502,217 @@ class InAppDownloadManager private constructor(private val context: Context) {
         return notifId to builder.build()
     }
 
+    private fun buildGroupSummaryNotification(activeTasks: List<DownloadTaskItem>): android.app.Notification {
+        ensureNotificationChannels()
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ROUTE, "downloads")
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            FOREGROUND_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val pauseAllPendingIntent = PendingIntent.getBroadcast(
+            context,
+            FOREGROUND_NOTIFICATION_ID + 1,
+            Intent(context, DownloadNotificationReceiver::class.java).apply {
+                action = ACTION_PAUSE_ALL
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val downloadingTasks = activeTasks.filter { it.status == DownloadStatus.DOWNLOADING }
+        val queuedCount = activeTasks.count { it.status == DownloadStatus.QUEUED }
+        val totalBytes = activeTasks.sumOf { it.totalBytes.coerceAtLeast(0L) }
+        val downloadedBytes = activeTasks.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
+        val totalSpeed = downloadingTasks.sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
+        val overallPercent = if (totalBytes > 0L) {
+            ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+        } else 0
+
+        val titleText = when {
+            downloadingTasks.isNotEmpty() && queuedCount > 0 ->
+                "Downloading ${downloadingTasks.size} • $queuedCount queued"
+            downloadingTasks.isNotEmpty() ->
+                "Downloading ${downloadingTasks.size} files"
+            else ->
+                "$queuedCount downloads queued"
+        }
+
+        val detailText = buildString {
+            if (totalBytes > 0L) {
+                append("$overallPercent% • ${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)}")
+            } else if (downloadedBytes > 0L) {
+                append(formatBytes(downloadedBytes))
+            } else {
+                append("Preparing ${activeTasks.size} downloads…")
+            }
+            if (totalSpeed > 0L) {
+                append(" • ${formatSpeed(totalSpeed)}")
+            }
+        }
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(titleText)
+        activeTasks.take(5).forEach { item ->
+            val itemTitle = ContentFormatters.formatInAppDownloadNotificationTitle(item.title, item.subtitle)
+            val itemLine = when (item.status) {
+                DownloadStatus.QUEUED -> "$itemTitle • Queued"
+                else -> {
+                    val pct = if (item.totalBytes > 0L) "${item.progressPercent}%" else formatBytes(item.downloadedBytes)
+                    val spd = if (item.speedBytesPerSec > 0L) " • ${formatSpeed(item.speedBytesPerSec)}" else ""
+                    "$itemTitle • $pct$spd"
+                }
+            }
+            inboxStyle.addLine(itemLine)
+        }
+        if (activeTasks.size > 5) {
+            inboxStyle.setSummaryText("+${activeTasks.size - 5} more")
+        }
+
+        return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
+            .setSmallIcon(R.drawable.ic_notification_logo)
+            .setContentTitle(titleText)
+            .setContentText(detailText)
+            .setStyle(inboxStyle)
+            .setProgress(100, overallPercent, totalBytes <= 0L)
+            .setContentIntent(contentPendingIntent)
+            .setGroup(DOWNLOAD_GROUP_KEY)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, "Pause All", pauseAllPendingIntent)
+            .build()
+    }
+
     private val lastNotificationPostTime = ConcurrentHashMap<String, Long>()
+    private val lastSummaryPostTime = AtomicLong(0L)
 
     private fun syncTaskNotification(task: DownloadTaskItem, force: Boolean = true) {
+        reconcileNotifications(triggerTask = task, force = force)
+    }
+
+    private fun reconcileNotifications(triggerTask: DownloadTaskItem? = null, force: Boolean = true) {
         if (!hasNotificationPermission()) return
-        val now = System.currentTimeMillis()
-        if (!force && task.status == DownloadStatus.DOWNLOADING) {
-            val lastPost = lastNotificationPostTime[task.id] ?: 0L
-            // Throttle ongoing progress notification updates to ~1 second so Android's
-            // NotificationManagerService never rate-limits or freezes the notification in background.
-            if (now - lastPost < 900L) return
-        }
-        lastNotificationPostTime[task.id] = now
-        runCatching {
-            val (notifId, notification) = buildTaskNotification(task)
-            val isOngoingTask = task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED
-            val updatedViaForeground = if (isOngoingTask) {
-                MovizDownloadService.updateForegroundIfActive(notifId, notification)
-            } else {
-                MovizDownloadService.detachIfMatching(notifId)
-                false
-            }
-            if (!updatedViaForeground) {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.notify(notifId, notification)
+        synchronized(notificationLock) {
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                val snapshot = synchronized(tasksLock) { _tasks.value }
+                val activeTasks = snapshot.filter {
+                    it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+                }
+                val now = System.currentTimeMillis()
+
+                // 1. If the triggering task transitioned to a non-active state (PAUSED, COMPLETED, FAILED),
+                //    post it as a standalone (ungrouped) notification under its own task ID.
+                if (triggerTask != null &&
+                    triggerTask.status != DownloadStatus.DOWNLOADING &&
+                    triggerTask.status != DownloadStatus.QUEUED
+                ) {
+                    val childId = notificationIdFor(triggerTask.id)
+                    activeChildNotificationIds.remove(childId)
+                    lastNotificationPostTime[triggerTask.id] = now
+                    val (_, standaloneNotif) = buildTaskNotification(triggerTask, groupKey = null)
+                    nm.notify(childId, standaloneNotif)
+                }
+
+                // 2. Reconcile active/queued notifications using a single fixed foreground ID (FOREGROUND_NOTIFICATION_ID).
+                //    Never rotate startForeground() across task IDs — rotating foreground IDs causes Android to cancel
+                //    and re-show notifications on every update when 2+ downloads run concurrently.
+                when {
+                    activeTasks.isEmpty() -> {
+                        if (activeChildNotificationIds.isNotEmpty()) {
+                            activeChildNotificationIds.forEach { staleId -> nm.cancel(staleId) }
+                            activeChildNotificationIds.clear()
+                        }
+                        lastSummaryPostTime.set(0L)
+                    }
+                    activeTasks.size == 1 -> {
+                        val single = activeTasks.first()
+                        val singleChildId = notificationIdFor(single.id)
+                        val hadGroupedChildren = activeChildNotificationIds.isNotEmpty()
+                        if (hadGroupedChildren) {
+                            activeChildNotificationIds.forEach { staleId -> nm.cancel(staleId) }
+                            activeChildNotificationIds.clear()
+                        } else if (force) {
+                            // Clear any prior paused/failed notification for this task when it becomes the single foreground item
+                            nm.cancel(singleChildId)
+                        }
+
+                        val shouldPostForeground = force ||
+                            hadGroupedChildren ||
+                            triggerTask?.id != single.id ||
+                            single.status != DownloadStatus.DOWNLOADING ||
+                            (now - lastSummaryPostTime.get() >= 900L)
+
+                        if (shouldPostForeground) {
+                            lastSummaryPostTime.set(now)
+                            val (_, singleNotif) = buildTaskNotification(single, groupKey = null)
+                            val updatedViaFg = MovizDownloadService.updateForegroundIfActive(
+                                FOREGROUND_NOTIFICATION_ID,
+                                singleNotif
+                            )
+                            if (!updatedViaFg) {
+                                nm.notify(FOREGROUND_NOTIFICATION_ID, singleNotif)
+                            }
+                        }
+                    }
+                    else -> {
+                        val activeChildIds = activeTasks.map { notificationIdFor(it.id) }.toSet()
+                        val staleIds = activeChildNotificationIds.filter { it !in activeChildIds }
+                        staleIds.forEach { staleId ->
+                            nm.cancel(staleId)
+                            activeChildNotificationIds.remove(staleId)
+                        }
+
+                        val needsFullGroupSync = force || !activeChildNotificationIds.containsAll(activeChildIds)
+
+                        if (needsFullGroupSync || triggerTask == null) {
+                            activeTasks.forEach { item ->
+                                val childId = notificationIdFor(item.id)
+                                val lastChildPost = lastNotificationPostTime[item.id] ?: 0L
+                                val shouldPostChild = force ||
+                                    !activeChildNotificationIds.contains(childId) ||
+                                    item.status != DownloadStatus.DOWNLOADING ||
+                                    (now - lastChildPost >= 900L)
+                                if (shouldPostChild) {
+                                    lastNotificationPostTime[item.id] = now
+                                    activeChildNotificationIds.add(childId)
+                                    val (_, childNotif) = buildTaskNotification(item, groupKey = DOWNLOAD_GROUP_KEY)
+                                    nm.notify(childId, childNotif)
+                                }
+                            }
+                        } else if (triggerTask.status == DownloadStatus.DOWNLOADING || triggerTask.status == DownloadStatus.QUEUED) {
+                            val childId = notificationIdFor(triggerTask.id)
+                            val lastChildPost = lastNotificationPostTime[triggerTask.id] ?: 0L
+                            if (now - lastChildPost >= 900L) {
+                                lastNotificationPostTime[triggerTask.id] = now
+                                activeChildNotificationIds.add(childId)
+                                val (_, childNotif) = buildTaskNotification(triggerTask, groupKey = DOWNLOAD_GROUP_KEY)
+                                nm.notify(childId, childNotif)
+                            }
+                        }
+
+                        val shouldPostSummary = needsFullGroupSync || (now - lastSummaryPostTime.get() >= 900L)
+                        if (shouldPostSummary) {
+                            lastSummaryPostTime.set(now)
+                            val summaryNotif = buildGroupSummaryNotification(activeTasks)
+                            val updatedViaFg = MovizDownloadService.updateForegroundIfActive(
+                                FOREGROUND_NOTIFICATION_ID,
+                                summaryNotif
+                            )
+                            if (!updatedViaFg) {
+                                nm.notify(FOREGROUND_NOTIFICATION_ID, summaryNotif)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -592,23 +808,32 @@ class InAppDownloadManager private constructor(private val context: Context) {
         id: String,
         persist: Boolean = true,
         forceNotification: Boolean = true,
+        notify: Boolean = true,
         transform: (DownloadTaskItem) -> DownloadTaskItem
     ) {
-        val current = _tasks.value
         var changed = false
         var updatedItem: DownloadTaskItem? = null
-        val updated = current.map { item ->
-            if (item.id == id) {
-                changed = true
-                transform(item).also { updatedItem = it }
-            } else item
+        val updatedSnapshot: List<DownloadTaskItem>
+        synchronized(tasksLock) {
+            val current = _tasks.value
+            val updated = current.map { item ->
+                if (item.id == id) {
+                    changed = true
+                    transform(item).also { updatedItem = it }
+                } else item
+            }
+            if (changed) {
+                _tasks.value = updated
+            }
+            updatedSnapshot = updated
         }
         if (changed) {
-            _tasks.value = updated
             if (persist) {
-                persistTasks(updated)
+                persistTasks(updatedSnapshot)
             }
-            updatedItem?.let { syncTaskNotification(it, force = forceNotification) }
+            if (notify) {
+                updatedItem?.let { syncTaskNotification(it, force = forceNotification) }
+            }
         }
     }
 
@@ -680,10 +905,13 @@ class InAppDownloadManager private constructor(private val context: Context) {
             updatedAt = System.currentTimeMillis()
         )
 
-        val updatedList = listOf(newTask) + _tasks.value
-        _tasks.value = updatedList
+        val updatedList = synchronized(tasksLock) {
+            val next = listOf(newTask) + _tasks.value
+            _tasks.value = next
+            next
+        }
         persistTasks(updatedList)
-        syncTaskNotification(newTask)
+        syncTaskNotification(newTask, force = true)
         pumpQueue()
         return newTask
     }
@@ -757,65 +985,92 @@ class InAppDownloadManager private constructor(private val context: Context) {
     }
 
     fun pauseAll() {
-        val runningIds = _tasks.value
-            .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
-            .map { it.id }
+        val runningIds = synchronized(tasksLock) {
+            _tasks.value
+                .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+                .map { it.id }
+        }
         runningIds.forEach { id ->
             pauseFlags[id]?.set(true)
             activeJobs.remove(id)?.cancel()
         }
-        val updated = _tasks.value.map { item ->
-            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
-                item.copy(
-                    status = DownloadStatus.PAUSED,
-                    speedBytesPerSec = 0L,
-                    etaSeconds = -1L,
-                    updatedAt = System.currentTimeMillis()
-                ).also { syncTaskNotification(it) }
-            } else item
+        val pausedItems = mutableListOf<DownloadTaskItem>()
+        val updated = synchronized(tasksLock) {
+            val next = _tasks.value.map { item ->
+                if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
+                    item.copy(
+                        status = DownloadStatus.PAUSED,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = -1L,
+                        updatedAt = System.currentTimeMillis()
+                    ).also { pausedItems.add(it) }
+                } else item
+            }
+            _tasks.value = next
+            next
         }
-        _tasks.value = updated
         persistTasks(updated)
+        pausedItems.forEach { item ->
+            syncTaskNotification(item, force = true)
+        }
+        if (pausedItems.isEmpty()) {
+            reconcileNotifications(force = true)
+        }
         syncForegroundServiceState()
     }
 
     fun resumeAll() {
-        val updated = _tasks.value.map { item ->
-            if (item.status == DownloadStatus.PAUSED || item.status == DownloadStatus.FAILED) {
-                pauseFlags[item.id]?.set(false)
-                item.copy(
-                    status = DownloadStatus.QUEUED,
-                    errorMessage = null,
-                    speedBytesPerSec = 0L,
-                    etaSeconds = -1L,
-                    updatedAt = System.currentTimeMillis()
-                ).also { syncTaskNotification(it) }
-            } else item
+        val updated = synchronized(tasksLock) {
+            val next = _tasks.value.map { item ->
+                if (item.status == DownloadStatus.PAUSED || item.status == DownloadStatus.FAILED) {
+                    pauseFlags[item.id]?.set(false)
+                    item.copy(
+                        status = DownloadStatus.QUEUED,
+                        errorMessage = null,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = -1L,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                } else item
+            }
+            _tasks.value = next
+            next
         }
-        _tasks.value = updated
         persistTasks(updated)
+        reconcileNotifications(force = true)
         pumpQueue()
     }
 
     fun removeDownload(id: String, deleteFile: Boolean = true) {
         pauseFlags[id]?.set(true)
         activeJobs.remove(id)?.cancel()
+        val (target, remaining) = synchronized(tasksLock) {
+            val current = _tasks.value
+            val found = current.firstOrNull { it.id == id }
+            val next = current.filterNot { it.id == id }
+            _tasks.value = next
+            found to next
+        }
         cancelTaskNotification(id)
-        val target = _tasks.value.firstOrNull { it.id == id }
         if (deleteFile && target != null) {
             runCatching {
                 val f = File(target.filePath)
                 if (f.exists()) f.delete()
             }
         }
-        val remaining = _tasks.value.filterNot { it.id == id }
-        _tasks.value = remaining
         persistTasks(remaining)
+        reconcileNotifications(force = true)
         pumpQueue()
     }
 
     fun clearCompleted(deleteFiles: Boolean = false) {
-        val completed = _tasks.value.filter { it.status == DownloadStatus.COMPLETED }
+        val (completed, remaining) = synchronized(tasksLock) {
+            val current = _tasks.value
+            val done = current.filter { it.status == DownloadStatus.COMPLETED }
+            val next = current.filterNot { it.status == DownloadStatus.COMPLETED }
+            _tasks.value = next
+            done to next
+        }
         if (deleteFiles) {
             completed.forEach { task ->
                 runCatching {
@@ -824,8 +1079,6 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 }
             }
         }
-        val remaining = _tasks.value.filterNot { it.status == DownloadStatus.COMPLETED }
-        _tasks.value = remaining
         persistTasks(remaining)
     }
 
@@ -861,51 +1114,74 @@ class InAppDownloadManager private constructor(private val context: Context) {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
-    private fun syncForegroundServiceState() {
-        val hasActiveOrQueued = activeJobs.isNotEmpty() || _tasks.value.any {
-            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+    fun hasActiveDownloads(): Boolean {
+        return activeJobs.isNotEmpty() || synchronized(tasksLock) {
+            _tasks.value.any {
+                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+            }
         }
+    }
+
+    private fun syncForegroundServiceState() {
+        val hasActiveOrQueued = hasActiveDownloads()
         if (hasActiveOrQueued) {
             acquireBackgroundLocks()
-            runCatching {
-                val serviceIntent = Intent(context, MovizDownloadService::class.java)
-                ContextCompat.startForegroundService(context, serviceIntent)
+            if (!MovizDownloadService.isActive()) {
+                runCatching {
+                    val serviceIntent = Intent(context, MovizDownloadService::class.java)
+                    ContextCompat.startForegroundService(context, serviceIntent)
+                }
             }
         } else {
             releaseBackgroundLocks()
             runCatching {
                 context.stopService(Intent(context, MovizDownloadService::class.java))
             }
+            runCatching {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.cancel(FOREGROUND_NOTIFICATION_ID)
+            }
         }
     }
 
     fun getForegroundServiceNotification(): Pair<Int, android.app.Notification> {
         ensureNotificationChannels()
-        val activeTask = _tasks.value.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
-            ?: _tasks.value.firstOrNull { it.status == DownloadStatus.QUEUED }
-        if (activeTask != null) {
-            return buildTaskNotification(activeTask)
+        val activeTasks = synchronized(tasksLock) {
+            _tasks.value.filter {
+                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+            }
         }
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_ROUTE, "downloads")
+        return when {
+            activeTasks.size >= 2 -> {
+                FOREGROUND_NOTIFICATION_ID to buildGroupSummaryNotification(activeTasks)
+            }
+            activeTasks.size == 1 -> {
+                val (_, notif) = buildTaskNotification(activeTasks.first(), groupKey = null)
+                FOREGROUND_NOTIFICATION_ID to notif
+            }
+            else -> {
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(EXTRA_OPEN_ROUTE, "downloads")
+                }
+                val contentPendingIntent = PendingIntent.getActivity(
+                    context,
+                    FOREGROUND_NOTIFICATION_ID,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val fallback = NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
+                    .setSmallIcon(R.drawable.ic_notification_logo)
+                    .setContentTitle("Preparing download…")
+                    .setContentIntent(contentPendingIntent)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setPriority(NotificationCompat.PRIORITY_MIN)
+                    .build()
+                FOREGROUND_NOTIFICATION_ID to fallback
+            }
         }
-        val contentPendingIntent = PendingIntent.getActivity(
-            context,
-            69999,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val fallback = NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
-            .setSmallIcon(R.drawable.ic_notification_logo)
-            .setContentTitle("Preparing download…")
-            .setContentIntent(contentPendingIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .build()
-        return 69999 to fallback
     }
 
     private fun acquireBackgroundLocks() {
@@ -1286,7 +1562,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             val latestParts = partRanges.mapIndexed { idx, p ->
                 p.copy(currentByte = partCurrentPositions[idx])
             }
-            updateTask(taskId, persist = true, forceNotification = false) {
+            updateTask(taskId, persist = true, forceNotification = false, notify = false) {
                 it.copy(
                     downloadedBytes = totalDownloadedAtomic.get(),
                     parts = latestParts,
@@ -1491,6 +1767,8 @@ class MovizDownloadService : Service() {
         @Volatile
         private var activeInstance: MovizDownloadService? = null
 
+        fun isActive(): Boolean = activeInstance != null
+
         fun updateForegroundIfActive(notifId: Int, notification: android.app.Notification): Boolean {
             val service = activeInstance ?: return false
             return try {
@@ -1500,23 +1778,7 @@ class MovizDownloadService : Service() {
                 false
             }
         }
-
-        fun detachIfMatching(notifId: Int) {
-            val service = activeInstance ?: return
-            if (service.lastForegroundId == notifId) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        service.stopForeground(STOP_FOREGROUND_DETACH)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        service.stopForeground(false)
-                    }
-                }
-            }
-        }
     }
-
-    private var lastForegroundId: Int = 69999
 
     override fun onCreate() {
         super.onCreate()
@@ -1524,17 +1786,10 @@ class MovizDownloadService : Service() {
     }
 
     internal fun applyForeground(notifId: Int, notification: android.app.Notification) {
-        val previousId = lastForegroundId
-        lastForegroundId = notifId
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
             startForeground(notifId, notification)
-        }
-        if (previousId == 69999 && notifId != 69999) {
-            runCatching {
-                (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(69999)
-            }
         }
     }
 
@@ -1544,8 +1799,11 @@ class MovizDownloadService : Service() {
             val manager = InAppDownloadManager.getInstance(applicationContext)
             val (notifId, notification) = manager.getForegroundServiceNotification()
             applyForeground(notifId, notification)
+            if (!manager.hasActiveDownloads()) {
+                stopSelf()
+            }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -1554,12 +1812,10 @@ class MovizDownloadService : Service() {
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(
-                    if (lastForegroundId == 69999) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH
-                )
+                stopForeground(STOP_FOREGROUND_REMOVE)
             } else {
                 @Suppress("DEPRECATION")
-                stopForeground(lastForegroundId == 69999)
+                stopForeground(true)
             }
         }
         super.onDestroy()
