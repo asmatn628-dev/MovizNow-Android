@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -65,7 +66,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
-            <!-- Deep linking for all MovizNow.com URLs (App Links) -->
+            <!-- Deep linking for MovizNow.com URLs (App Links) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -73,9 +74,6 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
                 <data android:host="moviznow.com" />
-                <data android:host="www.moviznow.com" />
-                <data android:host="MovizNow.com" />
-                <data android:host="www.MovizNow.com" />
             </intent-filter>
 
             <!-- Custom Scheme Deep Linking: moviznow:// -->
@@ -137,6 +135,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- Remove Media3 1.11.x internal BluetoothValidationActivity filter flagged by Play Console Deep Links validator -->
+        <activity
+            android:name="androidx.media3.session.BluetoothValidationActivity"
+            tools:node="remove" />
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
