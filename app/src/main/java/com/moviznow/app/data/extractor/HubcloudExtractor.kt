@@ -11,12 +11,37 @@ import java.util.regex.Pattern
 
 object HubcloudExtractor {
 
-    private const val DEFAULT_HUBCLOUD = "https://hubcloud.ist"
+    private const val DEFAULT_HUBCLOUD = "https://hubcloud.mov"
     private const val DEFAULT_HUBDRIVE = "https://hubdrive.space"
+    private const val DOMAIN_CACHE_TTL_MS = 30L * 60L * 1000L
+
+    private val HUBCLOUD_PROBE_SEEDS = listOf(
+        "https://hubcloud.ist",
+        "https://hubcloud.mov",
+        "https://hubcloud.one",
+        "https://hubcloud.foo",
+        "https://hubcloud.dad",
+        "https://hubcloud.ink",
+        "https://hubcloud.cx"
+    )
+
+    @Volatile
+    private var activeHubcloudDomain: String = DEFAULT_HUBCLOUD
+
+    @Volatile
+    private var lastDomainResolvedAtMs: Long = 0L
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private val probeClient = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -27,20 +52,90 @@ object HubcloudExtractor {
         "Accept-Language" to "en-US,en;q=0.9"
     )
 
-    fun normalizeUrl(rawUrl: String): String {
+    private val HUBCLOUD_HOST_REGEX = Regex("^(?:.*\\.)?(?:hubcloud|hubcould)\\.[a-z0-9-]+$", RegexOption.IGNORE_CASE)
+    private val HUBCLOUD_URL_REGEX = Regex("https?://(?:www\\.)?(?:hubcloud|hubcould)\\.[a-z0-9-]+", RegexOption.IGNORE_CASE)
+
+    fun isHubcloudHost(host: String): Boolean {
+        val clean = host.trim().lowercase().removePrefix("www.")
+        return clean.isNotEmpty() && HUBCLOUD_HOST_REGEX.matches(clean)
+    }
+
+    fun getActiveHubcloudDomain(): String = activeHubcloudDomain
+
+    private fun updateActiveHubcloudDomain(rawDomain: String?): String {
+        if (rawDomain.isNullOrBlank()) return activeHubcloudDomain
+        return try {
+            val withScheme = if (rawDomain.startsWith("http://") || rawDomain.startsWith("https://")) rawDomain.trim() else "https://${rawDomain.trim()}"
+            val uri = java.net.URI(withScheme)
+            val host = (uri.host ?: "").lowercase().removePrefix("www.")
+            if (isHubcloudHost(host)) {
+                val origin = "${uri.scheme ?: "https"}://$host"
+                activeHubcloudDomain = origin
+                lastDomainResolvedAtMs = System.currentTimeMillis()
+            }
+            activeHubcloudDomain
+        } catch (_: Exception) {
+            activeHubcloudDomain
+        }
+    }
+
+    fun resolveActiveHubcloudDomain(force: Boolean = false): String {
+        val now = System.currentTimeMillis()
+        if (!force && lastDomainResolvedAtMs > 0L && (now - lastDomainResolvedAtMs) < DOMAIN_CACHE_TTL_MS) {
+            return activeHubcloudDomain
+        }
+
+        // 1. Check backend auto-resolver first (handles ISP-blocked regions and keeps Web + Android synced)
+        try {
+            val apiReq = Request.Builder()
+                .url("https://moviznow.com/api/domains/hubcloud" + if (force) "?force=1" else "")
+                .header("Accept", "application/json")
+                .build()
+            probeClient.newCall(apiReq).execute().use { res ->
+                if (res.isSuccessful) {
+                    val body = res.body?.string().orEmpty()
+                    val m = Pattern.compile("\"(?:hubcloud|domain)\"\\s*:\\s*\"([^\"]+)\"").matcher(body)
+                    if (m.find()) {
+                        val candidate = m.group(1).orEmpty().replace("\\/", "/").trim()
+                        if (candidate.isNotBlank()) {
+                            return updateActiveHubcloudDomain(candidate)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to direct live redirect probing
+        }
+
+        // 2. Direct live redirect probe across HubCloud seeds
+        val candidates = (listOf(activeHubcloudDomain) + HUBCLOUD_PROBE_SEEDS).distinct()
+        for (seed in candidates) {
+            try {
+                val reqBuilder = Request.Builder().url(seed).head()
+                BROWSER_HEADERS.forEach { (k, v) -> reqBuilder.header(k, v) }
+                probeClient.newCall(reqBuilder.build()).execute().use { res ->
+                    val finalHost = res.request.url.host
+                    if (res.code in 200..399 && isHubcloudHost(finalHost)) {
+                        return updateActiveHubcloudDomain("${res.request.url.scheme}://$finalHost")
+                    }
+                }
+            } catch (_: Exception) {
+                // Try next seed
+            }
+        }
+
+        lastDomainResolvedAtMs = System.currentTimeMillis()
+        return activeHubcloudDomain
+    }
+
+    fun normalizeUrl(rawUrl: String, targetDomain: String = activeHubcloudDomain): String {
         var url = rawUrl.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             url = "https://$url"
         }
-        val legacyDomains = listOf(
-            "hubcould", "hubcloud.art", "hubcloud.one", "hubcloud.foo",
-            "hubcloud.cx", "hubcloud.club", "hubcloud.lol", "hubcloud.best",
-            "hubcloud.ink", "hubcloud.top", "hubcloud.icu"
-        )
-        for (legacy in legacyDomains) {
-            if (url.contains(legacy)) {
-                return url.replace(Regex("https?://(www\\.)?[^/]+"), DEFAULT_HUBCLOUD)
-            }
+        val cleanTarget = targetDomain.trim().trimEnd('/')
+        if (HUBCLOUD_URL_REGEX.containsMatchIn(url)) {
+            return url.replace(HUBCLOUD_URL_REGEX, cleanTarget)
         }
         if (url.contains("hubdrive") && !url.contains("hubdrive.space")) {
             return url.replace(Regex("https?://(www\\.)?[^/]+"), DEFAULT_HUBDRIVE)
@@ -108,7 +203,8 @@ object HubcloudExtractor {
      * Intermediate gateway links like gamerxyt.com are completely excluded.
      */
     suspend fun extract(rawUrl: String): ExtractionResult = withContext(Dispatchers.IO) {
-        val targetUrl = normalizeUrl(rawUrl)
+        resolveActiveHubcloudDomain(false)
+        var targetUrl = normalizeUrl(rawUrl)
 
         // If already a PixelDrain link
         if (targetUrl.contains("pixeldrain") || targetUrl.contains("pixeldra.in")) {
@@ -146,8 +242,19 @@ object HubcloudExtractor {
         val extraCandidates = mutableListOf<CandidateLink>()
 
         try {
-            // Hop 1: Fetch initial HubCloud page
-            val hop1Html = fetchHtml(targetUrl)
+            // Hop 1: Fetch initial HubCloud page (with automatic live-domain re-probe retry on failure)
+            val hop1Html = try {
+                fetchHtml(targetUrl)
+            } catch (firstErr: Exception) {
+                val refreshed = resolveActiveHubcloudDomain(force = true)
+                val retriedUrl = normalizeUrl(rawUrl, refreshed)
+                if (retriedUrl != targetUrl) {
+                    targetUrl = retriedUrl
+                    fetchHtml(targetUrl)
+                } else {
+                    throw firstErr
+                }
+            }
 
             parseStreamsFromHtml(
                 html = hop1Html,
@@ -265,8 +372,13 @@ object HubcloudExtractor {
         if (!referer.isNullOrBlank()) {
             reqBuilder.header("Referer", referer)
         }
-        val response = client.newCall(reqBuilder.build()).execute()
-        return response.body?.string().orEmpty()
+        client.newCall(reqBuilder.build()).execute().use { response ->
+            val finalHost = response.request.url.host
+            if (response.isSuccessful && isHubcloudHost(finalHost)) {
+                updateActiveHubcloudDomain("${response.request.url.scheme}://$finalHost")
+            }
+            return response.body?.string().orEmpty()
+        }
     }
 
     private fun findGatewayUrl(html: String, baseUrl: String): String? {
@@ -660,6 +772,7 @@ object HubcloudExtractor {
             return@withContext formatTgUrl(trimmed)
         }
 
+        resolveActiveHubcloudDomain(false)
         val targetUrl = normalizeUrl(trimmed)
         var tgGoTarget = ""
 
