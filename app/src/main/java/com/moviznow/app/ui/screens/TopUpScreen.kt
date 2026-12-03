@@ -498,6 +498,29 @@ fun TopUpScreen(
                                 }
                             }
 
+                            // Tier Summary Callout
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedTier == "vip") Color(0xFFF59E0B).copy(alpha = 0.12f) else Color(0xFF0284C7).copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selectedTier == "vip") Color(0xFFF59E0B).copy(alpha = 0.3f) else Color(0xFF0284C7).copy(alpha = 0.3f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (selectedTier == "vip") {
+                                        "VIP includes unlimited HD streaming, downloads & free demanding of 1 movie per day (other movies or web series will charge extra)."
+                                    } else {
+                                        "Basic includes full HD 1080p streaming of all movies & web series (no free demanding, offline access, or translation)."
+                                    },
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+
                             // Plan Items List
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 currentPlans.forEach { plan ->

@@ -272,6 +272,29 @@ fun MembershipScreen(
                         }
                     }
 
+                    // Tier Summary Callout
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selectedTier == "vip") Color(0xFFF59E0B).copy(alpha = 0.12f) else Color(0xFF0284C7).copy(alpha = 0.12f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (selectedTier == "vip") Color(0xFFF59E0B).copy(alpha = 0.3f) else Color(0xFF0284C7).copy(alpha = 0.3f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (selectedTier == "vip") {
+                                "VIP includes unlimited HD streaming, downloads & free demanding of 1 movie per day (other movies or web series will charge extra)."
+                            } else {
+                                "Basic includes full HD 1080p streaming of all movies & web series (no free demanding, offline access, or translation)."
+                            },
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+
                     // Plan Items List
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         currentPlans.forEach { plan ->
@@ -458,7 +481,7 @@ fun MembershipScreen(
                                 Triple("All Movies & Series", true, true),
                                 Triple("Full HD 1080p Streaming", true, true),
                                 Triple("Titles & Description Translation", true, false),
-                                Triple("Free Demanding", true, false),
+                                Triple("Free Demanding (1 Movie/Day)\nOther movies or web series will charge extra", true, false),
                                 Triple("Offline Access", true, false),
                                 Triple("Priority 24/7 WhatsApp Support", true, false)
                             )
@@ -472,13 +495,23 @@ fun MembershipScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = feature,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (!basicHas) FontWeight.Bold else FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1.5f)
-                                    )
+                                    val parts = feature.split("\n", limit = 2)
+                                    Column(modifier = Modifier.weight(1.5f)) {
+                                        Text(
+                                            text = parts[0],
+                                            fontSize = 12.sp,
+                                            fontWeight = if (!basicHas) FontWeight.Bold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (parts.size > 1) {
+                                            Text(
+                                                text = parts[1],
+                                                fontSize = 10.sp,
+                                                lineHeight = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                     Box(modifier = Modifier.weight(0.7f), contentAlignment = Alignment.Center) {
                                         if (vipHas) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
                                         else Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
@@ -502,7 +535,7 @@ fun MembershipScreen(
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Pro-Tip: Choose VIP for unlimited HD streaming, downloads and free demanding, or select Basic for super budget-friendly daily streaming.",
+                                text = "Pro-Tip: Choose VIP for unlimited HD streaming, downloads and free demanding of 1 movie per day (other movies or web series will charge extra), or select Basic for super budget-friendly daily streaming.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 16.sp
@@ -687,7 +720,7 @@ fun MembershipScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("VIP Membership Plans", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-                    Text("Unlimited premium HD streaming + daily 6–7 HD movies delivered on WhatsApp.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Text("Unlimited premium HD streaming, daily 6–7 HD movies on WhatsApp, plus free demanding of 1 movie per day (other movies or web series will charge extra).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
 
                 // Explicit VIP Guarantee Box
@@ -742,6 +775,10 @@ fun MembershipScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
                                     Text("Latest web series", fontSize = 12.sp)
+                                }
+                                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.padding(top = 2.dp).size(14.dp))
+                                    Text("Free demanding: 1 movie per day (other movies or series charge extra)", fontSize = 12.sp, lineHeight = 16.sp)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
@@ -806,6 +843,13 @@ fun MembershipScreen(
                                 Text("Save PKR 3,200", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color(0xFFE11D48), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                             }
                         }
+
+                        Text(
+                            text = "Includes free demanding of 1 movie per day (other movies or web series will charge extra).",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFC084FC)
+                        )
 
                         Button(
                             onClick = { onSelectPlan("2y") },

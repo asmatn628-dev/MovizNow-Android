@@ -437,7 +437,21 @@ fun MembershipReminderBanner(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(if (isLandscape) 10.dp else 16.dp))
+                            Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 12.dp))
+
+                            Text(
+                                text = if (selectedTier == "vip") {
+                                    "VIP: Free demanding of 1 movie/day (other movies or series charge extra)"
+                                } else {
+                                    "Basic: Full HD streaming of all movies & series"
+                                },
+                                fontSize = 10.sp,
+                                color = Color(0xFFA1A1AA),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+
+                            Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 12.dp))
 
                             // 3 Plans Grid
                             Row(
