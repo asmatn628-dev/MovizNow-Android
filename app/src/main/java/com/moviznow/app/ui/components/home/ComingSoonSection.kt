@@ -1423,6 +1423,8 @@ fun ComingSoonSection(
         images = lightboxImages,
         initialIndex = lightboxInitialIndex,
         title = currentSelected?.title ?: "Gallery",
+        contentId = currentSelected?.id.orEmpty(),
+        posterUrl = currentSelected?.posterUrl.orEmpty(),
         onDismiss = { isLightboxOpen = false }
     )
 

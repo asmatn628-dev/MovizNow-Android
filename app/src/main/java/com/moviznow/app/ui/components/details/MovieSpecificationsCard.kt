@@ -1,5 +1,6 @@
 package com.moviznow.app.ui.components.details
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,12 +71,35 @@ fun MovieSpecificationsCard(
     onUpgradeForTranslate: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var isExpandedSynopsis by rememberSaveable(content.id) { mutableStateOf(false) }
-    var translationMode by rememberSaveable(content.id) { mutableStateOf("original") } // "original", "urdu", "roman"
-    var translatedSynopsis by rememberSaveable(content.id) { mutableStateOf<String?>(null) }
-    var isTranslating by remember(content.id) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val translationService = remember(context) {
+        com.moviznow.app.data.service.TranslationService.getInstance(context)
+    }
+
+    var isExpandedSynopsis by rememberSaveable(content.id) { mutableStateOf(false) }
+    var translationMode by rememberSaveable(content.id) { mutableStateOf("original") } // "original", "urdu", "roman"
+    var urduSynopsis by rememberSaveable(content.id, content.description) {
+        mutableStateOf(
+            if (content.description.isNotBlank()) {
+                translationService.getCachedTranslation(content.description, "Urdu")
+            } else null
+        )
+    }
+    var romanSynopsis by rememberSaveable(content.id, content.description) {
+        mutableStateOf(
+            if (content.description.isNotBlank()) {
+                translationService.getCachedTranslation(content.description, "Roman Urdu")
+            } else null
+        )
+    }
+    var pendingTargetMode by remember(content.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(content.id, content.description, canTranslate) {
+        if (canTranslate && content.description.isNotBlank()) {
+            translationService.prefetchSynopsis(content.description)
+        }
+    }
 
     val formattedRuntime = remember(content.runtime) {
         ContentFormatters.formatRuntime(content.runtime)
@@ -497,8 +522,8 @@ fun MovieSpecificationsCard(
                                             .background(surfaceVariantColor)
                                             .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                                             .clickable {
+                                                pendingTargetMode = null
                                                 translationMode = "original"
-                                                translatedSynopsis = null
                                             }
                                             .padding(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
@@ -509,7 +534,8 @@ fun MovieSpecificationsCard(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                } else {
+                                }
+                                if (translationMode != "urdu") {
                                     Box(
                                         modifier = Modifier
                                             .tvFocusTarget(shape = RoundedCornerShape(8.dp))
@@ -517,15 +543,27 @@ fun MovieSpecificationsCard(
                                             .background(Color(0xFF10B981).copy(alpha = 0.14f))
                                             .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                if (!isTranslating) {
+                                                val cached = urduSynopsis
+                                                    ?: translationService.getCachedTranslation(content.description, "Urdu")
+                                                if (!cached.isNullOrBlank()) {
+                                                    urduSynopsis = cached
+                                                    pendingTargetMode = null
                                                     translationMode = "urdu"
-                                                    isTranslating = true
+                                                } else if (pendingTargetMode != "urdu") {
+                                                    pendingTargetMode = "urdu"
                                                     coroutineScope.launch {
-                                                        val res = com.moviznow.app.data.service.TranslationService
-                                                            .getInstance(context)
-                                                            .translateText(content.description, "Urdu")
-                                                        translatedSynopsis = res
-                                                        isTranslating = false
+                                                        val res = translationService.translateText(content.description, "Urdu")
+                                                        if (res.isNotBlank() && res != content.description.trim()) {
+                                                            urduSynopsis = res
+                                                            if (pendingTargetMode == "urdu") {
+                                                                translationMode = "urdu"
+                                                            }
+                                                        } else if (pendingTargetMode == "urdu") {
+                                                            Toast.makeText(context, "Translation unavailable, please try again", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        if (pendingTargetMode == "urdu") {
+                                                            pendingTargetMode = null
+                                                        }
                                                     }
                                                 }
                                             }
@@ -547,6 +585,8 @@ fun MovieSpecificationsCard(
                                             )
                                         }
                                     }
+                                }
+                                if (translationMode != "roman") {
                                     Box(
                                         modifier = Modifier
                                             .tvFocusTarget(shape = RoundedCornerShape(8.dp))
@@ -554,15 +594,27 @@ fun MovieSpecificationsCard(
                                             .background(Color(0xFF10B981).copy(alpha = 0.14f))
                                             .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                if (!isTranslating) {
+                                                val cached = romanSynopsis
+                                                    ?: translationService.getCachedTranslation(content.description, "Roman Urdu")
+                                                if (!cached.isNullOrBlank()) {
+                                                    romanSynopsis = cached
+                                                    pendingTargetMode = null
                                                     translationMode = "roman"
-                                                    isTranslating = true
+                                                } else if (pendingTargetMode != "roman") {
+                                                    pendingTargetMode = "roman"
                                                     coroutineScope.launch {
-                                                        val res = com.moviznow.app.data.service.TranslationService
-                                                            .getInstance(context)
-                                                            .translateText(content.description, "Roman Urdu")
-                                                        translatedSynopsis = res
-                                                        isTranslating = false
+                                                        val res = translationService.translateText(content.description, "Roman Urdu")
+                                                        if (res.isNotBlank() && res != content.description.trim()) {
+                                                            romanSynopsis = res
+                                                            if (pendingTargetMode == "roman") {
+                                                                translationMode = "roman"
+                                                            }
+                                                        } else if (pendingTargetMode == "roman") {
+                                                            Toast.makeText(context, "Translation unavailable, please try again", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        if (pendingTargetMode == "roman") {
+                                                            pendingTargetMode = null
+                                                        }
                                                     }
                                                 }
                                             }
@@ -617,7 +669,8 @@ fun MovieSpecificationsCard(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    if (isTranslating) {
+                    val activePendingMode = pendingTargetMode
+                    if (activePendingMode != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -632,7 +685,7 @@ fun MovieSpecificationsCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (translationMode == "urdu") "اردو میں ترجمہ ہو رہا ہے..." else "Translating to Roman Urdu...",
+                                text = if (activePendingMode == "urdu") "اردو میں ترجمہ ہو رہا ہے..." else "Translating to Roman Urdu...",
                                 color = Color(0xFF10B981),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -640,11 +693,11 @@ fun MovieSpecificationsCard(
                         }
                     }
 
-                    val displayedSynopsis = remember(content.description, translationMode, translatedSynopsis) {
-                        if (translationMode != "original" && !translatedSynopsis.isNullOrBlank()) {
-                            translatedSynopsis!!
-                        } else {
-                            content.description
+                    val displayedSynopsis = remember(content.description, translationMode, urduSynopsis, romanSynopsis) {
+                        when (translationMode) {
+                            "urdu" -> urduSynopsis?.takeIf { it.isNotBlank() } ?: content.description
+                            "roman" -> romanSynopsis?.takeIf { it.isNotBlank() } ?: content.description
+                            else -> content.description
                         }
                     }
 

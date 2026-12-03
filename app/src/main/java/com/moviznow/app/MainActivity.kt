@@ -2068,7 +2068,11 @@ class MainActivity : AppCompatActivity() {
                                         catalogRepo.syncCatalogFromRemote()
                                     }
                                 },
-                                languageManager = languageManager
+                                languageManager = languageManager,
+                                modifier = Modifier
+                                    .align(androidx.compose.ui.Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(bottom = if (hasVisibleBottomNavBar) 92.dp else 12.dp)
                             )
 
                             // Delayed Membership Reminder Floating Pill & Modal (Non-Active Members)

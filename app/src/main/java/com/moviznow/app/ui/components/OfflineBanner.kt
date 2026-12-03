@@ -408,7 +408,7 @@ fun OfflineBanner(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 12.dp),
+            .padding(bottom = 4.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         Surface(

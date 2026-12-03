@@ -116,6 +116,10 @@ data class DownloadTaskItem(
 
     val progressPercent: Int
         get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+
+    val isImage: Boolean
+        get() = mimeType.startsWith("image/", ignoreCase = true) ||
+            ContentFormatters.isImageExtension(fileName)
 }
 
 class InAppDownloadManager private constructor(private val context: Context) {
@@ -916,6 +920,79 @@ class InAppDownloadManager private constructor(private val context: Context) {
         return newTask
     }
 
+    /**
+     * Enqueues a poster or gallery image download saved cleanly as `<Title> - Poster/Image.jpg`.
+     */
+    fun enqueueImageDownload(
+        imageUrl: String,
+        title: String,
+        isPoster: Boolean = true,
+        imageIndex: Int = 0,
+        contentId: String = ""
+    ): DownloadTaskItem {
+        val cleanUrl = imageUrl.trim()
+        val labelSubtitle = when {
+            isPoster -> "Poster"
+            imageIndex > 1 -> "Image $imageIndex"
+            else -> "Image"
+        }
+        val inAppTitle = ContentFormatters.formatInAppDownloadTitle(title, labelSubtitle)
+        val rawFileName = ContentFormatters.buildImageDownloadFileName(
+            displayTitle = inAppTitle,
+            imageUrl = cleanUrl,
+            isPoster = isPoster,
+            imageIndex = imageIndex
+        )
+        val existing = _tasks.value.firstOrNull {
+            it.isImage && (
+                it.streamUrl == cleanUrl ||
+                    (it.fileName == rawFileName && it.status != DownloadStatus.COMPLETED)
+                )
+        }
+        if (existing != null) {
+            if (existing.status == DownloadStatus.PAUSED || existing.status == DownloadStatus.FAILED) {
+                resumeDownload(existing.id)
+                return existing
+            }
+            if (existing.status != DownloadStatus.COMPLETED || File(existing.filePath).exists()) {
+                return existing
+            }
+            // Stale completed entry whose file no longer exists on disk -> remove and re-enqueue
+            removeDownload(existing.id, deleteFile = false)
+        }
+
+        val downloadsDir = getDownloadsDirectory()
+        val targetFile = resolveUniqueFile(downloadsDir, rawFileName)
+        val mimeType = ContentFormatters.resolveDownloadMimeType(targetFile.name)
+        val taskId = "img_${System.currentTimeMillis()}_${(1000..9999).random()}"
+
+        val newTask = DownloadTaskItem(
+            id = taskId,
+            contentId = contentId,
+            title = inAppTitle,
+            subtitle = labelSubtitle,
+            posterUrl = cleanUrl,
+            streamUrl = cleanUrl,
+            fileName = targetFile.name,
+            filePath = targetFile.absolutePath,
+            mimeType = mimeType,
+            status = DownloadStatus.QUEUED,
+            threadCount = 1,
+            createdAt = System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis()
+        )
+
+        val updatedList = synchronized(tasksLock) {
+            val next = listOf(newTask) + _tasks.value
+            _tasks.value = next
+            next
+        }
+        persistTasks(updatedList)
+        syncTaskNotification(newTask, force = true)
+        pumpQueue()
+        return newTask
+    }
+
     private fun resolveUniqueFile(dir: File, desiredName: String): File {
         var candidate = File(dir, desiredName)
         if (!candidate.exists()) return candidate
@@ -1347,6 +1424,22 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
                 httpClient.newCall(req).execute().use { resp ->
                     val finalUrl = resp.request.url.toString()
+                    if (resp.code == 416 || resp.code == 400) {
+                        // Some CDNs (including image hosts) reject Range probe on GET; retry without Range
+                        val fallbackReq = Request.Builder()
+                            .url(finalUrl)
+                            .header("User-Agent", USER_AGENT)
+                            .header("Accept-Encoding", "identity")
+                            .get()
+                            .build()
+                        httpClient.newCall(fallbackReq).execute().use { fbResp ->
+                            if (!fbResp.isSuccessful) {
+                                throw IllegalStateException("Server returned HTTP ${fbResp.code}")
+                            }
+                            val fbLen = fbResp.header("Content-Length")?.toLongOrNull() ?: -1L
+                            return ProbeResult(fbResp.request.url.toString(), fbLen, supportsRange = false)
+                        }
+                    }
                     if (!resp.isSuccessful && resp.code != 206) {
                         throw IllegalStateException("Server returned HTTP ${resp.code}")
                     }
@@ -1733,20 +1826,34 @@ class InAppDownloadManager private constructor(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return try {
             val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MovizNow")
-                put(MediaStore.Downloads.IS_PENDING, 1)
+            val isImageFile = mimeType.startsWith("image/", ignoreCase = true) ||
+                ContentFormatters.isImageExtension(displayName)
+            val collectionUri: Uri
+            val values = ContentValues()
+            if (isImageFile) {
+                collectionUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                values.put(MediaStore.Images.Media.MIME_TYPE, mimeType.ifBlank { "image/jpeg" })
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/MovizNow")
+                values.put(MediaStore.Images.Media.IS_PENDING, 1)
+            } else {
+                collectionUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                values.put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                values.put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MovizNow")
+                values.put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+            val uri = resolver.insert(collectionUri, values) ?: return null
             resolver.openOutputStream(uri)?.use { out ->
                 FileInputStream(sourceFile).use { input ->
                     input.copyTo(out, BUFFER_SIZE)
                 }
             }
             val doneValues = ContentValues().apply {
-                put(MediaStore.Downloads.IS_PENDING, 0)
+                put(
+                    if (isImageFile) MediaStore.Images.Media.IS_PENDING else MediaStore.Downloads.IS_PENDING,
+                    0
+                )
             }
             resolver.update(uri, doneValues, null, null)
             uri

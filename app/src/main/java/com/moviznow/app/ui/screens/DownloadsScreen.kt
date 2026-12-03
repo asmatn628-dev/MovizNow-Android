@@ -10,11 +10,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.moviznow.app.data.download.DownloadStatus
@@ -60,9 +63,13 @@ fun DownloadsScreen(
     val threadsPerTask by downloadManager.threadsPerTask.collectAsState()
     val maxConcurrentTasks by downloadManager.maxConcurrentTasks.collectAsState()
 
-    var selectedFilter by remember { mutableStateOf("all") } // all, active, completed
+    var selectedFilter by remember { mutableStateOf("all") } // all, videos, images, active, completed
     var showSettingsSheet by remember { mutableStateOf(false) }
     var taskPendingDelete by remember { mutableStateOf<DownloadTaskItem?>(null) }
+    var previewImageTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
+
+    val videoTasksCount = remember(tasks) { tasks.count { !it.isImage } }
+    val imageTasksCount = remember(tasks) { tasks.count { it.isImage } }
 
     val activeTasksCount = remember(tasks) {
         tasks.count {
@@ -81,11 +88,16 @@ fun DownloadsScreen(
 
     val filteredTasks = remember(tasks, selectedFilter) {
         when (selectedFilter) {
+            "videos" -> tasks.filter { !it.isImage }
+            "images" -> tasks.filter { it.isImage }
             "active" -> tasks.filter { it.status != DownloadStatus.COMPLETED }
             "completed" -> tasks.filter { it.status == DownloadStatus.COMPLETED }
             else -> tasks
         }
     }
+
+    val filteredVideoTasks = remember(filteredTasks) { filteredTasks.filter { !it.isImage } }
+    val filteredImageTasks = remember(filteredTasks) { filteredTasks.filter { it.isImage } }
 
     LazyColumn(
         state = listState,
@@ -215,12 +227,19 @@ fun DownloadsScreen(
                     // Filter Chips + Batch Actions Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             listOf(
                                 "all" to "All (${tasks.size})",
+                                "videos" to "Videos ($videoTasksCount)",
+                                "images" to "Images ($imageTasksCount)",
                                 "active" to "Active ($activeTasksCount)",
                                 "completed" to "Done ($completedTasksCount)"
                             ).forEach { (key, label) ->
@@ -240,6 +259,8 @@ fun DownloadsScreen(
                                         text = label,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -417,6 +438,8 @@ fun DownloadsScreen(
 
                         Text(
                             text = when (selectedFilter) {
+                                "videos" -> "No Video Downloads Yet"
+                                "images" -> "No Downloaded Images Yet"
                                 "active" -> "No Active Downloads"
                                 "completed" -> "No Completed Downloads Yet"
                                 else -> "Your Downloads Queue is Empty"
@@ -427,7 +450,11 @@ fun DownloadsScreen(
                         )
 
                         Text(
-                            text = "Start a high-speed multi-thread download from any Movie or Series stream option, or add a direct link above.",
+                            text = if (selectedFilter == "images") {
+                                "Open any movie or series poster in full view and tap the download icon at the top right to save posters and gallery images."
+                            } else {
+                                "Start a high-speed multi-thread download from any Movie or Series stream option, or save posters from full view."
+                            },
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -469,34 +496,204 @@ fun DownloadsScreen(
                 }
             }
         } else {
-            items(
-                items = filteredTasks,
-                key = { it.id }
-            ) { task ->
-                DownloadTaskCard(
-                    task = task,
-                    onPause = { downloadManager.pauseDownload(task.id) },
-                    onResume = { downloadManager.resumeDownload(task.id) },
-                    onRetry = { downloadManager.retryDownload(task.id) },
-                    onPlayInApp = {
-                        val file = File(task.filePath)
-                        if (file.exists()) {
-                            onPlayDownloadedFile(file.absolutePath, task.title)
-                        } else {
-                            Toast.makeText(context, "Downloaded file not found on disk", Toast.LENGTH_SHORT).show()
+            if (filteredVideoTasks.isNotEmpty()) {
+                if (selectedFilter != "videos") {
+                    item(key = "videos_section_header") {
+                        DownloadSectionHeader(
+                            title = "Videos & Packs",
+                            count = filteredVideoTasks.size,
+                            icon = Icons.Default.Movie,
+                            accentColor = Emerald500
+                        )
+                    }
+                }
+                items(
+                    items = filteredVideoTasks,
+                    key = { it.id }
+                ) { task ->
+                    DownloadTaskCard(
+                        task = task,
+                        onPause = { downloadManager.pauseDownload(task.id) },
+                        onResume = { downloadManager.resumeDownload(task.id) },
+                        onRetry = { downloadManager.retryDownload(task.id) },
+                        onPlayInApp = {
+                            val file = File(task.filePath)
+                            if (file.exists()) {
+                                onPlayDownloadedFile(file.absolutePath, task.title)
+                            } else {
+                                Toast.makeText(context, "Downloaded file not found on disk", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onViewImage = { previewImageTask = task },
+                        onOpenExternal = {
+                            openDownloadedFileExternally(context, task)
+                        },
+                        onShareFile = {
+                            shareDownloadedFile(context, task)
+                        },
+                        onOpenContent = if (task.contentId.isNotBlank() && onOpenContentDetails != null) {
+                            { onOpenContentDetails(task.contentId) }
+                        } else null,
+                        onDelete = { taskPendingDelete = task }
+                    )
+                }
+            }
+
+            if (filteredImageTasks.isNotEmpty()) {
+                if (selectedFilter != "images") {
+                    item(key = "images_section_header") {
+                        DownloadSectionHeader(
+                            title = "Posters & Images",
+                            count = filteredImageTasks.size,
+                            icon = Icons.Default.Image,
+                            accentColor = Color(0xFF06B6D4)
+                        )
+                    }
+                }
+                items(
+                    items = filteredImageTasks,
+                    key = { it.id }
+                ) { task ->
+                    DownloadTaskCard(
+                        task = task,
+                        onPause = { downloadManager.pauseDownload(task.id) },
+                        onResume = { downloadManager.resumeDownload(task.id) },
+                        onRetry = { downloadManager.retryDownload(task.id) },
+                        onPlayInApp = {
+                            previewImageTask = task
+                        },
+                        onViewImage = {
+                            val file = File(task.filePath)
+                            if (file.exists() || task.posterUrl.isNotBlank()) {
+                                previewImageTask = task
+                            } else {
+                                Toast.makeText(context, "Downloaded image not found on disk", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onOpenExternal = {
+                            openDownloadedFileExternally(context, task)
+                        },
+                        onShareFile = {
+                            shareDownloadedFile(context, task)
+                        },
+                        onOpenContent = if (task.contentId.isNotBlank() && onOpenContentDetails != null) {
+                            { onOpenContentDetails(task.contentId) }
+                        } else null,
+                        onDelete = { taskPendingDelete = task }
+                    )
+                }
+            }
+        }
+    }
+
+    // Full-Screen Image Preview Dialog for Downloaded Posters & Gallery Images
+    val activePreviewTask = previewImageTask
+    if (activePreviewTask != null) {
+        AnimatedModalDialog(
+            visible = true,
+            onDismissRequest = { previewImageTask = null },
+            style = ModalAnimationStyle.FULLSCREEN,
+            backdropColor = Color(0xFF09090B),
+            dismissOnBackdropClick = false,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) { animateAndDismiss ->
+            val previewFile = File(activePreviewTask.filePath)
+            val previewModel: Any = if (previewFile.exists()) previewFile else activePreviewTask.posterUrl
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF09090B))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activePreviewTask.fileName.ifBlank { activePreviewTask.title },
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (activePreviewTask.subtitle.isNotBlank()) {
+                            Text(
+                                text = activePreviewTask.subtitle,
+                                color = Color(0xFFA1A1AA),
+                                fontSize = 12.sp
+                            )
                         }
-                    },
-                    onOpenExternal = {
-                        openDownloadedFileExternally(context, task)
-                    },
-                    onShareFile = {
-                        shareDownloadedFile(context, task)
-                    },
-                    onOpenContent = if (task.contentId.isNotBlank() && onOpenContentDetails != null) {
-                        { onOpenContentDetails(task.contentId) }
-                    } else null,
-                    onDelete = { taskPendingDelete = task }
-                )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { shareDownloadedFile(context, activePreviewTask) },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(Color(0xFF27272A), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Image",
+                                tint = Emerald500,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { openDownloadedFileExternally(context, activePreviewTask) },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(Color(0xFF27272A), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInNew,
+                                contentDescription = "Open With",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = animateAndDismiss,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(Color(0xFF27272A), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close Image Preview",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = previewModel,
+                        contentDescription = activePreviewTask.fileName.ifBlank { activePreviewTask.title },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
             }
         }
     }
@@ -822,12 +1019,62 @@ fun DownloadsScreen(
 }
 
 @Composable
+private fun DownloadSectionHeader(
+    title: String,
+    count: Int,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(accentColor.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Text(
+            text = title,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = accentColor.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = "$count",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun DownloadTaskCard(
     task: DownloadTaskItem,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRetry: () -> Unit,
     onPlayInApp: () -> Unit,
+    onViewImage: () -> Unit,
     onOpenExternal: () -> Unit,
     onShareFile: () -> Unit,
     onOpenContent: (() -> Unit)?,
@@ -878,10 +1125,18 @@ private fun DownloadTaskCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val thumbModel: Any? = remember(task.id, task.status, task.filePath, task.posterUrl) {
+                    val localFile = File(task.filePath)
+                    if (task.isImage && isCompleted && localFile.exists()) {
+                        localFile
+                    } else {
+                        task.posterUrl.takeIf { it.isNotBlank() }
+                    }
+                }
                 // Poster or File Type Icon
-                if (task.posterUrl.isNotBlank()) {
+                if (thumbModel != null) {
                     AsyncImage(
-                        model = task.posterUrl,
+                        model = thumbModel,
                         contentDescription = task.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -890,8 +1145,11 @@ private fun DownloadTaskCard(
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF18181B))
                             .then(
-                                if (onOpenContent != null) Modifier.clickable { onOpenContent() }
-                                else Modifier
+                                when {
+                                    task.isImage && isCompleted -> Modifier.clickable { onViewImage() }
+                                    onOpenContent != null -> Modifier.clickable { onOpenContent() }
+                                    else -> Modifier
+                                }
                             )
                     )
                 } else {
@@ -905,7 +1163,11 @@ private fun DownloadTaskCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (task.fileName.endsWith(".zip", true)) Icons.Default.FolderZip else Icons.Default.Movie,
+                            imageVector = when {
+                                task.isImage -> Icons.Default.Image
+                                task.fileName.endsWith(".zip", true) -> Icons.Default.FolderZip
+                                else -> Icons.Default.Movie
+                            },
                             contentDescription = null,
                             tint = statusColor,
                             modifier = Modifier.size(26.dp)
@@ -992,6 +1254,15 @@ private fun DownloadTaskCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (task.isImage && task.fileName.isNotBlank()) {
+                        Text(
+                            text = task.fileName,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     // Size & Speed / Error line
                     val sizeProgressText = buildString {
@@ -1133,7 +1404,30 @@ private fun DownloadTaskCard(
                     }
                     isCompleted -> {
                         val isZipFile = task.fileName.endsWith(".zip", ignoreCase = true)
-                        if (!isZipFile) {
+                        if (task.isImage) {
+                            Button(
+                                onClick = onViewImage,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF06B6D4),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("view_downloaded_${task.id}")
+                                    .tvFocusTarget(
+                                        label = "View ${task.fileName.ifBlank { task.title }}",
+                                        category = "DOWNLOAD",
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                            ) {
+                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("View Image", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                            }
+                        } else if (!isZipFile) {
                             Button(
                                 onClick = onPlayInApp,
                                 colors = ButtonDefaults.buttonColors(
@@ -1174,7 +1468,11 @@ private fun DownloadTaskCard(
                             Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isZipFile) "Open Zip" else "External Player",
+                                text = when {
+                                    task.isImage -> "Open With"
+                                    isZipFile -> "Open Zip"
+                                    else -> "External Player"
+                                },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1220,11 +1518,21 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
         return
     }
     try {
-        val originalFileName = com.moviznow.app.data.util.ContentFormatters.buildDownloadFileName(
-            displayTitle = task.fileName.ifBlank { task.title },
-            streamUrl = task.streamUrl,
-            linkName = task.subtitle
-        )
+        val originalFileName = if (task.isImage) {
+            task.fileName.ifBlank {
+                com.moviznow.app.data.util.ContentFormatters.buildImageDownloadFileName(
+                    displayTitle = task.title,
+                    imageUrl = task.streamUrl,
+                    isPoster = task.subtitle.equals("Poster", ignoreCase = true)
+                )
+            }
+        } else {
+            com.moviznow.app.data.util.ContentFormatters.buildDownloadFileName(
+                displayTitle = task.fileName.ifBlank { task.title },
+                streamUrl = task.streamUrl,
+                linkName = task.subtitle
+            )
+        }
         var file = File(task.filePath)
         if (file.exists() && file.name != originalFileName) {
             val renamedTarget = File(file.parentFile, originalFileName)
@@ -1284,8 +1592,9 @@ private fun openDownloadedFileExternally(context: Context, task: DownloadTaskIte
             return
         }
 
+        val fallbackMime = if (task.isImage) "image/*" else "video/*"
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, task.mimeType.ifBlank { "video/*" })
+            setDataAndType(uri, task.mimeType.ifBlank { fallbackMime })
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(intent, "Open with...").apply {

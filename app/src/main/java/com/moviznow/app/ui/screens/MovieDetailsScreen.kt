@@ -1862,6 +1862,8 @@ fun MovieDetailsScreen(
             visible = showPosterLightbox,
             images = galleryImages,
             title = currentContent.title,
+            contentId = currentContent.id,
+            posterUrl = currentContent.posterUrl,
             onDismiss = { showPosterLightbox = false }
         )
 

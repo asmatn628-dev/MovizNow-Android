@@ -194,6 +194,21 @@ object HubcloudExtractor {
         return if (isBlockedUrl(url)) "" else url
     }
 
+    fun toPixeldrainPageUrl(url: String): String {
+        val trimmed = url.trim()
+        val pattern = Pattern.compile(
+            "(?:https?://)?(?:www\\.)?(pixeldrain\\.(?:dev|com|net)|pixel\\.drain|pixeldra\\.in)/(?:u|api/file)/([a-zA-Z0-9_-]+)",
+            Pattern.CASE_INSENSITIVE
+        )
+        val matcher = pattern.matcher(trimmed)
+        if (matcher.find()) {
+            val fileId = matcher.group(2).orEmpty()
+            if (fileId.lowercase() in BLOCKED_PIXELDRAIN_IDS) return ""
+            return "https://pixeldrain.dev/u/$fileId"
+        }
+        return if (isBlockedUrl(trimmed)) "" else trimmed
+    }
+
     /**
      * Complete multi-hop extraction from HubCloud to:
      * - Server 1: PixelDrain direct CDN URL (top priority, unchanged)

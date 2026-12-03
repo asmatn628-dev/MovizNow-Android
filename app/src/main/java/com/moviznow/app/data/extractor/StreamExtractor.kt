@@ -151,7 +151,7 @@ object StreamExtractor {
     }
 
     fun copyStreamLink(context: Context, url: String) {
-        val cleanUrl = HubcloudExtractor.normalizePixeldrain(url)
+        val cleanUrl = HubcloudExtractor.toPixeldrainPageUrl(url)
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = ClipData.newPlainText("MovizNow Stream Link", cleanUrl)
         clipboard.setPrimaryClip(clip)

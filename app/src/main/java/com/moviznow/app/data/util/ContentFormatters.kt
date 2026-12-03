@@ -25,6 +25,7 @@ object ContentFormatters {
     private val ILLEGAL_FILENAME_CHARS_REGEX = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
     private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
     private val MEDIA_EXTENSION_REGEX = Regex("""\.(mp4|mkv|zip|webm|avi|mov|m4v|ts|rar)$""", RegexOption.IGNORE_CASE)
+    private val IMAGE_EXTENSION_REGEX = Regex("""\.(jpe?g|png|webp)$""", RegexOption.IGNORE_CASE)
 
     fun isRomanized(str: String?): Boolean {
         if (str.isNullOrBlank()) return false
@@ -264,6 +265,40 @@ object ContentFormatters {
         return "$brandedBase.$ext"
     }
 
+    fun isImageExtension(fileNameOrUrl: String): Boolean {
+        val clean = fileNameOrUrl.substringBefore('?').substringBefore('#').trim()
+        return IMAGE_EXTENSION_REGEX.containsMatchIn(clean)
+    }
+
+    fun buildImageDownloadFileName(
+        displayTitle: String,
+        imageUrl: String = "",
+        isPoster: Boolean = true,
+        imageIndex: Int = 0
+    ): String {
+        val sanitizedTitle = displayTitle
+            .replace(ILLEGAL_FILENAME_CHARS_REGEX, " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('.')
+            .ifBlank { "MovizNow" }
+
+        val urlPath = imageUrl.substringBefore('?').substringBefore('#')
+        val urlExt = IMAGE_EXTENSION_REGEX.find(urlPath)?.groupValues?.getOrNull(1)?.lowercase()
+        val ext = when (urlExt) {
+            "png" -> "png"
+            "webp" -> "webp"
+            else -> "jpg"
+        }
+
+        val label = when {
+            isPoster -> "Poster"
+            imageIndex > 1 -> "Image $imageIndex"
+            else -> "Image"
+        }
+        return "$sanitizedTitle - $label.$ext"
+    }
+
     fun resolveDownloadMimeType(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return when (ext) {
@@ -275,6 +310,9 @@ object ContentFormatters {
             "ts" -> "video/mp2t"
             "zip" -> "application/zip"
             "rar" -> "application/vnd.rar"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
             else -> "video/x-matroska"
         }
     }

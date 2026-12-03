@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.download.InAppDownloadManager
+import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.ui.theme.Emerald500
@@ -537,7 +538,8 @@ fun PlaybackOptionsModal(
                             .background(subtleSurfaceColor)
                             .border(1.dp, chipUnselectedBorder, RoundedCornerShape(12.dp))
                             .clickable {
-                                copyToClipboard(context, selectedUrl)
+                                val copyUrl = HubcloudExtractor.toPixeldrainPageUrl(selectedUrl)
+                                copyToClipboard(context, copyUrl)
                                 copied = true
                             },
                         contentAlignment = Alignment.Center
