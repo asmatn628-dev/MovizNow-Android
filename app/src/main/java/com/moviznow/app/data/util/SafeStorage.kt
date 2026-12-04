@@ -465,6 +465,10 @@ class SafeStorage private constructor(context: Context) {
         return result
     }
 
+    fun hasPendingFcmDirtyScope(scope: String): Boolean {
+        return prefs.getBoolean("fcm_dirty_$scope", false)
+    }
+
     fun hasFcmRefreshPending(): Boolean {
         return prefs.getBoolean("fcm_dirty_profile", false) ||
                 prefs.getBoolean("fcm_dirty_notifications", false) ||
