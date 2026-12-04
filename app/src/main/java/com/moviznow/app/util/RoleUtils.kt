@@ -67,12 +67,18 @@ object RoleUtils {
             return "active"
         }
         if (profile == null) {
+            return "pending"
+        }
+
+        val cleanRole = profile.role.lowercase(Locale.ROOT).trim()
+        val cleanEmail = profile.email.lowercase(Locale.ROOT).trim()
+        if (cleanRole == "owner" || cleanRole == "admin" || UsersUtils.ADMIN_EMAILS.contains(cleanEmail)) {
             return "active"
         }
 
         val rawStatus = profile.status.lowercase(Locale.ROOT).trim()
-        if (rawStatus == "suspended") {
-            return "suspended"
+        if (rawStatus == "suspended" || rawStatus == "deleted") {
+            return rawStatus
         }
 
         val cleanExpiry = profile.expiryDate?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
@@ -88,7 +94,7 @@ object RoleUtils {
             return "pending"
         }
 
-        return if (rawStatus.isNotBlank()) rawStatus else "active"
+        return if (rawStatus.isNotBlank() && rawStatus != "null") rawStatus else "pending"
     }
 
     /**

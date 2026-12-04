@@ -144,7 +144,7 @@ data class UserProfile(
     val displayName: String = "",
     val photoUrl: String = "",
     val role: String = "user", // "user", "basic", "vip", "owner", "admin"
-    val status: String = "active", // "active", "pending", "expired", "suspended"
+    val status: String = "pending", // "active", "pending", "expired", "suspended"
     val expiryDate: String? = null,
     val assignedContent: List<String> = emptyList(),
     val favorites: List<String> = emptyList(),

@@ -519,6 +519,15 @@ class MainActivity : AppCompatActivity() {
 
                 val activeAuthUid = userProfile?.uid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
                 val isUserLoggedIn = !activeAuthUid.isNullOrBlank()
+                var isAuthFlowRunning by remember { mutableStateOf(false) }
+                var profilePromptDismissedThisSession by remember(activeAuthUid) { mutableStateOf(false) }
+                var previousAuthUid by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(activeAuthUid) {
+                    if (previousAuthUid == null && !activeAuthUid.isNullOrBlank()) {
+                        profilePromptDismissedThisSession = false
+                    }
+                    previousAuthUid = activeAuthUid
+                }
 
                 fun findMatchedContent(rawId: String): ContentItem? {
                     val direct = catalogRepo.getContent(rawId)
@@ -770,6 +779,7 @@ class MainActivity : AppCompatActivity() {
 
                 fun launchGoogleSignIn() {
                     coroutineScope.launch {
+                        isAuthFlowRunning = true
                         try {
                             val googleIdOption = GetSignInWithGoogleOption.Builder(
                                 serverClientId = "460140141169-nlm0no0uhcaaaot9037sp4g31r36i808.apps.googleusercontent.com"
@@ -799,9 +809,8 @@ class MainActivity : AppCompatActivity() {
                                     )
                                     val googleName = googleIdTokenCredential.displayName
                                         ?: signedInUser.displayName
-                                        ?: signedInUser.email?.substringBefore("@")
 
-                                    // 1. Immediately persist Google profile photo, name & provider into Firestore
+                                    // 1. Immediately run merge/sync and persist Google profile photo, name & provider into Firestore
                                     firestoreRepo.syncGoogleProfileFields(
                                         uid = signedInUser.uid,
                                         email = signedInUser.email,
@@ -823,6 +832,7 @@ class MainActivity : AppCompatActivity() {
                                         explicitUserEmail = signedInUser.email,
                                         forceFirestoreSync = true
                                     )
+                                    profilePromptDismissedThisSession = false
                                 }
                                 Toast.makeText(this@MainActivity, "Signed in successfully!", Toast.LENGTH_SHORT).show()
                                 if (currentRoute == "login") navigateBack()
@@ -846,6 +856,8 @@ class MainActivity : AppCompatActivity() {
                             }
                         } catch (e: Exception) {
                             Toast.makeText(this@MainActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                        } finally {
+                            isAuthFlowRunning = false
                         }
                     }
                 }
@@ -853,6 +865,7 @@ class MainActivity : AppCompatActivity() {
                 fun handleEmailSignIn(email: String) {
                     firestoreRepo.signInWithEmail(email) { success, error ->
                         if (success) {
+                            profilePromptDismissedThisSession = false
                             Toast.makeText(this@MainActivity, "Connected as $email", Toast.LENGTH_SHORT).show()
                             if (currentRoute == "login") navigateBack()
                         } else {
@@ -958,9 +971,32 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                val shouldShowCompleteProfileModal = remember(
+                    isUserLoggedIn,
+                    isProfileSyncing,
+                    isAuthFlowRunning,
+                    userProfile,
+                    activeAuthUid,
+                    currentRoute,
+                    profilePromptDismissedThisSession,
+                    appSettings.isMaintenanceModeEnabled
+                ) {
+                    isUserLoggedIn &&
+                        !isProfileSyncing &&
+                        !isAuthFlowRunning &&
+                        userProfile != null &&
+                        userProfile?.uid == activeAuthUid &&
+                        userProfile?.isGuest == false &&
+                        userProfile?.requirePasswordReset != true &&
+                        currentRoute != "login" &&
+                        !appSettings.isMaintenanceModeEnabled &&
+                        !profilePromptDismissedThisSession &&
+                        hasMissingMajorProfileDetails(userProfile)
+                }
+
                 val activeSearchState = if (currentRoute == "home") homeUiState else globalSearchUiState
                 val focusManager = LocalFocusManager.current
-                val isOverlayBlockingMain = isSearchActive || showInAppPlayer || showPlayerFu || showUserProfileMenu || showPlaybackOptions
+                val isOverlayBlockingMain = isSearchActive || showInAppPlayer || showPlayerFu || showUserProfileMenu || showPlaybackOptions || shouldShowCompleteProfileModal
                 val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                 val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
@@ -1238,6 +1274,7 @@ class MainActivity : AppCompatActivity() {
                                         appSettings = appSettings,
                                         onGoogleSignInClick = { launchGoogleSignIn() },
                                         onLoginSuccess = {
+                                            profilePromptDismissedThisSession = false
                                             navigateTo("home")
                                         }
                                     )
@@ -1538,6 +1575,7 @@ class MainActivity : AppCompatActivity() {
                                         appSettings = appSettings,
                                         onGoogleSignInClick = { launchGoogleSignIn() },
                                         onLoginSuccess = {
+                                            profilePromptDismissedThisSession = false
                                             if (currentRoute == "login") navigateBack()
                                         }
                                     )
@@ -2089,6 +2127,32 @@ class MainActivity : AppCompatActivity() {
                                 languageManager = languageManager
                             )
                         }
+
+                    // Post-Login Complete Profile Modal (asks for missing Full Name, WhatsApp Number, City)
+                    CompleteProfileModal(
+                        visible = shouldShowCompleteProfileModal,
+                        userProfile = userProfile,
+                        onSave = { fullName, whatsappNumber, city, cb ->
+                            firestoreRepo.updateUserProfile(
+                                displayName = fullName,
+                                phone = whatsappNumber,
+                                city = city,
+                                notificationPreferences = userProfile?.notificationPreferences,
+                                newPassword = null,
+                                dateOfBirth = null,
+                                gender = null,
+                                onResult = { ok, err ->
+                                    if (ok) {
+                                        profilePromptDismissedThisSession = true
+                                    }
+                                    cb(ok, err)
+                                }
+                            )
+                        },
+                        onDismiss = {
+                            profilePromptDismissedThisSession = true
+                        }
+                    )
 
                     // Top-level Fullscreen & PiP In-App Player (rendered outside Scaffold so AppHeader & BottomNavBar never show in player or PiP)
                     InAppPlayer(

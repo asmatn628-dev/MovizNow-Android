@@ -57,21 +57,21 @@ object UsersUtils {
         if (u.uid.isEmpty()) return u
         var profile = u
 
-        // Resolved display name check
-        if (profile.displayName.isBlank() || profile.displayName == "No Name" || profile.displayName == "null") {
-            val fallbackName = if (profile.email.isNotBlank()) profile.email.substringBefore("@") else "User"
-            profile = profile.copy(displayName = fallbackName)
+        // Normalize placeholder display name values without masking missing Full Name
+        val rawName = profile.displayName.trim()
+        if (rawName == "No Name" || rawName.equals("null", ignoreCase = true) || rawName.equals("undefined", ignoreCase = true)) {
+            profile = profile.copy(displayName = "")
         }
 
         val emailLower = profile.email.lowercase().trim()
         val isOwner = emailLower == "asmatn628@gmail.com"
-        val isAdmin = ADMIN_EMAILS.contains(emailLower)
+        val isAdmin = ADMIN_EMAILS.contains(emailLower) || emailLower == "wmoviznow@gmail.com"
 
         if (isOwner) {
             return profile.copy(role = "owner", status = "active", expiryDate = "Lifetime")
         }
         if (isAdmin) {
-            return profile.copy(role = "admin", status = "active", expiryDate = profile.expiryDate ?: "Lifetime")
+            return profile.copy(role = "admin", status = "active", expiryDate = profile.expiryDate?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: "Lifetime")
         }
 
         val normalizedRole = profile.role.lowercase().trim().ifBlank { "user" }

@@ -675,7 +675,7 @@ class SafeStorage private constructor(context: Context) {
             displayName = obj.optString("displayName", ""),
             photoUrl = obj.optString("photoUrl", obj.optString("photoURL", "")),
             role = obj.optString("role", "user"),
-            status = obj.optString("status", "active"),
+            status = obj.optString("status", "pending").ifBlank { "pending" },
             expiryDate = if (obj.has("expiryDate") && !obj.isNull("expiryDate")) obj.optString("expiryDate") else null,
             assignedContent = optStringList("assignedContent"),
             favorites = optStringList("favorites"),

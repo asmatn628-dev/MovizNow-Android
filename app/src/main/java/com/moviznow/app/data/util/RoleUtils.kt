@@ -404,7 +404,7 @@ object RoleUtils {
         }
 
         if (profile.role.equals("vip", ignoreCase = true) &&
-            (profile.status.equals("active", ignoreCase = true) || profile.status.isEmpty())
+            profile.effectiveStatus.equals("active", ignoreCase = true)
         ) {
             return true
         }

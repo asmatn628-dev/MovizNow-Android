@@ -338,7 +338,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.surfaceVariant
                                 ) {
                                     Text(
-                                        text = (userProfile?.status ?: "ACTIVE").uppercase(),
+                                        text = (userProfile?.effectiveStatus ?: "PENDING").uppercase(),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

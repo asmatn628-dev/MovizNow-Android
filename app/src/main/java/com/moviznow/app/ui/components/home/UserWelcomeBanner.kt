@@ -75,7 +75,7 @@ fun UserWelcomeBanner(
     }
 
     val effectiveStatus = remember(userProfile, isProfileSyncing) {
-        if (isProfileSyncing) "active"
+        if (isProfileSyncing) (userProfile?.status?.lowercase(Locale.ROOT)?.trim()?.ifBlank { "pending" } ?: "pending")
         else RoleUtils.getEffectiveStatus(userProfile)
     }
 
