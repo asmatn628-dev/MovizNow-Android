@@ -104,7 +104,7 @@ fun LoginScreen(
     var isGoogleAccountNotice by remember { mutableStateOf(false) }
 
     // Form inputs
-    var identifier by remember { mutableStateOf("") } // phone or email
+    var identifier by remember { mutableStateOf("") } // WhatsApp number
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
@@ -164,7 +164,13 @@ fun LoginScreen(
     fun handleIdentifierNext() {
         val trimmed = identifier.trim()
         if (trimmed.isBlank()) {
-            errorMessage = "Please enter your WhatsApp number or email"
+            errorMessage = "Please enter your WhatsApp number"
+            return
+        }
+
+        val phoneDigits = trimmed.replace(Regex("\\D"), "")
+        if (trimmed.contains("@") || phoneDigits.length < 7) {
+            errorMessage = "Please enter a valid WhatsApp number"
             return
         }
 
@@ -174,52 +180,42 @@ fun LoginScreen(
         isLoading = true
 
         coroutineScope.launch {
-            val isEmail = trimmed.contains("@") && !trimmed.endsWith("@moviznow.com")
-            val phonePart = if (trimmed.endsWith("@moviznow.com")) trimmed.substringBefore("@") else trimmed
-            val standardized = FirestoreRepository.standardizePhone(phonePart)
+            val standardized = FirestoreRepository.standardizePhone(trimmed)
+            val record = firestoreRepo.getWhitelistedPhoneRecord(standardized.ifBlank { trimmed })
+            resolvedRecord = record
 
-            if (!isEmail) {
-                // WhatsApp / Phone Flow
-                val record = firestoreRepo.getWhitelistedPhoneRecord(standardized.ifBlank { phonePart })
-                resolvedRecord = record
-
-                if (!record.isWhitelisted) {
-                    isLoading = false
-                    unauthorizedPhone = standardized.ifBlank { phonePart }
-                    return@launch
-                }
-
-                // Number is whitelisted
-                identifier = standardized.ifBlank { phonePart }
-
-                val phoneUser = record.phoneUser
-                val hasPassword = phoneUser?.hasPassword == true
-                val isGoogle = phoneUser?.isGoogleUser == true || phoneUser?.provider == "google.com"
-
-                if (hasPassword) {
-                    isLoading = false
-                    currentStep = LoginStep.PASSWORD
-                    return@launch
-                }
-
-                if (isGoogle) {
-                    isLoading = false
-                    isGoogleAccountNotice = true
-                    return@launch
-                }
-
-                // Whitelisted user without password -> Create/Set Password step
+            if (!record.isWhitelisted) {
                 isLoading = false
-                displayName = phoneUser?.displayName.orEmpty()
-                optionalEmail = if (phoneUser?.email?.endsWith("@moviznow.com") == false) phoneUser.email else ""
-                password = ""
-                confirmPassword = ""
-                currentStep = LoginStep.CREATE_PASSWORD
-            } else {
-                // Email Flow
+                unauthorizedPhone = standardized.ifBlank { trimmed }
+                return@launch
+            }
+
+            // Number is whitelisted
+            identifier = standardized.ifBlank { trimmed }
+
+            val phoneUser = record.phoneUser
+            val hasPassword = phoneUser?.hasPassword == true
+            val isGoogle = phoneUser?.isGoogleUser == true || phoneUser?.provider == "google.com"
+
+            if (hasPassword) {
                 isLoading = false
                 currentStep = LoginStep.PASSWORD
+                return@launch
             }
+
+            if (isGoogle) {
+                isLoading = false
+                isGoogleAccountNotice = true
+                return@launch
+            }
+
+            // Whitelisted user without password -> Create/Set Password step
+            isLoading = false
+            displayName = phoneUser?.displayName.orEmpty()
+            optionalEmail = if (phoneUser?.email?.endsWith("@moviznow.com") == false) phoneUser.email else ""
+            password = ""
+            confirmPassword = ""
+            currentStep = LoginStep.CREATE_PASSWORD
         }
     }
 
@@ -299,8 +295,6 @@ fun LoginScreen(
             resolvedRecord?.phoneUser?.email?.contains("@") == true
         ) {
             resolvedRecord?.phoneUser?.email
-        } else if (identifier.contains("@") && !identifier.endsWith("@moviznow.com")) {
-            identifier.trim()
         } else null
 
         if (!targetEmail.isNullOrBlank()) {
@@ -663,7 +657,7 @@ fun LoginScreen(
             }
 
             // ==========================================
-            // STEP 2: IDENTIFIER (WhatsApp Number / Email)
+            // STEP 2: IDENTIFIER (WhatsApp Number)
             // ==========================================
             if (currentStep == LoginStep.IDENTIFIER) {
                 item {
@@ -678,18 +672,18 @@ fun LoginScreen(
                                 errorMessage = null
                                 unauthorizedPhone = null
                             },
-                            label = { Text("WhatsApp Number or Email") },
-                            placeholder = { Text("0311... or user@example.com") },
+                            label = { Text("WhatsApp Number") },
+                            placeholder = { Text("03111234567") },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (identifier.contains("@")) Icons.Default.Email else Icons.Default.Phone,
+                                    imageVector = Icons.Default.Phone,
                                     contentDescription = null,
                                     tint = Emerald500
                                 )
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = if (identifier.contains("@")) KeyboardType.Email else KeyboardType.Phone,
+                                keyboardType = KeyboardType.Phone,
                                 imeAction = ImeAction.Next
                             ),
                             keyboardActions = KeyboardActions(onNext = { handleIdentifierNext() }),
@@ -697,7 +691,7 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .tvFocusTarget(
-                                    label = "WhatsApp Number or Email",
+                                    label = "WhatsApp Number",
                                     category = "INPUT",
                                     actionHint = "OK • Edit",
                                     shape = RoundedCornerShape(14.dp),
@@ -706,7 +700,7 @@ fun LoginScreen(
                         )
 
                         Text(
-                            text = "For WhatsApp numbers, +92 will be added automatically if missing.",
+                            text = "Country code +92 will be added automatically if missing.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
