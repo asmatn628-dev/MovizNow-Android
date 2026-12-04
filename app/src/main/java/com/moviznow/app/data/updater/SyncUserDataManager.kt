@@ -39,9 +39,19 @@ object SyncUserDataManager {
         val pendingRequests = safeStorage.getPendingMovieRequests()
         val pendingUserUpdates = safeStorage.getPendingUserUpdates(currentUserUid)
 
-        val shouldSyncToServer = safeStorage.needsUserSync() || reason == "manual" || reason == "10_hour_sync" || reason == "auto_10h"
+        val hasRealPendingChanges = pendingFavs != null ||
+            pendingWatchLater != null ||
+            pendingWatched != null ||
+            !pendingOrders.isNullOrEmpty() ||
+            !pendingReviews.isNullOrEmpty() ||
+            !pendingReported.isNullOrEmpty() ||
+            !pendingRequests.isNullOrEmpty() ||
+            !pendingUserUpdates.isNullOrEmpty() ||
+            safeStorage.needsUserSync()
+        val needsAndroidFlag = safeStorage.getItem("android_flag_synced_$currentUserUid") != "true"
+        val isPeriodic10hSync = reason == "10_hour_sync" || reason == "auto_10h"
 
-        if (shouldSyncToServer) {
+        if (hasRealPendingChanges || needsAndroidFlag || isPeriodic10hSync) {
             val updatesToPush = mutableMapOf<String, Any>()
 
             if (pendingFavs != null) updatesToPush["favorites"] = pendingFavs
@@ -92,27 +102,31 @@ object SyncUserDataManager {
             updatesToPush["lastSyncTime"] = nowUtc
             updatesToPush["uid"] = currentUserUid
 
+            val shouldBumpChunkMeta = hasRealPendingChanges || needsAndroidFlag
             try {
-                val batch = firestore.batch()
-                batch.set(userRef, updatesToPush, com.google.firebase.firestore.SetOptions.merge())
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf(
-                        "users" to mapOf(currentUserUid to nowUtc),
-                        "updatedAt" to nowUtc
-                    ),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-
-                batch.commit().await()
+                if (shouldBumpChunkMeta) {
+                    val batch = firestore.batch()
+                    batch.set(userRef, updatesToPush, com.google.firebase.firestore.SetOptions.merge())
+                    batch.set(
+                        firestore.collection("chunk_meta").document("versions"),
+                        mapOf(
+                            "users" to mapOf(currentUserUid to nowUtc),
+                            "updatedAt" to nowUtc
+                        ),
+                        com.google.firebase.firestore.SetOptions.merge()
+                    )
+                    batch.commit().await()
+                    ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(currentUserUid to nowUtc)))
+                } else {
+                    // Heartbeat-only 10h activity timestamp update: write 1 doc and do not bump chunk_meta/versions
+                    userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
+                }
 
                 // Clean up local pending queues ONLY after confirmed write success
                 safeStorage.clearAllPendingQueues()
                 safeStorage.setNeedsUserSync(false)
                 safeStorage.setItem("profile_version_$currentUserUid", nowUtc)
                 safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
-
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(currentUserUid to nowUtc)))
 
             } catch (syncErr: Exception) {
                 syncErr.printStackTrace()

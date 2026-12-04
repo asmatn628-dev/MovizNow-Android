@@ -76,9 +76,11 @@ object RefreshAppDataManager {
         }
 
         val hasCachedNotifications = safeStorage.getCachedNotifications() != null
+        val pendingFcmScopes = safeStorage.getPendingFcmDirtyScopes()
+        val hasPendingFcm = pendingFcmScopes.isNotEmpty()
 
-        // If auto-trigger, skip connecting to Firestore if 10 hours have not passed, user is not locally expired, settings & notifications are cached, and no pending user sync (including android: true) is queued
-        if (isAutoTrigger && !is10HourSync && !isLocalProfileExpired && hasSettingsSynced && hasCachedNotifications && isAndroidFlagSynced && !safeStorage.needsUserSync()) {
+        // If auto-trigger, skip connecting to Firestore if 10 hours have not passed, user is not locally expired, settings & notifications are cached, and no pending user sync or FCM refresh is queued
+        if (isAutoTrigger && !is10HourSync && !isLocalProfileExpired && hasSettingsSynced && hasCachedNotifications && isAndroidFlagSynced && !safeStorage.needsUserSync() && !hasPendingFcm) {
             val lastUnifiedStr = prefs.getString(storageKey, null)
             val lastUnifiedTime = lastUnifiedStr?.toLongOrNull() ?: 0L
             val now = System.currentTimeMillis()
@@ -97,7 +99,7 @@ object RefreshAppDataManager {
             // =========================================================================
             // STEP 1: FETCH CHUNK META FIRST (versions document with 15s/6h cache gating)
             // =========================================================================
-            val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = isManualTrigger)
+            val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = isManualTrigger || hasPendingFcm)
 
             // 1. SETTINGS: Check settings version against chunk_meta
             val serverSettingsVer = versions["settings"]
@@ -132,14 +134,16 @@ object RefreshAppDataManager {
             val localNotifTime = ChunkMetaUtils.parseVersionTime(localNotifVer)
             val isNotifMismatch = (serverNotifTime > 0 && serverNotifTime != localNotifTime) ||
                     safeStorage.getCachedNotifications() == null ||
+                    ("notifications" in pendingFcmScopes) ||
                     isManualTrigger
 
             if (isNotifMismatch) {
                 try {
-                    app?.firestoreRepository?.fetchNotificationsDirect()
+                    app?.firestoreRepository?.fetchNotificationsDirect(forceRefresh = hasPendingFcm || isManualTrigger)
                     if (effectiveServerNotifVer != null) {
                         safeStorage.setCachedNotificationsVersion(effectiveServerNotifVer)
                     }
+                    safeStorage.clearFcmDirtyScopes(setOf("notifications"))
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
@@ -165,14 +169,18 @@ object RefreshAppDataManager {
                     is10HourSync ||
                     isLocalProfileExpired ||
                     !hasCachedProfile ||
+                    ("profile" in pendingFcmScopes) ||
                     serverUserVer == null ||
                     (serverUserTime > 0 && serverUserTime > localUserTime)
 
-            // ONLY fetch user profile from Firestore if chunk_meta indicates new version or missing cache!
+            // ONLY fetch user profile from Firestore if chunk_meta indicates new version, missing cache, or FCM dirty
             if (isUserMismatch) {
                 val fetched = app?.firestoreRepository?.fetchUserProfileDirect(currentUserUid)
-                if (fetched == true && serverUserVer != null) {
-                    safeStorage.setUserProfileVersion(currentUserUid, serverUserVer.toString())
+                if (fetched == true) {
+                    if (serverUserVer != null) {
+                        safeStorage.setUserProfileVersion(currentUserUid, serverUserVer.toString())
+                    }
+                    safeStorage.clearFcmDirtyScopes(setOf("profile"))
                 }
             }
 
@@ -203,9 +211,11 @@ object RefreshAppDataManager {
             try {
                 if (refreshedProfile?.isPendingStandardUser == true) {
                     app?.catalogRepository?.clearCatalogForPendingUser()
+                    safeStorage.clearFcmDirtyScopes(setOf("catalog"))
                 } else {
                     app?.catalogRepository?.loadCatalog()
-                    app?.catalogRepository?.checkAndSyncCatalog(force = isManualTrigger)
+                    app?.catalogRepository?.checkAndSyncCatalog(force = isManualTrigger || ("catalog" in pendingFcmScopes))
+                    safeStorage.clearFcmDirtyScopes(setOf("catalog"))
                 }
             } catch (e: Exception) {
                 // Non-fatal for unified refresh
@@ -235,6 +245,104 @@ object RefreshAppDataManager {
             false
         } finally {
             isRefreshing = false
+        }
+    }
+
+    /**
+     * Silent immediate refresh triggered directly by incoming FCM messages or notification taps.
+     * Bypasses 10-hour cache and cooldowns so membership, order status, notifications, and catalog updates reflect immediately.
+     */
+    suspend fun executeFcmImmediateRefresh(
+        context: Context,
+        scopes: Set<String> = emptySet()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val safeStorage = SafeStorage.getInstance(context)
+        if (scopes.isNotEmpty()) {
+            safeStorage.markFcmDirty(scopes)
+        }
+        val effectiveScopes = safeStorage.getPendingFcmDirtyScopes()
+        if (effectiveScopes.isEmpty()) return@withContext true
+
+        if (!isOnline(context)) {
+            return@withContext false
+        }
+
+        val app = context.applicationContext as? com.moviznow.app.MovizNowApp ?: return@withContext false
+        val currentUserUid = app.firestoreRepository.currentUserProfile.value?.uid
+            ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            ?: safeStorage.getCachedProfile()?.uid
+
+        val completed = mutableSetOf<String>()
+
+        try {
+            // Refresh chunk_meta once when notifications or profile are requested so versions stay aligned
+            val latestVersions = if ("notifications" in effectiveScopes || ("profile" in effectiveScopes && !currentUserUid.isNullOrBlank())) {
+                ChunkMetaUtils.getChunkMeta(context, forceRefresh = true)
+            } else {
+                emptyMap()
+            }
+
+            if ("profile" in effectiveScopes && !currentUserUid.isNullOrBlank()) {
+                val ok = runCatching { app.firestoreRepository.fetchUserProfileDirect(currentUserUid) }.getOrDefault(false)
+                if (ok) {
+                    completed.add("profile")
+                    val chunkUsersMeta = (latestVersions["users"] as? Map<*, *>) ?: emptyMap<Any, Any>()
+                    val serverUserVer = chunkUsersMeta[currentUserUid] ?: latestVersions["users.$currentUserUid"]
+                    if (serverUserVer != null) {
+                        safeStorage.setUserProfileVersion(currentUserUid, serverUserVer.toString())
+                    }
+                    val latestProfile = app.firestoreRepository.currentUserProfile.value ?: safeStorage.getCachedProfile()
+                    if (latestProfile?.isPendingStandardUser == true) {
+                        app.catalogRepository.clearCatalogForPendingUser()
+                    } else if (latestProfile != null && "catalog" !in effectiveScopes) {
+                        runCatching {
+                            app.catalogRepository.loadCatalog()
+                            app.catalogRepository.checkAndSyncCatalog(force = false)
+                        }
+                    }
+                }
+            } else if ("profile" in effectiveScopes && currentUserUid.isNullOrBlank()) {
+                // Not signed in yet; mark profile clean so guest doesn't loop
+                completed.add("profile")
+            }
+
+            if ("notifications" in effectiveScopes) {
+                val notifOk = runCatching { app.firestoreRepository.fetchNotificationsDirect(forceRefresh = false) }.getOrDefault(false)
+                if (notifOk) {
+                    completed.add("notifications")
+                    val rawServerNotifVer = latestVersions["notifications"]
+                    val effectiveVer = when (rawServerNotifVer) {
+                        is Map<*, *> -> (rawServerNotifVer["updatedAt"] ?: rawServerNotifVer["version"] ?: rawServerNotifVer["latestAppChunkId"] ?: "1").toString()
+                        null -> null
+                        else -> rawServerNotifVer.toString()
+                    }
+                    if (effectiveVer != null) {
+                        safeStorage.setCachedNotificationsVersion(effectiveVer)
+                    }
+                }
+            }
+
+            if ("catalog" in effectiveScopes) {
+                val latestProfile = app.firestoreRepository.currentUserProfile.value ?: safeStorage.getCachedProfile()
+                if (latestProfile == null || latestProfile.isPendingStandardUser) {
+                    if (latestProfile?.isPendingStandardUser == true) {
+                        app.catalogRepository.clearCatalogForPendingUser()
+                    }
+                    completed.add("catalog")
+                } else {
+                    val catOk = runCatching {
+                        app.catalogRepository.loadCatalog()
+                        app.catalogRepository.checkAndSyncCatalog(force = true).isSuccess
+                    }.getOrDefault(false)
+                    if (catOk) completed.add("catalog")
+                }
+            }
+
+            safeStorage.clearFcmDirtyScopes(completed)
+            completed.size == effectiveScopes.size
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
         }
     }
 

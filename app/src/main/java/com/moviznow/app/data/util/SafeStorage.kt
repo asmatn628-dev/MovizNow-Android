@@ -445,6 +445,42 @@ class SafeStorage private constructor(context: Context) {
     }
 
     // ==========================================
+    // PENDING FCM AUTO-REFRESH SCOPES
+    // ==========================================
+
+    fun markFcmDirty(scopes: Set<String>) {
+        if (scopes.isEmpty()) return
+        val editor = prefs.edit()
+        if ("profile" in scopes) editor.putBoolean("fcm_dirty_profile", true)
+        if ("notifications" in scopes) editor.putBoolean("fcm_dirty_notifications", true)
+        if ("catalog" in scopes) editor.putBoolean("fcm_dirty_catalog", true)
+        editor.apply()
+    }
+
+    fun getPendingFcmDirtyScopes(): Set<String> {
+        val result = mutableSetOf<String>()
+        if (prefs.getBoolean("fcm_dirty_profile", false)) result.add("profile")
+        if (prefs.getBoolean("fcm_dirty_notifications", false)) result.add("notifications")
+        if (prefs.getBoolean("fcm_dirty_catalog", false)) result.add("catalog")
+        return result
+    }
+
+    fun hasFcmRefreshPending(): Boolean {
+        return prefs.getBoolean("fcm_dirty_profile", false) ||
+                prefs.getBoolean("fcm_dirty_notifications", false) ||
+                prefs.getBoolean("fcm_dirty_catalog", false)
+    }
+
+    fun clearFcmDirtyScopes(scopes: Set<String>) {
+        if (scopes.isEmpty()) return
+        val editor = prefs.edit()
+        if ("profile" in scopes) editor.remove("fcm_dirty_profile")
+        if ("notifications" in scopes) editor.remove("fcm_dirty_notifications")
+        if ("catalog" in scopes) editor.remove("fcm_dirty_catalog")
+        editor.apply()
+    }
+
+    // ==========================================
     // JSON SERIALIZATION HELPERS
     // ==========================================
 

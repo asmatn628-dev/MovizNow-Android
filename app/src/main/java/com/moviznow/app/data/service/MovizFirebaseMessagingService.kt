@@ -31,9 +31,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -60,7 +62,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v2"
         private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v2"
         private const val RECENT_SYNC_DEDUP_MS = 5_000L
-        private const val CACHE_SYNC_TTL_MS = 6L * 60L * 60L * 1000L
+        private const val CACHE_SYNC_TTL_MS = 7L * 24L * 60L * 60L * 1000L
 
         private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val firestoreSyncMutex = Mutex()
@@ -156,6 +158,25 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
                 val isGuest = userId.isNullOrBlank()
 
+                val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
+                val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
+                val signature = "$token|$resolvedUid|$resolvedEmail"
+                val nowMs = System.currentTimeMillis()
+
+                // Short-circuit redundant startup/resume syncs when signature hasn't changed within 7-day TTL
+                if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
+                    return@launch
+                }
+                if (!forceFirestoreSync) {
+                    val persistedSig = safeStorage.getItem(KEY_SYNCED_SIG)
+                    val persistedAt = safeStorage.getItem(KEY_SYNCED_AT)?.toLongOrNull() ?: 0L
+                    if (persistedSig == signature && (nowMs - persistedAt) < CACHE_SYNC_TTL_MS) {
+                        lastSyncedSignature = signature
+                        lastSyncedAtMs = persistedAt
+                        return@launch
+                    }
+                }
+
                 try {
                     val messaging = FirebaseMessaging.getInstance()
                     messaging.subscribeToTopic("all_users")
@@ -170,21 +191,29 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     Log.w(TAG, "Topic subscription warning: ${e.message}")
                 }
 
-                registerTokenInFirestore(
-                    context = appContext,
-                    token = token,
-                    userId = userId,
-                    userEmail = userEmail,
-                    isGuest = isGuest,
-                    force = forceFirestoreSync
-                )
-
-                dispatchTokenToBackend(
+                // Prefer backend API first (single server write to fcm_tokens/registry + users/{uid});
+                // only fall back to direct client Firestore writes if backend is unreachable/fails.
+                val backendSynced = dispatchTokenToBackend(
                     token = token,
                     userId = userId,
                     email = userEmail,
                     isGuest = isGuest
                 )
+                if (backendSynced) {
+                    lastSyncedSignature = signature
+                    lastSyncedAtMs = nowMs
+                    safeStorage.setItem(KEY_SYNCED_SIG, signature)
+                    safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
+                } else {
+                    registerTokenInFirestore(
+                        context = appContext,
+                        token = token,
+                        userId = userId,
+                        userEmail = userEmail,
+                        isGuest = isGuest,
+                        force = forceFirestoreSync
+                    )
+                }
             }
         }
 
@@ -254,7 +283,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
                 val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
                 val todayDate = getTodayPktDate()
-                val signature = "$token|$resolvedUid|$resolvedEmail|$todayDate"
+                val signature = "$token|$resolvedUid|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
                 // Prevent rapid duplicate writes for the exact same token/user/email/date within 5s
@@ -418,8 +447,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             userId: String?,
             email: String?,
             isGuest: Boolean
-        ) {
-            try {
+        ): Boolean {
+            return try {
                 val payload = JSONObject().apply {
                     put("token", token)
                     put("userId", userId ?: "guest")
@@ -441,10 +470,14 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     .addHeader("User-Agent", "MovizNow-Android/1.0")
                     .build()
 
-                val response = httpClient.newCall(request).execute()
-                Log.d(TAG, "Backend token sync HTTP ${response.code}: ${response.body?.string()}")
+                httpClient.newCall(request).execute().use { response ->
+                    val ok = response.isSuccessful
+                    Log.d(TAG, "Backend token sync HTTP ${response.code}: ${response.body?.string()}")
+                    ok
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Error syncing FCM token with backend: ${e.message}")
+                false
             }
         }
     }
@@ -489,6 +522,9 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         val destination = DeepLinkManager.resolveDestinationFromDataMap(dataMap)
         val canonicalUri = DeepLinkManager.toCanonicalUri(destination)
 
+        val scopes = resolveRefreshScopesFromFcm(dataMap, title, body)
+        SafeStorage.getInstance(applicationContext).markFcmDirty(scopes)
+
         val posterBitmap = if (!posterUrl.isNullOrBlank()) {
             fetchPosterBitmapSafely(posterUrl)
         } else {
@@ -503,6 +539,73 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             canonicalUri = canonicalUri,
             posterBitmap = posterBitmap
         )
+
+        // Synchronously wait up to 8s within FCM's background wake window so Firestore & catalog refresh complete even if app is backgrounded/closed
+        try {
+            runBlocking {
+                withTimeoutOrNull(8_000L) {
+                    com.moviznow.app.data.updater.RefreshAppDataManager.executeFcmImmediateRefresh(
+                        context = applicationContext,
+                        scopes = scopes
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "FCM immediate refresh deferred to resume: ${e.message}")
+        }
+    }
+
+    private fun resolveRefreshScopesFromFcm(
+        dataMap: Map<String, String>,
+        title: String,
+        body: String
+    ): Set<String> {
+        val scopes = mutableSetOf("notifications")
+        val rawSyncScope = dataMap["syncScope"].orEmpty()
+        rawSyncScope.split(",").forEach { part ->
+            val clean = part.trim().lowercase()
+            if (clean == "profile" || clean == "notifications" || clean == "catalog") {
+                scopes.add(clean)
+            }
+        }
+
+        val msgType = dataMap["type"]?.trim()?.lowercase().orEmpty()
+        val isProfileType = msgType in setOf(
+            "membership_update",
+            "membership_expiry",
+            "membership",
+            "order_approved",
+            "order_declined",
+            "order_updated",
+            "order_status",
+            "account_updated",
+            "user_updated",
+            "plan_updated"
+        )
+        val hasOrderSignal = msgType != "new_order" && (
+            !dataMap["orderId"].isNullOrBlank() ||
+            !dataMap["orderStatus"].isNullOrBlank() ||
+            !dataMap["newExpiryDate"].isNullOrBlank()
+        )
+        val combinedText = "$title $body".lowercase()
+        val looksLikeProfilePush = combinedText.contains("membership") ||
+            combinedText.contains("order") ||
+            combinedText.contains("approved") ||
+            combinedText.contains("declined") ||
+            combinedText.contains("expired") ||
+            combinedText.contains("extended")
+
+        if (isProfileType || hasOrderSignal || looksLikeProfilePush) {
+            scopes.add("profile")
+        }
+
+        val isCatalogType = msgType in setOf("movie", "series", "collection", "content", "new_content") ||
+            !dataMap["contentId"].isNullOrBlank()
+        if (isCatalogType) {
+            scopes.add("catalog")
+        }
+
+        return scopes
     }
 
     private fun showNotification(

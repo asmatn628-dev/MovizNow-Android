@@ -206,6 +206,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchIntentDeepLink(intent: android.content.Intent?) {
+        // If opened from an FCM notification or notification-tap extras, trigger immediate data refresh
+        val extras = intent?.extras
+        if (extras != null) {
+            val msgType = extras.getString("type")?.trim()?.lowercase().orEmpty()
+            val hasFcmExtras = extras.containsKey("google.message_id") ||
+                extras.containsKey("from") ||
+                extras.containsKey("syncScope") ||
+                extras.containsKey("orderId") ||
+                msgType.isNotBlank()
+            if (hasFcmExtras) {
+                val scopes = mutableSetOf("notifications")
+                extras.getString("syncScope")?.split(",")?.forEach { part ->
+                    val clean = part.trim().lowercase()
+                    if (clean == "profile" || clean == "notifications" || clean == "catalog") {
+                        scopes.add(clean)
+                    }
+                }
+                if (msgType in setOf(
+                        "membership_update", "membership_expiry", "membership",
+                        "order_approved", "order_declined", "order_updated", "order_status",
+                        "account_updated", "user_updated", "plan_updated"
+                    ) || (msgType != "new_order" && (!extras.getString("orderId").isNullOrBlank() || !extras.getString("orderStatus").isNullOrBlank()))
+                ) {
+                    scopes.add("profile")
+                }
+                if (!extras.getString("contentId").isNullOrBlank() ||
+                    msgType in setOf("movie", "series", "collection", "content", "new_content")
+                ) {
+                    scopes.add("catalog")
+                }
+                com.moviznow.app.data.util.SafeStorage.getInstance(this).markFcmDirty(scopes)
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.moviznow.app.data.updater.RefreshAppDataManager.executeFcmImmediateRefresh(
+                        context = this@MainActivity,
+                        scopes = scopes
+                    )
+                }
+            }
+        }
+
         val explicitRoute = intent?.getStringExtra(com.moviznow.app.data.download.InAppDownloadManager.EXTRA_OPEN_ROUTE)
         if (!explicitRoute.isNullOrBlank()) {
             pendingDeepLinkFlow.value = PendingDeepLinkEvent(
@@ -244,7 +284,7 @@ class MainActivity : AppCompatActivity() {
                     context = this,
                     explicitUserId = uid,
                     explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
-                    forceFirestoreSync = true
+                    forceFirestoreSync = false
                 )
             }
         }
@@ -752,18 +792,23 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Check content_version.json on foreground resume ONLY when logged in and not a pending 'user'
+                // Check pending FCM refreshes and content_version.json on foreground resume
                 DisposableEffect(isUserLoggedIn, isCatalogLoaded, userProfile?.isPendingStandardUser) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                        val canSyncCatalog = userProfile != null && !userProfile!!.isPendingStandardUser
-                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn && isCatalogLoaded && canSyncCatalog) {
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn) {
                             coroutineScope.launch {
                                 try {
-                                    val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
-                                    if (syncResult.isSuccess && !syncResult.isUpToDate) {
-                                        val msg = "Catalog updated!" +
-                                                if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
-                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                    if (com.moviznow.app.data.util.SafeStorage.getInstance(this@MainActivity).hasFcmRefreshPending()) {
+                                        com.moviznow.app.data.updater.RefreshAppDataManager.executeFcmImmediateRefresh(this@MainActivity)
+                                    }
+                                    val canSyncCatalog = userProfile != null && !userProfile!!.isPendingStandardUser
+                                    if (isCatalogLoaded && canSyncCatalog) {
+                                        val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                                        if (syncResult.isSuccess && !syncResult.isUpToDate) {
+                                            val msg = "Catalog updated!" +
+                                                    if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
+                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 } catch (e: Exception) {
                                     // Non-blocking foreground version check
@@ -968,6 +1013,19 @@ class MainActivity : AppCompatActivity() {
                             currentUserUid = uid,
                             currentProfile = userProfile
                         )
+                    }
+                }
+
+                // Flush any pending FCM-triggered refreshes as soon as network connectivity is restored
+                LaunchedEffect(isOnline, activeAuthUid) {
+                    if (isOnline && !activeAuthUid.isNullOrBlank() &&
+                        com.moviznow.app.data.util.SafeStorage.getInstance(this@MainActivity).hasFcmRefreshPending()
+                    ) {
+                        launch {
+                            try {
+                                com.moviznow.app.data.updater.RefreshAppDataManager.executeFcmImmediateRefresh(this@MainActivity)
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
 

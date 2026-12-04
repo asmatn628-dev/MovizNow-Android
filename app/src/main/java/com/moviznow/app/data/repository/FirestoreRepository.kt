@@ -116,24 +116,28 @@ class FirestoreRepository(private val context: Context) {
                     _notifications.value = filterNotificationsForUser(cachedList, user.uid)
                 }
 
-                // Immediately fetch fresh user profile from Firestore without any artificial delay
+                // Fetch fresh profile immediately ONLY on new sign-in / missing cache or pending FCM profile update;
+                // otherwise let RefreshAppDataManager enforce the 10-hour cooldown without wasted startup reads.
                 CoroutineScope(Dispatchers.IO).launch {
-                    if (!hasMatchingCache || cached?.role == "user" || cached?.status == "pending" || cached?.status == "expired") {
-                        _isProfileSyncing.value = true
-                    }
-                    try {
-                        fetchUserProfileDirect(user.uid)
-                    } finally {
-                        _isProfileSyncing.value = false
+                    val hasDirtyProfileScope = safeStorage.hasPendingFcmDirtyScope("profile")
+                    if (!hasMatchingCache || hasDirtyProfileScope) {
+                        if (!hasMatchingCache || cached?.role == "user" || cached?.status == "pending" || cached?.status == "expired") {
+                            _isProfileSyncing.value = true
+                        }
+                        try {
+                            fetchUserProfileDirect(user.uid)
+                        } finally {
+                            _isProfileSyncing.value = false
+                        }
                     }
 
-                    // Immediately register FCM token in Firestore fcm_tokens/registry without waiting on full app sync
+                    // Register FCM token only when uncached/changed (7-day signature TTL) unless new sign-in
                     val syncedProfile = _currentUserProfile.value
                     com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
                         context = context,
                         explicitUserId = syncedProfile?.uid ?: user.uid,
                         explicitUserEmail = syncedProfile?.email?.takeIf { it.isNotBlank() } ?: user.email,
-                        forceFirestoreSync = true
+                        forceFirestoreSync = !hasMatchingCache
                     )
 
                     com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
@@ -758,79 +762,87 @@ class FirestoreRepository(private val context: Context) {
                     matchedDocsById[uid] = ownData
                 }
 
-                // Direct Firestore queries (succeed for admins/staff; silently skipped for non-admins due to rules)
-                if (lookupEmail.isNotBlank()) {
-                    try {
-                        val lowerSnap = firestore.collection("users")
-                            .whereEqualTo("email", lookupEmail)
-                            .limit(5)
-                            .get()
-                            .await()
-                        lowerSnap.documents.forEach { d ->
-                            if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
-                        }
-                    } catch (_: Exception) {}
+                // If this user has already been verified as a single canonical users/{uid} doc for the current email+phone,
+                // skip extra Firestore queries, legacy doc read, and backend account-lookup calls (1 read instead of 4+ reads).
+                val mergeCheckedKey = "profile_merged_checked_$uid"
+                val mergeCheckedSignature = "$uid|$lookupEmail|$lookupPhone"
+                val isMergeAlreadyVerified = ownData != null && safeStorage.getItem(mergeCheckedKey) == mergeCheckedSignature
 
-                    if (rawAuthEmail.isNotBlank() && rawAuthEmail != lookupEmail && !rawAuthEmail.lowercase().endsWith("@moviznow.com")) {
+                if (!isMergeAlreadyVerified) {
+                    // Direct Firestore queries (succeed for admins/staff; silently skipped for non-admins due to rules)
+                    if (lookupEmail.isNotBlank()) {
                         try {
-                            val exactSnap = firestore.collection("users")
-                                .whereEqualTo("email", rawAuthEmail)
+                            val lowerSnap = firestore.collection("users")
+                                .whereEqualTo("email", lookupEmail)
                                 .limit(5)
                                 .get()
                                 .await()
-                            exactSnap.documents.forEach { d ->
+                            lowerSnap.documents.forEach { d ->
+                                if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
+                            }
+                        } catch (_: Exception) {}
+
+                        if (rawAuthEmail.isNotBlank() && rawAuthEmail != lookupEmail && !rawAuthEmail.lowercase().endsWith("@moviznow.com")) {
+                            try {
+                                val exactSnap = firestore.collection("users")
+                                    .whereEqualTo("email", rawAuthEmail)
+                                    .limit(5)
+                                    .get()
+                                    .await()
+                                exactSnap.documents.forEach { d ->
+                                    if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
+                                }
+                            } catch (_: Exception) {}
+                        }
+
+                        // Legacy email-keyed doc check (allowed for everyone by allow get)
+                        try {
+                            val legacyEmailDoc = firestore.collection("users").document(lookupEmail).get().await()
+                            if (legacyEmailDoc.exists() && legacyEmailDoc.data != null) {
+                                matchedDocsById[legacyEmailDoc.id] = legacyEmailDoc.data!!
+                            }
+                        } catch (_: Exception) {}
+                    }
+
+                    if (lookupPhone.isNotBlank()) {
+                        try {
+                            val phoneSnap = firestore.collection("users")
+                                .whereEqualTo("phone", lookupPhone)
+                                .limit(5)
+                                .get()
+                                .await()
+                            phoneSnap.documents.forEach { d ->
                                 if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
                             }
                         } catch (_: Exception) {}
                     }
 
-                    // Legacy email-keyed doc check (allowed for everyone by allow get)
-                    try {
-                        val legacyEmailDoc = firestore.collection("users").document(lookupEmail).get().await()
-                        if (legacyEmailDoc.exists() && legacyEmailDoc.data != null) {
-                            matchedDocsById[legacyEmailDoc.id] = legacyEmailDoc.data!!
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                if (lookupPhone.isNotBlank()) {
-                    try {
-                        val phoneSnap = firestore.collection("users")
-                            .whereEqualTo("phone", lookupPhone)
-                            .limit(5)
-                            .get()
-                            .await()
-                        phoneSnap.documents.forEach { d ->
-                            if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
-                        }
-                    } catch (_: Exception) {}
-                }
-
-                // Server-assisted lookup for non-admin devices (finds all matching UIDs bypassing list rule)
-                val backendCandidates = mutableListOf<Pair<String, Map<String, Any>>>()
-                if (lookupEmail.isNotBlank()) {
-                    backendCandidates.addAll(lookupCandidateUsersViaBackend(lookupEmail))
-                }
-                if (lookupPhone.isNotBlank()) {
-                    backendCandidates.addAll(lookupCandidateUsersViaBackend(lookupPhone))
-                }
-
-                for ((candUid, fallbackMap) in backendCandidates) {
-                    if (candUid.isBlank() || matchedDocsById.containsKey(candUid)) continue
-                    val candDoc = try {
-                        firestore.collection("users").document(candUid).get().await()
-                    } catch (_: Exception) {
-                        null
+                    // Server-assisted lookup for non-admin devices (finds all matching UIDs bypassing list rule)
+                    val backendCandidates = mutableListOf<Pair<String, Map<String, Any>>>()
+                    if (lookupEmail.isNotBlank()) {
+                        backendCandidates.addAll(lookupCandidateUsersViaBackend(lookupEmail))
                     }
-                    if (candDoc != null && candDoc.exists() && candDoc.data != null) {
-                        matchedDocsById[candUid] = candDoc.data!!
-                    } else if (fallbackMap.isNotEmpty()) {
-                        val candEmail = (fallbackMap["email"] as? String)?.trim()?.lowercase().orEmpty()
-                        val candPhone = (fallbackMap["phone"] as? String)?.let { standardizePhone(it) }.orEmpty()
-                        val emailOk = lookupEmail.isNotBlank() && candEmail == lookupEmail
-                        val phoneOk = lookupPhone.isNotBlank() && candPhone == lookupPhone
-                        if (emailOk || phoneOk) {
-                            matchedDocsById[candUid] = fallbackMap
+                    if (lookupPhone.isNotBlank()) {
+                        backendCandidates.addAll(lookupCandidateUsersViaBackend(lookupPhone))
+                    }
+
+                    for ((candUid, fallbackMap) in backendCandidates) {
+                        if (candUid.isBlank() || matchedDocsById.containsKey(candUid)) continue
+                        val candDoc = try {
+                            firestore.collection("users").document(candUid).get().await()
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (candDoc != null && candDoc.exists() && candDoc.data != null) {
+                            matchedDocsById[candUid] = candDoc.data!!
+                        } else if (fallbackMap.isNotEmpty()) {
+                            val candEmail = (fallbackMap["email"] as? String)?.trim()?.lowercase().orEmpty()
+                            val candPhone = (fallbackMap["phone"] as? String)?.let { standardizePhone(it) }.orEmpty()
+                            val emailOk = lookupEmail.isNotBlank() && candEmail == lookupEmail
+                            val phoneOk = lookupPhone.isNotBlank() && candPhone == lookupPhone
+                            if (emailOk || phoneOk) {
+                                matchedDocsById[candUid] = fallbackMap
+                            }
                         }
                     }
                 }
@@ -838,6 +850,7 @@ class FirestoreRepository(private val context: Context) {
                 val oldDocIds = matchedDocsById.keys.filter { it != uid }
 
                 if (ownData != null && oldDocIds.isEmpty()) {
+                    safeStorage.setItem(mergeCheckedKey, mergeCheckedSignature)
                     // Single canonical existing doc users/{uid}
                     if ((ownData["android"] as? Boolean) != true) {
                         safeStorage.setPendingUserUpdate(uid, mapOf("android" to true))
@@ -943,9 +956,9 @@ class FirestoreRepository(private val context: Context) {
      * Direct one-shot fetch of in-app notifications from Firestore (notification_chunks + notifications fallback).
      * Matches web NotificationContext.tsx chunked storage and audience filtering.
      */
-    suspend fun fetchNotificationsDirect(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun fetchNotificationsDirect(forceRefresh: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         try {
-            val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = false)
+            val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = forceRefresh)
             val chunksToFetch = linkedSetOf<String>()
             val notifMeta = versions["notifications"] as? Map<*, *>
 
