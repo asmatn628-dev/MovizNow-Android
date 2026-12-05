@@ -298,6 +298,7 @@ data class InAppPlaybackSession(
     val episode: EpisodeItem? = null,
     val title: String,
     val streamUrl: String,
+    val posterUrl: String = "",
     val selectedLinkId: String = "",
     val selectedQualityLabel: String = "",
     val qualityOptions: List<PlayerQualityOption> = emptyList(),

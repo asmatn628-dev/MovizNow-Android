@@ -770,9 +770,9 @@ fun PlayerControlsOverlay(
                         },
                         onScrubEnd = { frac ->
                             val target = (frac * safeDuration).toLong().coerceIn(0L, safeDuration)
+                            onSeekTo(target)
                             isScrubbing = false
                             onScrubbingChanged(false)
-                            onSeekTo(target)
                         }
                     )
 
@@ -906,6 +906,11 @@ private fun CinemaProgressBar(
     var barWidthPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
 
+    val latestBarWidthPx by rememberUpdatedState(barWidthPx)
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubMove by rememberUpdatedState(onScrubMove)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 6.5.dp else 4.dp,
         animationSpec = tween(140),
@@ -926,37 +931,33 @@ private fun CinemaProgressBar(
             .fillMaxWidth()
             .height(34.dp)
             .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
-            .pointerInput(enabled, barWidthPx) {
+            .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                detectTapGestures { offset ->
-                    val frac = (offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
-                    onScrubStart(frac)
-                    onScrubEnd(frac)
-                }
-            }
-            .pointerInput(enabled, barWidthPx) {
-                if (!enabled) return@pointerInput
-                var currentFrac = safePlayed
-                detectHorizontalDragGestures(
-                    onDragStart = { startOffset ->
-                        isDragging = true
-                        currentFrac = (startOffset.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
-                        onScrubStart(currentFrac)
-                    },
-                    onHorizontalDrag = { change, _ ->
+                androidx.compose.foundation.gestures.awaitEachGesture {
+                    val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var currentFrac = (down.position.x / latestBarWidthPx.toFloat()).coerceIn(0f, 1f)
+                    isDragging = true
+                    latestOnScrubStart(currentFrac)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
                         change.consume()
-                        currentFrac = (change.position.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
-                        onScrubMove(currentFrac)
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        onScrubEnd(currentFrac)
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        onScrubEnd(currentFrac)
+                        val updatedFrac = (change.position.x / latestBarWidthPx.toFloat()).coerceIn(0f, 1f)
+                        if (updatedFrac != currentFrac) {
+                            currentFrac = updatedFrac
+                            latestOnScrubMove(currentFrac)
+                        }
                     }
-                )
+
+                    isDragging = false
+                    latestOnScrubEnd(currentFrac)
+                }
             },
         contentAlignment = Alignment.CenterStart
     ) {

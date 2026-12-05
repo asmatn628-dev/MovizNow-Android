@@ -1449,11 +1449,17 @@ class MainActivity : AppCompatActivity() {
                                 "downloads" -> {
                                     DownloadsScreen(
                                         downloadManager = downloadManager,
-                                        onPlayDownloadedFile = { filePath, fileTitle ->
-                                            activePlaybackSession = null
+                                        onPlayDownloadedFile = { filePath, fileTitle, resolvedContentKey, posterUrl ->
+                                            val fileUri = android.net.Uri.fromFile(java.io.File(filePath)).toString()
                                             activeStreamCandidates = emptyList()
-                                            activeStreamUrl = android.net.Uri.fromFile(java.io.File(filePath)).toString()
+                                            activeStreamUrl = fileUri
                                             activeStreamTitle = fileTitle
+                                            activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
+                                                contentKey = resolvedContentKey,
+                                                title = fileTitle,
+                                                streamUrl = fileUri,
+                                                posterUrl = posterUrl
+                                            )
                                             showInAppPlayer = true
                                         },
                                         onOpenContentDetails = { id ->
@@ -1903,6 +1909,7 @@ class MainActivity : AppCompatActivity() {
                                                 }
                                             },
                                             onPlayInAppDirectly = { chosenUrl, chosenTitle ->
+                                                activePlaybackSession = null
                                                 activeStreamUrl = chosenUrl
                                                 activeStreamTitle = chosenTitle
                                                 showPlaybackOptions = false
@@ -1978,6 +1985,7 @@ class MainActivity : AppCompatActivity() {
                                 streamUrl = activeStreamUrl!!,
                                 candidates = activeStreamCandidates,
                                 contentId = activePlaybackSession?.content?.id.orEmpty(),
+                                contentKey = activePlaybackSession?.contentKey.orEmpty(),
                                 posterUrl = activePlaybackSession?.content?.posterUrl.orEmpty(),
                                 onDismiss = { showPlaybackOptions = false },
                                 onPlayInApp = { chosenUrl ->

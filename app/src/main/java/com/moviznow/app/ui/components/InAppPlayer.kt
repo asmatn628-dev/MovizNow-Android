@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.media.AudioManager
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toRect
@@ -100,6 +102,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
 import coil.compose.AsyncImage
 import com.google.android.gms.cast.framework.CastContext
@@ -235,14 +239,15 @@ private fun buildCastFriendlyMediaItem(
     title: String,
     posterUrl: String?
 ): MediaItem {
-    val lower = url.lowercase()
+    val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
     val mimeType = when {
-        lower.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
-        lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
-        lower.contains(".ism") -> MimeTypes.APPLICATION_SS
-        lower.contains(".mkv") -> MimeTypes.VIDEO_MATROSKA
-        lower.contains(".webm") -> MimeTypes.VIDEO_WEBM
-        else -> MimeTypes.VIDEO_MP4
+        cleanPath.endsWith(".m3u8") || cleanPath.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
+        cleanPath.endsWith(".mpd") || cleanPath.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+        cleanPath.endsWith(".ism") || cleanPath.contains(".ism/") -> MimeTypes.APPLICATION_SS
+        cleanPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
+        cleanPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
+        cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4v") -> MimeTypes.VIDEO_MP4
+        else -> null
     }
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
@@ -255,7 +260,9 @@ private fun buildCastFriendlyMediaItem(
     return MediaItem.Builder()
         .setMediaId(contentIdKey)
         .setUri(url)
-        .setMimeType(mimeType)
+        .apply {
+            if (mimeType != null) setMimeType(mimeType)
+        }
         .setMediaMetadata(metadata)
         .build()
 }
@@ -375,23 +382,38 @@ private fun InAppPlayerContent(
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
 
-    // Playback progress & states
+    // Playback progress & states (pre-seeded from saved watch duration so resume never flashes 0:00)
+    val initialSavedProgress = remember(initialContentKey) {
+        PlaybackProgressStore.getProgress(context, initialContentKey)
+    }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
-    var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    var currentPositionMs by remember(initialContentKey) {
+        mutableLongStateOf(initialSavedProgress?.positionMs ?: 0L)
+    }
+    var durationMs by remember(initialContentKey) {
+        mutableLongStateOf(initialSavedProgress?.durationMs ?: 0L)
+    }
     var bufferedPositionMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Pending resume position: read once on open from initialContentKey, OR updated on episode/quality switch
+    // Pending resume & seek guard prevent async MediaController polling from snapping back to 0 during seeks
     var pendingSeekMs by remember(initialContentKey) {
-        val saved = PlaybackProgressStore.getProgress(context, initialContentKey)
-        mutableLongStateOf(saved?.positionMs ?: 0L)
+        mutableLongStateOf(initialSavedProgress?.positionMs ?: 0L)
+    }
+    var seekTargetGuardMs by remember(initialContentKey) {
+        val pos = initialSavedProgress?.positionMs ?: 0L
+        mutableLongStateOf(if (pos > 0L) pos else -1L)
+    }
+    var seekLockUntilMs by remember(initialContentKey) {
+        val pos = initialSavedProgress?.positionMs ?: 0L
+        mutableLongStateOf(if (pos > 0L) System.currentTimeMillis() + 6_000L else 0L)
     }
     var resumedBannerMs by remember(initialContentKey) {
-        val saved = PlaybackProgressStore.getProgress(context, initialContentKey)
-        mutableStateOf(saved?.positionMs?.takeIf { it > 3_000L })
+        mutableStateOf(initialSavedProgress?.positionMs?.takeIf { it > 3_000L })
     }
+    var isSubtitlesManuallyOff by remember(initialContentKey) { mutableStateOf(false) }
+    var lastLoadedContentKey by remember { mutableStateOf("") }
 
     // Speed state (supports both popup multi-speed choice and hold-to-2x)
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -560,16 +582,20 @@ private fun InAppPlayerContent(
             sortedCandidates: List<CandidateLink>,
             activeResult: com.moviznow.app.data.model.ExtractionResult?
         ) {
-            val resumeMs = if (isAutoNext) {
-                0L
+            val savedEpProg = if (isAutoNext) {
+                null
             } else {
-                PlaybackProgressStore.getProgress(context, newContentKey)?.positionMs ?: 0L
+                PlaybackProgressStore.getProgress(context, newContentKey)
             }
+            val resumeMs = savedEpProg?.positionMs ?: 0L
             pendingSeekMs = resumeMs
+            seekTargetGuardMs = if (resumeMs > 0L) resumeMs else -1L
+            seekLockUntilMs = if (resumeMs > 0L) System.currentTimeMillis() + 6_000L else 0L
             resumedBannerMs = if (!isAutoNext && resumeMs > 3_000L) resumeMs else null
             currentPositionMs = resumeMs
-            durationMs = 0L
+            durationMs = savedEpProg?.durationMs ?: 0L
             bufferedPositionMs = 0L
+            isSubtitlesManuallyOff = false
             errorMessage = null
 
             currentContentKey = newContentKey
@@ -645,18 +671,24 @@ private fun InAppPlayerContent(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     errorMessage = null
-                    durationMs = player.duration.coerceAtLeast(0L)
+                    val readyDur = player.duration.coerceAtLeast(0L)
+                    if (readyDur > 0L) durationMs = readyDur
                     if (pendingSeekMs > 0L) {
-                        val target = if (durationMs > 0L) {
-                            pendingSeekMs.coerceIn(0L, (durationMs - 1_000L).coerceAtLeast(0L))
+                        val target = if (readyDur > 0L) {
+                            pendingSeekMs.coerceIn(0L, (readyDur - 1_000L).coerceAtLeast(0L))
                         } else {
                             pendingSeekMs
                         }
-                        player.seekTo(target)
+                        if (abs(player.currentPosition - target) > 2_500L) {
+                            player.seekTo(target)
+                        }
+                        seekTargetGuardMs = target
+                        seekLockUntilMs = System.currentTimeMillis() + 4_500L
+                        currentPositionMs = target
                         pendingSeekMs = 0L
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
-                    val dur = player.duration.coerceAtLeast(0L)
+                    val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
                     PlaybackProgressStore.saveProgress(
                         context = context,
                         contentKey = latestContentKey,
@@ -675,8 +707,11 @@ private fun InAppPlayerContent(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (!playing) {
-                    val pos = player.currentPosition.coerceAtLeast(0L)
-                    val dur = player.duration.coerceAtLeast(0L)
+                    val rawPos = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
+                    val settleGuard = pendingSeekMs > 0L ||
+                        (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
+                    val pos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
                     if (pos > 0L) {
                         PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
                     }
@@ -715,8 +750,11 @@ private fun InAppPlayerContent(
         }
         player.addListener(listener)
         onDispose {
-            val finalPos = player.currentPosition.coerceAtLeast(0L)
-            val finalDur = player.duration.coerceAtLeast(0L)
+            val rawPos = player.currentPosition.coerceAtLeast(0L)
+            val finalDur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
+            val settleGuard = pendingSeekMs > 0L ||
+                (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
+            val finalPos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
             if (finalPos > 0L) {
                 PlaybackProgressStore.saveProgress(context, latestContentKey, finalPos, finalDur)
             }
@@ -726,6 +764,7 @@ private fun InAppPlayerContent(
                 player.playWhenReady = false
                 player.stop()
                 player.clearMediaItems()
+                MovizPlaybackService.clearCues()
             }
         }
     }
@@ -746,21 +785,41 @@ private fun InAppPlayerContent(
             durationMs = player.duration.coerceAtLeast(0L)
             currentPositionMs = player.currentPosition.coerceAtLeast(0L)
             pendingSeekMs = 0L
+            seekTargetGuardMs = -1L
             return@LaunchedEffect
+        }
+
+        if (lastLoadedContentKey != currentContentKey) {
+            lastLoadedContentKey = currentContentKey
+            isSubtitlesManuallyOff = false
+            MovizPlaybackService.clearCues()
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+        } else {
+            MovizPlaybackService.clearCues()
         }
 
         errorMessage = null
         isBuffering = true
+        val resolvedPoster = session?.content?.posterUrl?.takeIf { it.isNotBlank() } ?: session?.posterUrl
         val mediaItem = buildCastFriendlyMediaItem(
             url = currentUrl,
             contentIdKey = currentContentKey,
             title = currentTitle,
-            posterUrl = session?.content?.posterUrl
+            posterUrl = resolvedPoster
         )
-        player.setMediaItem(mediaItem)
-        if (pendingSeekMs > 0L) {
-            player.seekTo(pendingSeekMs)
+        val startPosMs = pendingSeekMs.coerceAtLeast(0L)
+        if (startPosMs > 0L) {
+            seekTargetGuardMs = startPosMs
+            seekLockUntilMs = System.currentTimeMillis() + 6_000L
+            currentPositionMs = startPosMs
         }
+        player.setMediaItem(mediaItem, startPosMs)
         player.setPlaybackSpeed(if (isHolding2x) 2.0f else playbackSpeed)
         player.prepare()
         player.playWhenReady = true
@@ -771,17 +830,26 @@ private fun InAppPlayerContent(
         val player = activePlayer ?: return@LaunchedEffect
         var tick = 0
         while (isActive) {
+            val now = System.currentTimeMillis()
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(0L)
             val buf = player.bufferedPosition.coerceAtLeast(0L)
-            currentPositionMs = pos
             if (dur > 0L) durationMs = dur
             bufferedPositionMs = buf
             isPlaying = player.isPlaying
 
-            tick++
-            if (tick % 3 == 0 && pos > 0L) {
-                PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
+            val reachedTarget = seekTargetGuardMs >= 0L && abs(pos - seekTargetGuardMs) <= 2_500L
+            if (reachedTarget) {
+                seekTargetGuardMs = -1L
+            }
+            val isSeekSettling = seekTargetGuardMs >= 0L && now < seekLockUntilMs && !reachedTarget
+
+            if (!isScrubbingProgressBar && pendingSeekMs <= 0L && !isSeekSettling) {
+                currentPositionMs = pos
+                tick++
+                if (tick % 3 == 0 && pos > 0L && player.playbackState == Player.STATE_READY) {
+                    PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
+                }
             }
             delay(500L)
         }
@@ -859,10 +927,27 @@ private fun InAppPlayerContent(
         }
     }
 
+    fun performSeekTo(targetMs: Long, saveProgressNow: Boolean = true) {
+        val player = activePlayer
+        val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
+        val safeTarget = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
+        currentPositionMs = safeTarget
+        seekTargetGuardMs = safeTarget
+        seekLockUntilMs = System.currentTimeMillis() + 4_500L
+        pendingSeekMs = 0L
+        player?.seekTo(safeTarget)
+        if (saveProgressNow && safeTarget > 0L) {
+            PlaybackProgressStore.saveProgress(context, latestContentKey, safeTarget, dur)
+        }
+    }
+
     fun closePlayer() {
         val player = activePlayer
-        val pos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
-        val dur = (player?.duration ?: durationMs).coerceAtLeast(0L)
+        val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+        val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
+        val settleGuard = pendingSeekMs > 0L ||
+            (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
+        val pos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
         if (pos > 0L) {
             PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
         }
@@ -963,8 +1048,11 @@ private fun InAppPlayerContent(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 val player = activePlayer ?: return@LifecycleEventObserver
-                val pos = player.currentPosition.coerceAtLeast(0L)
-                val dur = player.duration.coerceAtLeast(0L)
+                val rawPos = player.currentPosition.coerceAtLeast(0L)
+                val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
+                val settleGuard = pendingSeekMs > 0L ||
+                    (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
+                val pos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
                 if (pos > 0L) {
                     PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
                 }
@@ -981,7 +1069,7 @@ private fun InAppPlayerContent(
                 when (intent.getIntExtra(EXTRA_PIP_CONTROL_TYPE, 0)) {
                     PIP_CONTROL_PLAY -> {
                         if (player.playbackState == Player.STATE_ENDED) {
-                            player.seekTo(0L)
+                            performSeekTo(0L, saveProgressNow = false)
                         }
                         player.play()
                     }
@@ -989,19 +1077,14 @@ private fun InAppPlayerContent(
                         player.pause()
                     }
                     PIP_CONTROL_REWIND -> {
-                        val cur = player.currentPosition.coerceAtLeast(0L)
-                        val target = (cur - 10_000L).coerceAtLeast(0L)
-                        player.seekTo(target)
-                        currentPositionMs = target
-                        PlaybackProgressStore.saveProgress(context, latestContentKey, target, player.duration.coerceAtLeast(0L))
+                        val cur = maxOf(player.currentPosition.coerceAtLeast(0L), if (seekTargetGuardMs >= 0L) currentPositionMs else 0L)
+                        performSeekTo((cur - 10_000L).coerceAtLeast(0L))
                     }
                     PIP_CONTROL_FORWARD -> {
-                        val cur = player.currentPosition.coerceAtLeast(0L)
+                        val cur = maxOf(player.currentPosition.coerceAtLeast(0L), if (seekTargetGuardMs >= 0L) currentPositionMs else 0L)
                         val dur = player.duration.coerceAtLeast(durationMs)
                         val target = if (dur > 0L) (cur + 10_000L).coerceIn(0L, dur) else cur + 10_000L
-                        player.seekTo(target)
-                        currentPositionMs = target
-                        PlaybackProgressStore.saveProgress(context, latestContentKey, target, dur)
+                        performSeekTo(target)
                     }
                 }
             }
@@ -1066,11 +1149,16 @@ private fun InAppPlayerContent(
         newLinkId: String? = null,
         newCandidates: List<CandidateLink>? = null
     ) {
-        val savedPos = (activePlayer?.currentPosition ?: currentPositionMs).coerceAtLeast(currentPositionMs).coerceAtLeast(0L)
+        val rawPos = (activePlayer?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+        val settleGuard = pendingSeekMs > 0L ||
+            (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
+        val savedPos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
         val savedDur = (activePlayer?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
         if (savedPos > 0L) {
             PlaybackProgressStore.saveProgress(context, currentContentKey, savedPos, savedDur)
             pendingSeekMs = savedPos
+            seekTargetGuardMs = savedPos
+            seekLockUntilMs = System.currentTimeMillis() + 6_000L
         }
         if (newTitle != null) currentTitle = newTitle
         if (newQualityBadge != null) currentQualityBadge = newQualityBadge
@@ -1163,13 +1251,15 @@ private fun InAppPlayerContent(
         }
     }
 
-    fun applyTrackOverride(trackOption: PlayerTrackOption) {
+    fun applyTrackOverride(trackOption: PlayerTrackOption, enableTrackType: Int? = null) {
         val player = activePlayer ?: return
         val group = latestTracks.groups.getOrNull(trackOption.groupIndex) ?: return
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackOption.trackIndex))
-            .build()
+        val builder = player.trackSelectionParameters.buildUpon()
+        if (enableTrackType != null) {
+            builder.setTrackTypeDisabled(enableTrackType, false)
+        }
+        builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackOption.trackIndex))
+        player.trackSelectionParameters = builder.build()
     }
 
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
@@ -1193,16 +1283,19 @@ private fun InAppPlayerContent(
 
     fun triggerSeekByWithHud(deltaSec: Int) {
         val player = activePlayer
-        val cur = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+        val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+        val cur = if (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs) {
+            maxOf(rawPos, currentPositionMs)
+        } else {
+            rawPos
+        }
         val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs)
         val target = if (dur > 0L) {
             (cur + deltaSec * 1000L).coerceIn(0L, dur)
         } else {
             (cur + deltaSec * 1000L).coerceAtLeast(0L)
         }
-        player?.seekTo(target)
-        currentPositionMs = target
-        PlaybackProgressStore.saveProgress(context, currentContentKey, target, dur)
+        performSeekTo(target)
         doubleTapDeltaSec = if ((deltaSec < 0 && doubleTapDeltaSec < 0) || (deltaSec > 0 && doubleTapDeltaSec > 0)) {
             doubleTapDeltaSec + deltaSec
         } else {
@@ -1255,9 +1348,12 @@ private fun InAppPlayerContent(
         val currentlySelected = subtitleTrackOptions.firstOrNull { it.isSelected }
         if (currentlySelected != null) {
             lastSelectedSubtitleTrack = currentlySelected
+            isSubtitlesManuallyOff = true
+            MovizPlaybackService.clearCues()
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .build()
             showShortcutFeedback("Subtitles: Off")
         } else {
@@ -1267,11 +1363,8 @@ private fun InAppPlayerContent(
                 }
             } ?: subtitleTrackOptions.firstOrNull()
             if (preferred != null) {
-                player.trackSelectionParameters = player.trackSelectionParameters
-                    .buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .build()
-                applyTrackOverride(preferred)
+                isSubtitlesManuallyOff = false
+                applyTrackOverride(preferred, enableTrackType = C.TRACK_TYPE_TEXT)
                 lastSelectedSubtitleTrack = preferred
                 showShortcutFeedback("Subtitles: ${preferred.label}")
             } else {
@@ -1296,9 +1389,7 @@ private fun InAppPlayerContent(
         if (dur <= 0L) return
         val pct = digit * 10
         val target = ((dur * pct) / 100L).coerceIn(0L, dur)
-        player.seekTo(target)
-        currentPositionMs = target
-        PlaybackProgressStore.saveProgress(context, currentContentKey, target, dur)
+        performSeekTo(target)
         showShortcutFeedback("Jump $pct% • ${PlaybackProgressStore.formatDurationMs(target)}")
     }
 
@@ -1593,8 +1684,8 @@ private fun InAppPlayerContent(
             KeyEvent.KEYCODE_MOVE_HOME -> {
                 if (isDown && event.repeatCount == 0 && activePopup == PlayerPopupMode.NONE) {
                     resumedBannerMs = null
-                    activePlayer?.seekTo(0L)
-                    currentPositionMs = 0L
+                    PlaybackProgressStore.clearProgress(context, currentContentKey)
+                    performSeekTo(0L, saveProgressNow = false)
                     showShortcutFeedback("Restarted • 0:00")
                     markControlInteraction()
                 }
@@ -1705,6 +1796,9 @@ private fun InAppPlayerContent(
                 .onSizeChanged { surfaceSize = it }
                 .pointerInput(isLocked, activePopup, durationMs, isInPipMode) {
                     val touchSlop = viewConfig.touchSlop
+                    val topSystemEdgePx = 64.dp.toPx()
+                    val bottomSystemEdgePx = 44.dp.toPx()
+                    val sideSystemEdgePx = 24.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (activePopup != PlayerPopupMode.NONE || isInPipMode) return@awaitEachGesture
@@ -1712,6 +1806,14 @@ private fun InAppPlayerContent(
                     val downPos = down.position
                     val width = surfaceSize.width.coerceAtLeast(1).toFloat()
                     val height = surfaceSize.height.coerceAtLeast(1).toFloat()
+                    val isSystemEdgeTouch =
+                        downPos.y < topSystemEdgePx ||
+                            downPos.y > (height - bottomSystemEdgePx) ||
+                            downPos.x < sideSystemEdgePx ||
+                            downPos.x > (width - sideSystemEdgePx)
+                    if (isSystemEdgeTouch) {
+                        return@awaitEachGesture
+                    }
 
                     var dragMode = GestureDragMode.NONE
                     var totalDx = 0f
@@ -1811,11 +1913,15 @@ private fun InAppPlayerContent(
                             lastTapTimeMs = now
                             val stepSec = if (zone < 0) -10 else 10
                             val player = activePlayer
-                            val cur = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+                            val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+                            val cur = if (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs) {
+                                maxOf(rawPos, currentPositionMs)
+                            } else {
+                                rawPos
+                            }
                             val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs)
                             val target = if (dur > 0L) (cur + stepSec * 1000L).coerceIn(0L, dur) else (cur + stepSec * 1000L).coerceAtLeast(0L)
-                            player?.seekTo(target)
-                            currentPositionMs = target
+                            performSeekTo(target)
                             doubleTapDeltaSec += stepSec
                             doubleTapResetJob?.cancel()
                             doubleTapResetJob = scope.launch {
@@ -1904,6 +2010,12 @@ private fun InAppPlayerContent(
                     }
                 }
             } else {
+                val cueGroup by MovizPlaybackService.currentCues.collectAsState()
+                val subtitleBottomFraction = when {
+                    isInPipMode -> 0.05f
+                    controlsVisible && !isLocked -> 0.22f
+                    else -> 0.07f
+                }
                 key(playbackDeviceInfo?.playbackType) {
                     ContentFrame(
                         player = activePlayer,
@@ -1911,6 +2023,32 @@ private fun InAppPlayerContent(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                AndroidView(
+                    factory = { ctx ->
+                        SubtitleView(ctx).apply {
+                            isClickable = false
+                            isFocusable = false
+                            setApplyEmbeddedStyles(true)
+                            setApplyEmbeddedFontSizes(true)
+                            setUserDefaultTextSize()
+                            setStyle(
+                                CaptionStyleCompat(
+                                    AndroidColor.WHITE,
+                                    AndroidColor.TRANSPARENT,
+                                    AndroidColor.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                    AndroidColor.BLACK,
+                                    null
+                                )
+                            )
+                        }
+                    },
+                    update = { subtitleView ->
+                        subtitleView.setBottomPaddingFraction(subtitleBottomFraction)
+                        subtitleView.setCues(if (isSubtitlesManuallyOff) emptyList() else cueGroup.cues)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
@@ -1971,19 +2109,20 @@ private fun InAppPlayerContent(
             },
             onSeekTo = { target ->
                 markControlInteraction()
-                activePlayer?.seekTo(target)
-                currentPositionMs = target
-                PlaybackProgressStore.saveProgress(context, currentContentKey, target, durationMs)
+                performSeekTo(target)
             },
             onSeekBy = { deltaMs ->
                 markControlInteraction()
                 val player = activePlayer
-                val cur = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+                val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+                val cur = if (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs) {
+                    maxOf(rawPos, currentPositionMs)
+                } else {
+                    rawPos
+                }
                 val target = if (durationMs > 0L) (cur + deltaMs).coerceIn(0L, durationMs)
                 else (cur + deltaMs).coerceAtLeast(0L)
-                player?.seekTo(target)
-                currentPositionMs = target
-                PlaybackProgressStore.saveProgress(context, currentContentKey, target, durationMs)
+                performSeekTo(target)
             },
             onToggleLock = {
                 markControlInteraction()
@@ -2043,22 +2182,26 @@ private fun InAppPlayerContent(
                 markControlInteraction()
                 resumedBannerMs = null
                 PlaybackProgressStore.clearProgress(context, currentContentKey)
-                activePlayer?.seekTo(0L)
-                currentPositionMs = 0L
+                performSeekTo(0L, saveProgressNow = false)
             },
             onRetry = {
                 markControlInteraction()
                 errorMessage = null
                 isBuffering = true
                 val player = activePlayer ?: return@PlayerControlsOverlay
+                val resolvedPoster = session?.content?.posterUrl?.takeIf { it.isNotBlank() } ?: session?.posterUrl
                 val item = buildCastFriendlyMediaItem(
                     url = currentUrl,
                     contentIdKey = currentContentKey,
                     title = currentTitle,
-                    posterUrl = session?.content?.posterUrl
+                    posterUrl = resolvedPoster
                 )
-                player.setMediaItem(item)
-                if (currentPositionMs > 0L) player.seekTo(currentPositionMs)
+                val resumePos = currentPositionMs.coerceAtLeast(0L)
+                if (resumePos > 0L) {
+                    seekTargetGuardMs = resumePos
+                    seekLockUntilMs = System.currentTimeMillis() + 6_000L
+                }
+                player.setMediaItem(item, resumePos)
                 player.prepare()
                 player.playWhenReady = true
             }
@@ -2105,27 +2248,22 @@ private fun InAppPlayerContent(
                     applyTrackOverride(track)
                 },
                 onSelectAudioTrack = { track ->
-                    val player = activePlayer ?: return@PlayerPopupOverlay
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .build()
-                    applyTrackOverride(track)
+                    applyTrackOverride(track, enableTrackType = C.TRACK_TYPE_AUDIO)
                 },
                 onDisableSubtitles = {
                     val player = activePlayer ?: return@PlayerPopupOverlay
+                    isSubtitlesManuallyOff = true
+                    MovizPlaybackService.clearCues()
                     player.trackSelectionParameters = player.trackSelectionParameters
                         .buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                         .build()
                 },
                 onSelectSubtitleTrack = { track ->
-                    val player = activePlayer ?: return@PlayerPopupOverlay
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .build()
-                    applyTrackOverride(track)
+                    isSubtitlesManuallyOff = false
+                    lastSelectedSubtitleTrack = track
+                    applyTrackOverride(track, enableTrackType = C.TRACK_TYPE_TEXT)
                 },
                 onDismiss = {
                     markControlInteraction()

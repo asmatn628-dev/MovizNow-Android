@@ -41,6 +41,8 @@ import coil.compose.AsyncImage
 import com.moviznow.app.data.download.DownloadStatus
 import com.moviznow.app.data.download.DownloadTaskItem
 import com.moviznow.app.data.download.InAppDownloadManager
+import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -52,7 +54,7 @@ import java.io.File
 @Composable
 fun DownloadsScreen(
     downloadManager: InAppDownloadManager,
-    onPlayDownloadedFile: (filePath: String, title: String) -> Unit,
+    onPlayDownloadedFile: (filePath: String, title: String, contentKey: String, posterUrl: String) -> Unit,
     onOpenContentDetails: ((String) -> Unit)? = null,
     onExploreClick: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
@@ -519,7 +521,18 @@ fun DownloadsScreen(
                         onPlayInApp = {
                             val file = File(task.filePath)
                             if (file.exists()) {
-                                onPlayDownloadedFile(file.absolutePath, task.title)
+                                val resolvedKey = PlaybackProgressStore.downloadedKey(
+                                    explicitContentKey = task.contentKey,
+                                    contentId = task.contentId,
+                                    filePath = file.absolutePath,
+                                    title = task.title,
+                                    subtitle = task.subtitle
+                                )
+                                val formattedTitle = ContentFormatters.formatInAppDownloadTitle(
+                                    task.title,
+                                    task.subtitle
+                                )
+                                onPlayDownloadedFile(file.absolutePath, formattedTitle, resolvedKey, task.posterUrl)
                             } else {
                                 Toast.makeText(context, "Downloaded file not found on disk", Toast.LENGTH_SHORT).show()
                             }
@@ -1085,6 +1098,20 @@ private fun DownloadTaskCard(
     val isPaused = task.status == DownloadStatus.PAUSED
     val isCompleted = task.status == DownloadStatus.COMPLETED
     val isFailed = task.status == DownloadStatus.FAILED
+    val cardContext = LocalContext.current
+    val progressRev by PlaybackProgressStore.progressRevision.collectAsState()
+    val savedResumeProgress = remember(task.id, task.contentKey, task.contentId, task.filePath, task.status, progressRev) {
+        if (!task.isImage && task.status == DownloadStatus.COMPLETED) {
+            val k = PlaybackProgressStore.downloadedKey(
+                explicitContentKey = task.contentKey,
+                contentId = task.contentId,
+                filePath = task.filePath,
+                title = task.title,
+                subtitle = task.subtitle
+            )
+            PlaybackProgressStore.getProgress(cardContext, k)
+        } else null
+    }
 
     val statusColor = when (task.status) {
         DownloadStatus.DOWNLOADING -> Emerald500
@@ -1448,7 +1475,17 @@ private fun DownloadTaskCard(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Play", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                                Text(
+                                    text = if (savedResumeProgress != null) {
+                                        "Resume ${PlaybackProgressStore.formatDurationMs(savedResumeProgress.positionMs)}"
+                                    } else {
+                                        "Play"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 

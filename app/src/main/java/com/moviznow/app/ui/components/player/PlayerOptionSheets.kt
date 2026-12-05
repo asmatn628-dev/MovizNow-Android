@@ -77,21 +77,97 @@ data class PlayerTrackOption(
 
 val PLAYER_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
 
+private val ISO_3_TO_DISPLAY = mapOf(
+    "hin" to "Hindi",
+    "hi" to "Hindi",
+    "tam" to "Tamil",
+    "ta" to "Tamil",
+    "tel" to "Telugu",
+    "te" to "Telugu",
+    "mal" to "Malayalam",
+    "ml" to "Malayalam",
+    "kan" to "Kannada",
+    "kn" to "Kannada",
+    "ben" to "Bengali",
+    "bn" to "Bengali",
+    "mar" to "Marathi",
+    "mr" to "Marathi",
+    "guj" to "Gujarati",
+    "gu" to "Gujarati",
+    "pan" to "Punjabi",
+    "pa" to "Punjabi",
+    "urd" to "Urdu",
+    "ur" to "Urdu",
+    "eng" to "English",
+    "en" to "English",
+    "fre" to "French",
+    "fra" to "French",
+    "fr" to "French",
+    "ger" to "German",
+    "deu" to "German",
+    "de" to "German",
+    "spa" to "Spanish",
+    "es" to "Spanish",
+    "por" to "Portuguese",
+    "pt" to "Portuguese",
+    "ita" to "Italian",
+    "it" to "Italian",
+    "rus" to "Russian",
+    "ru" to "Russian",
+    "jpn" to "Japanese",
+    "ja" to "Japanese",
+    "kor" to "Korean",
+    "ko" to "Korean",
+    "chi" to "Chinese",
+    "zho" to "Chinese",
+    "zh" to "Chinese",
+    "ara" to "Arabic",
+    "ar" to "Arabic",
+    "tur" to "Turkish",
+    "tr" to "Turkish",
+    "ind" to "Indonesian",
+    "id" to "Indonesian",
+    "tha" to "Thai",
+    "th" to "Thai",
+    "vie" to "Vietnamese",
+    "vi" to "Vietnamese",
+    "per" to "Persian",
+    "fas" to "Persian",
+    "fa" to "Persian",
+    "pol" to "Polish",
+    "pl" to "Polish",
+    "dut" to "Dutch",
+    "nld" to "Dutch",
+    "nl" to "Dutch",
+    "ukr" to "Ukrainian",
+    "uk" to "Ukrainian"
+)
+
+private val KNOWN_LANGUAGE_NAMES = ISO_3_TO_DISPLAY.values.distinct().sortedByDescending { it.length }
+
 private fun formatLanguageDisplay(langCode: String?): String {
     val clean = langCode?.trim().orEmpty()
-    if (clean.isBlank() || clean.equals("und", ignoreCase = true) || clean.equals("unknown", ignoreCase = true)) {
+    if (clean.isBlank() ||
+        clean.equals("und", ignoreCase = true) ||
+        clean.equals("unknown", ignoreCase = true) ||
+        clean.equals("none", ignoreCase = true)
+    ) {
         return ""
     }
+    val lower = clean.lowercase(Locale.ROOT).replace('_', '-')
+    val primarySubtag = lower.substringBefore('-')
+    ISO_3_TO_DISPLAY[primarySubtag]?.let { return it }
+
     return try {
-        val locale = Locale.forLanguageTag(clean.replace('_', '-'))
-        val display = locale.getDisplayLanguage(Locale.ENGLISH)
-        if (display.isNotBlank() && !display.equals(clean, ignoreCase = true)) {
+        val locale = Locale.forLanguageTag(lower)
+        val display = locale.getDisplayLanguage(Locale.ENGLISH).trim()
+        if (display.isNotBlank() && !display.equals(clean, ignoreCase = true) && !display.equals(primarySubtag, ignoreCase = true)) {
             display.replaceFirstChar { it.uppercase(Locale.ENGLISH) }
         } else {
-            clean.uppercase(Locale.ENGLISH)
+            ""
         }
     } catch (_: Exception) {
-        clean.uppercase(Locale.ENGLISH)
+        ""
     }
 }
 
@@ -123,18 +199,41 @@ private fun formatAudioCodecAndChannels(format: Format): String {
 }
 
 private val WEBSITE_NOISE_REGEX = Regex(
-    pattern = """(?i)(\([^)]*\.[a-z]{2,10}[^)]*\)|\[[^\]]*\.[a-z]{2,10}[^\]]*\]|https?://\S+|\b[\w-]+\.(?:com|net|org|io|ms|me|tv|in|cc|to|ws|xyz|site|club|live|pro|fun|vip|icu|top|info|biz|co|uk|pk|mov|click|lol|store|online)\b)"""
+    pattern = """(?i)(https?://\S+|www\.\S+|t\.me/\S+|@\S+|\([^)]*\.[a-z]{2,12}[^)]*\)|\[[^\]]*\.[a-z]{2,12}[^\]]*\]|\b(?=[a-z0-9-]*[a-z])[a-z0-9-]{2,}\.(?:[a-z]{2,12})(?:\.[a-z]{2,6})?\b)"""
 )
 
 private fun stripWebsiteNoise(raw: String): String {
     if (raw.isBlank()) return ""
     var cleaned = WEBSITE_NOISE_REGEX.replace(raw, " ")
-    // Remove empty parentheses/brackets left behind and stray separators
+    // Remove bracketed/parenthesized segments (release groups/sites) and normalize whitespace
     cleaned = cleaned
-        .replace(Regex("""\(\s*\)|\[\s*\]"""), " ")
+        .replace(Regex("""\([^)]*\)|\[[^\]]*\]|\{[^}]*\}"""), " ")
         .replace(Regex("""\s{2,}"""), " ")
         .trim(' ', '-', '_', '|', '•', ':', ',', '.', '/')
     return cleaned.trim()
+}
+
+private fun resolveCleanTrackLanguageName(format: Format, fallbackLabel: String): String {
+    val fromLangCode = formatLanguageDisplay(format.language)
+    if (fromLangCode.isNotBlank()) return fromLangCode
+
+    val cleanedLabel = stripWebsiteNoise(format.label?.trim().orEmpty())
+    if (cleanedLabel.isNotBlank()) {
+        // Match exact ISO tag if label was a language code (e.g. "hin", "en")
+        formatLanguageDisplay(cleanedLabel).takeIf { it.isNotBlank() }?.let { return it }
+
+        // Find recognized language word inside cleaned label (e.g. "Hindi Dubbed" -> "Hindi")
+        KNOWN_LANGUAGE_NAMES.firstOrNull { known ->
+            Regex("""(?i)\b${Regex.escape(known)}\b""").containsMatchIn(cleanedLabel)
+        }?.let { return it }
+
+        // If cleaned label contains only plain letters/spaces and no promo separators, capitalize cleanly
+        val alphaOnly = cleanedLabel.replace(Regex("""[^A-Za-z\s]"""), " ").replace(Regex("""\s{2,}"""), " ").trim()
+        if (alphaOnly.isNotBlank() && alphaOnly.length <= 24) {
+            return alphaOnly.replaceFirstChar { it.uppercase(Locale.ENGLISH) }
+        }
+    }
+    return fallbackLabel
 }
 
 @OptIn(UnstableApi::class)
@@ -146,15 +245,7 @@ fun extractAudioTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
             for (tIdx in 0 until group.length) {
                 if (!group.isTrackSupported(tIdx)) continue
                 val fmt = group.getTrackFormat(tIdx)
-                val lang = formatLanguageDisplay(fmt.language)
-                val cleanLabel = stripWebsiteNoise(fmt.label?.trim().orEmpty())
-                val title = when {
-                    lang.isNotBlank() && cleanLabel.isNotBlank() && !cleanLabel.equals(lang, ignoreCase = true) ->
-                        "$lang ($cleanLabel)"
-                    lang.isNotBlank() -> lang
-                    cleanLabel.isNotBlank() -> cleanLabel
-                    else -> "Audio Track $counter"
-                }
+                val title = resolveCleanTrackLanguageName(fmt, "Audio Track $counter")
                 val meta = formatAudioCodecAndChannels(fmt)
                 result += PlayerTrackOption(
                     groupIndex = gIdx,
@@ -179,19 +270,7 @@ fun extractSubtitleTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
             for (tIdx in 0 until group.length) {
                 if (!group.isTrackSupported(tIdx)) continue
                 val fmt = group.getTrackFormat(tIdx)
-                val lang = formatLanguageDisplay(fmt.language)
-                val cleanLabel = stripWebsiteNoise(fmt.label?.trim().orEmpty())
-                    .replace(Regex("""\s*\([^)]*\)\s*$"""), "")
-                    .trim()
-                val title = when {
-                    lang.isNotBlank() -> lang
-                    cleanLabel.isNotBlank() -> {
-                        val normalized = formatLanguageDisplay(cleanLabel)
-                        if (normalized.isNotBlank() && !normalized.equals(cleanLabel, ignoreCase = true)) normalized
-                        else cleanLabel.replaceFirstChar { it.uppercase(Locale.ENGLISH) }
-                    }
-                    else -> "Subtitle $counter"
-                }
+                val title = resolveCleanTrackLanguageName(fmt, "Subtitle $counter")
                 result += PlayerTrackOption(
                     groupIndex = gIdx,
                     trackIndex = tIdx,

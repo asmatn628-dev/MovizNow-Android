@@ -54,6 +54,7 @@ fun PlaybackOptionsModal(
     linkName: String = "",
     linkSize: String = "",
     contentId: String = "",
+    contentKey: String = "",
     posterUrl: String = "",
     isSeries: Boolean = false,
     isZip: Boolean = false,
@@ -590,6 +591,7 @@ fun PlaybackOptionsModal(
                                     title = title,
                                     linkName = linkName,
                                     contentId = contentId,
+                                    contentKey = contentKey,
                                     posterUrl = posterUrl
                                 )
                                 onDownloadStarted?.invoke()
@@ -734,6 +736,7 @@ private fun downloadVideo(
     title: String,
     linkName: String = "",
     contentId: String = "",
+    contentKey: String = "",
     posterUrl: String = ""
 ) {
     try {
@@ -743,7 +746,8 @@ private fun downloadVideo(
             title = title,
             subtitle = resolvedQuality.ifBlank { linkName },
             contentId = contentId,
-            posterUrl = posterUrl
+            posterUrl = posterUrl,
+            contentKey = contentKey
         )
         Toast.makeText(context, "High-speed download started: ${task.title}", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {

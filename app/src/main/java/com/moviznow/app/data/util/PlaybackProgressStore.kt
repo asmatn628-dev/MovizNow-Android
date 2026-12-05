@@ -40,6 +40,9 @@ object PlaybackProgressStore {
     private val _seriesEpisodeRevision = kotlinx.coroutines.flow.MutableStateFlow(0)
     val seriesEpisodeRevision: kotlinx.coroutines.flow.StateFlow<Int> = _seriesEpisodeRevision
 
+    private val _progressRevision = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val progressRevision: kotlinx.coroutines.flow.StateFlow<Int> = _progressRevision
+
     fun movieKey(contentId: String): String =
         "movie_${contentId.trim()}"
 
@@ -51,6 +54,48 @@ object PlaybackProgressStore {
 
     fun fallbackTitleKey(title: String): String =
         "title_${title.trim().lowercase(Locale.ROOT)}"
+
+    fun downloadedKey(
+        explicitContentKey: String = "",
+        contentId: String = "",
+        filePath: String = "",
+        title: String = "",
+        subtitle: String = ""
+    ): String {
+        val cleanExplicit = explicitContentKey.trim()
+        if (cleanExplicit.isNotBlank()) return cleanExplicit
+
+        val cleanContentId = contentId.trim()
+        val combinedText = "$title $subtitle"
+        if (cleanContentId.isNotBlank()) {
+            val epMatch = Regex("""(?i)\bS(\d{1,2})\s*E(\d{1,3})\b""").find(combinedText)
+            if (epMatch != null) {
+                val sNum = epMatch.groupValues[1].toIntOrNull()
+                val eNum = epMatch.groupValues[2].toIntOrNull()
+                if (sNum != null && eNum != null) {
+                    return episodeKey(cleanContentId, sNum, eNum)
+                }
+            }
+            if (combinedText.contains("trailer", ignoreCase = true) || combinedText.contains("sample", ignoreCase = true)) {
+                return "sample_$cleanContentId"
+            }
+            val seasonMatch = Regex("""(?i)\bSeason\s*(\d{1,2})\b""").find(combinedText)
+            if (seasonMatch != null && (combinedText.contains("pack", true) || combinedText.contains("mkv", true))) {
+                val sNum = seasonMatch.groupValues[1].toIntOrNull()
+                if (sNum != null) return seasonPackKey(cleanContentId, sNum)
+            }
+            if (!combinedText.contains("episode", ignoreCase = true) && !combinedText.contains("season", ignoreCase = true)) {
+                return movieKey(cleanContentId)
+            }
+        }
+
+        val cleanPath = filePath.trim()
+        return if (cleanPath.isNotBlank()) {
+            "dl_${cleanPath.lowercase(Locale.ROOT)}"
+        } else {
+            fallbackTitleKey(title)
+        }
+    }
 
     fun saveProgress(
         context: Context,
@@ -72,6 +117,7 @@ object PlaybackProgressStore {
         val storedPos = if (isCompleted) 0L else safePos
         if (storedPos < MIN_RESUME_MS && isCompleted) {
             prefs.edit().remove("$KEY_PREFIX$contentKey").apply()
+            _progressRevision.value += 1
             return
         }
 
@@ -81,6 +127,7 @@ object PlaybackProgressStore {
             put("at", System.currentTimeMillis())
         }
         prefs.edit().putString("$KEY_PREFIX$contentKey", obj.toString()).apply()
+        _progressRevision.value += 1
     }
 
     fun getProgress(context: Context, contentKey: String): SavedPlaybackProgress? {
@@ -106,6 +153,7 @@ object PlaybackProgressStore {
             .edit()
             .remove("$KEY_PREFIX$contentKey")
             .apply()
+        _progressRevision.value += 1
     }
 
 

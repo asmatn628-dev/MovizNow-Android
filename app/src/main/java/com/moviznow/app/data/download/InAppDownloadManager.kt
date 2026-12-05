@@ -89,6 +89,7 @@ data class DownloadPartRange(
 data class DownloadTaskItem(
     val id: String,
     val contentId: String = "",
+    val contentKey: String = "",
     val title: String,
     val subtitle: String = "",
     val posterUrl: String = "",
@@ -864,7 +865,8 @@ class InAppDownloadManager private constructor(private val context: Context) {
         title: String,
         subtitle: String = "",
         contentId: String = "",
-        posterUrl: String = ""
+        posterUrl: String = "",
+        contentKey: String = ""
     ): DownloadTaskItem {
         val cleanUrl = streamUrl.trim()
         val contactNumber = resolveSupportContactNumber()
@@ -896,6 +898,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val newTask = DownloadTaskItem(
             id = taskId,
             contentId = contentId,
+            contentKey = contentKey.trim(),
             title = inAppTitle,
             subtitle = subtitle,
             posterUrl = posterUrl,
