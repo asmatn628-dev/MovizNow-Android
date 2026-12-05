@@ -12,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -933,8 +935,8 @@ private fun CinemaProgressBar(
             .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                androidx.compose.foundation.gestures.awaitEachGesture {
-                    val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     var currentFrac = (down.position.x / latestBarWidthPx.toFloat()).coerceIn(0f, 1f)
                     isDragging = true
