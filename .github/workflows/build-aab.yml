@@ -13,7 +13,7 @@ on:
           - apk
           - aab
       test_version:
-        description: 'Fast test build: disables minification/shrinking/PNG crunching, skips auto version bump to preserve Gradle cache, builds APK only, and skips keystore backup upload'
+        description: 'Fast test build: enables R8 minification & resource shrinking, skips PNG crunching & auto version bump to preserve Gradle cache, builds APK only, and skips keystore backup upload'
         required: false
         type: boolean
         default: false
@@ -197,8 +197,8 @@ jobs:
           )
 
           if [ "$TEST_VERSION" = "true" ]; then
-            echo "Fast Test mode: building debug APK (skips release D8 optimization & ART profile, re-signed with upload keystore)..."
-            gradle :app:assembleDebug "${GRADLE_COMMON_ARGS[@]}"
+            echo "Fast Test mode: building minified release APK (skips PNG crunching & NDK debug symbols, re-signed with upload keystore)..."
+            gradle :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
           else
             case "$EFFECTIVE_TARGET" in
               apk)
@@ -290,11 +290,7 @@ jobs:
 
           if [ "$BUILD_APK" = "true" ]; then
             mkdir -p dist-apk
-            if [ "$TEST_VERSION" = "true" ]; then
-              APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
-            else
-              APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
-            fi
+            APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
             cp "$APK_SOURCE" dist-apk/MovizNow-unsigned.apk
 
             # Strip the temporary debug signature from the APK, re-align, and sign with the exact same Upload Keystore

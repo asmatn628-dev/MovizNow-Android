@@ -55,6 +55,12 @@ android {
         debug {
             if (fastTest) {
                 applicationIdSuffix = "test"
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(
+                    getDefaultProguardFile("proguard-android-optimize.txt"),
+                    "proguard-rules.pro"
+                )
             }
             signingConfig = signingConfigs.getByName("debugConfig")
         }
@@ -62,8 +68,8 @@ android {
             if (fastTest) {
                 applicationIdSuffix = "test"
             }
-            isMinifyEnabled = !fastTest
-            isShrinkResources = !fastTest
+            isMinifyEnabled = true
+            isShrinkResources = true
             isCrunchPngs = !fastTest
             val sdkRoot = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: ""
             val hasNdkInstalled = ! System.getenv("ANDROID_NDK_HOME").isNullOrBlank() ||
