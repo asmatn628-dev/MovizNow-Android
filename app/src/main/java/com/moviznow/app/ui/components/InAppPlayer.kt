@@ -1072,8 +1072,8 @@ private fun InAppPlayerContent(
         isScrubbingProgressBar,
         controlsInteractionTick
     ) {
-        if (controlsVisible && isPlaying && activePopup == PlayerPopupMode.NONE && !isLocked && !isScrubbingProgressBar) {
-            delay(3500L)
+        if (controlsVisible && isPlaying && activePopup == PlayerPopupMode.NONE && !isScrubbingProgressBar) {
+            delay(if (isLocked) 2500L else 3500L)
             controlsVisible = false
         }
     }
@@ -2300,8 +2300,14 @@ private fun InAppPlayerContent(
             },
             onToggleLock = {
                 markControlInteraction()
-                isLocked = !isLocked
-                controlsVisible = !isLocked
+                val nextLocked = !isLocked
+                isLocked = nextLocked
+                if (nextLocked) {
+                    activePopup = PlayerPopupMode.NONE
+                    controlsVisible = false
+                } else {
+                    controlsVisible = true
+                }
             },
             onToggleRotate = {
                 markControlInteraction()
@@ -2386,6 +2392,7 @@ private fun InAppPlayerContent(
 
             PlayerPopupOverlay(
                 mode = activePopup,
+                isLocked = isLocked,
                 currentSpeed = playbackSpeed,
                 qualityOptions = qualityOptionsState,
                 selectedLinkId = currentSelectedLinkId,

@@ -2,11 +2,10 @@ package com.moviznow.app.ui.components.player
 
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -322,6 +321,7 @@ fun extractVideoTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
 @Composable
 fun PlayerPopupOverlay(
     mode: PlayerPopupMode,
+    isLocked: Boolean = false,
     currentSpeed: Float,
     qualityOptions: List<PlayerQualityOption>,
     selectedLinkId: String,
@@ -365,9 +365,9 @@ fun PlayerPopupOverlay(
     }
 
     AnimatedVisibility(
-        visible = mode != PlayerPopupMode.NONE,
+        visible = mode != PlayerPopupMode.NONE && !isLocked,
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(200)),
-        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150))
+        exit = ExitTransition.None
     ) {
         Box(
             modifier = Modifier

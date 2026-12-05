@@ -1,6 +1,7 @@
 package com.moviznow.app.ui.components.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -114,6 +115,7 @@ fun PlayerControlsOverlay(
     onRetry: () -> Unit
 ) {
     val isSlidingGesture = hudType == PlayerHudType.BRIGHTNESS || hudType == PlayerHudType.VOLUME
+    val showActionControls = visible && !isLocked && !isHolding2x && !isSlidingGesture
 
     Box(modifier = Modifier.fillMaxSize()) {
 
@@ -406,11 +408,11 @@ fun PlayerControlsOverlay(
             }
         }
 
-        // 7. Locked Screen Minimal Unlock Button
+        // 7. Locked Screen Minimal Unlock Button (no background scrim/dim layer)
         AnimatedVisibility(
             visible = isLocked && visible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(120)),
+            exit = ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .safeDrawingPadding()
@@ -441,11 +443,11 @@ fun PlayerControlsOverlay(
             }
         }
 
-        // 8. Full Controls Overlay (when unlocked & visible)
+        // 8. Full Controls Overlay (background gradient scrims only show when action buttons are showing, hide immediately, and stay hidden when locked)
         AnimatedVisibility(
-            visible = visible && !isLocked,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
+            visible = showActionControls,
+            enter = fadeIn(tween(140)),
+            exit = ExitTransition.None,
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -580,7 +582,7 @@ fun PlayerControlsOverlay(
                 AnimatedVisibility(
                     visible = errorMessage == null && !isSlidingGesture && !isBuffering && !isSwitchingQuality && !isSwitchingEpisode && !isHolding2x,
                     enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.9f),
-                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f),
+                    exit = ExitTransition.None,
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     Row(
