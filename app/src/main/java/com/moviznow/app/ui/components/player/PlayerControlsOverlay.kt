@@ -771,8 +771,12 @@ fun PlayerControlsOverlay(
                             scrubFraction = frac
                         },
                         onScrubEnd = { frac ->
+                            isScrubbing = false
+                            onScrubbingChanged(false)
                             val target = (frac * safeDuration).toLong().coerceIn(0L, safeDuration)
                             onSeekTo(target)
+                        },
+                        onScrubCancel = {
                             isScrubbing = false
                             onScrubbingChanged(false)
                         }
@@ -902,7 +906,8 @@ private fun CinemaProgressBar(
     enabled: Boolean,
     onScrubStart: (Float) -> Unit,
     onScrubMove: (Float) -> Unit,
-    onScrubEnd: (Float) -> Unit
+    onScrubEnd: (Float) -> Unit,
+    onScrubCancel: () -> Unit = {}
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var barWidthPx by remember { mutableIntStateOf(1) }
@@ -912,6 +917,7 @@ private fun CinemaProgressBar(
     val latestOnScrubStart by rememberUpdatedState(onScrubStart)
     val latestOnScrubMove by rememberUpdatedState(onScrubMove)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+    val latestOnScrubCancel by rememberUpdatedState(onScrubCancel)
 
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 6.5.dp else 4.dp,
@@ -941,24 +947,32 @@ private fun CinemaProgressBar(
                     var currentFrac = (down.position.x / latestBarWidthPx.toFloat()).coerceIn(0f, 1f)
                     isDragging = true
                     latestOnScrubStart(currentFrac)
+                    var completed = false
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
                             change.consume()
-                            break
+                            val updatedFrac = (change.position.x / latestBarWidthPx.toFloat()).coerceIn(0f, 1f)
+                            if (updatedFrac != currentFrac) {
+                                currentFrac = updatedFrac
+                                latestOnScrubMove(currentFrac)
+                            }
                         }
-                        change.consume()
-                        val updatedFrac = (change.position.x / latestBarWidthPx.toFloat()).coerceIn(0f, 1f)
-                        if (updatedFrac != currentFrac) {
-                            currentFrac = updatedFrac
-                            latestOnScrubMove(currentFrac)
+                        isDragging = false
+                        completed = true
+                        latestOnScrubEnd(currentFrac)
+                    } finally {
+                        if (!completed && isDragging) {
+                            isDragging = false
+                            latestOnScrubCancel()
                         }
                     }
-
-                    isDragging = false
-                    latestOnScrubEnd(currentFrac)
                 }
             },
         contentAlignment = Alignment.CenterStart

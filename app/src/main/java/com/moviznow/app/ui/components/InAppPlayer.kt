@@ -273,6 +273,49 @@ private fun readConnectedCastDeviceName(context: Context): String? {
     }.getOrNull()
 }
 
+private fun isPixeldrainStreamUrl(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    return lower.contains("pixeldrain.") ||
+        lower.contains("pixeldra.in") ||
+        lower.contains("pixel.drain")
+}
+
+private fun classifyFallbackServerPriority(cand: CandidateLink): Int {
+    val t = cand.text.lowercase()
+    val u = cand.url.lowercase()
+    return when {
+        t.contains("fslv2") || t.contains("fsl v2") || u.contains("fslv2") || u.contains("hub3") -> 0
+        t.contains("fsl") || u.contains("fsl") || u.contains("r2.cloudflarestorage") || u.contains("r2.dev") -> 1
+        else -> 2
+    }
+}
+
+private fun friendlyFallbackServerLabel(cand: CandidateLink): String {
+    return when (classifyFallbackServerPriority(cand)) {
+        0 -> "FSLv2"
+        1 -> "FSL"
+        else -> cand.text.ifBlank { "Mirror Server" }
+    }
+}
+
+private fun pickBestFallbackServer(
+    candidates: List<CandidateLink>,
+    excludedUrls: Set<String>
+): CandidateLink? {
+    return candidates
+        .filter { cand ->
+            val u = cand.url.trim()
+            u.isNotBlank() &&
+                u !in excludedUrls &&
+                !HubcloudExtractor.isNonStreamableUrl(u) &&
+                !isPixeldrainStreamUrl(u) &&
+                !cand.text.contains("pixeldrain", ignoreCase = true) &&
+                !cand.text.contains("pixelserver", ignoreCase = true)
+        }
+        .sortedBy { classifyFallbackServerPriority(it) }
+        .firstOrNull()
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun InAppPlayer(
@@ -382,14 +425,14 @@ private fun InAppPlayerContent(
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
 
-    // Playback progress & states (pre-seeded from saved watch duration so resume never flashes 0:00)
+    // Playback progress & states (never fabricate currentPositionMs ahead of real player position)
     val initialSavedProgress = remember(initialContentKey) {
         PlaybackProgressStore.getProgress(context, initialContentKey)
     }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
     var currentPositionMs by remember(initialContentKey) {
-        mutableLongStateOf(initialSavedProgress?.positionMs ?: 0L)
+        mutableLongStateOf(0L)
     }
     var durationMs by remember(initialContentKey) {
         mutableLongStateOf(initialSavedProgress?.durationMs ?: 0L)
@@ -397,18 +440,19 @@ private fun InAppPlayerContent(
     var bufferedPositionMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Pending resume & seek guard prevent async MediaController polling from snapping back to 0 during seeks
+    // Pending resume target & verification state for detecting server-side seek/stream failures
     var pendingSeekMs by remember(initialContentKey) {
         mutableLongStateOf(initialSavedProgress?.positionMs ?: 0L)
     }
-    var seekTargetGuardMs by remember(initialContentKey) {
-        val pos = initialSavedProgress?.positionMs ?: 0L
-        mutableLongStateOf(if (pos > 0L) pos else -1L)
+    var failedServerUrls by remember(currentContentKey, currentSelectedLinkId) {
+        mutableStateOf(emptySet<String>())
     }
-    var seekLockUntilMs by remember(initialContentKey) {
-        val pos = initialSavedProgress?.positionMs ?: 0L
-        mutableLongStateOf(if (pos > 0L) System.currentTimeMillis() + 6_000L else 0L)
+    var autoSwitchRecoveryActive by remember(currentContentKey, currentSelectedLinkId) {
+        mutableStateOf(false)
     }
+    var seekVerifyTargetMs by remember(currentContentKey) { mutableLongStateOf(-1L) }
+    var seekVerifyOriginMs by remember(currentContentKey) { mutableLongStateOf(0L) }
+    var seekVerifyRequestedAtMs by remember(currentContentKey) { mutableLongStateOf(0L) }
     var resumedBannerMs by remember(initialContentKey) {
         mutableStateOf(initialSavedProgress?.positionMs?.takeIf { it > 3_000L })
     }
@@ -488,6 +532,137 @@ private fun InAppPlayerContent(
         onDispose {
             activePlayer = null
             MediaController.releaseFuture(controllerFuture)
+        }
+    }
+
+    fun showShortcutFeedback(message: String) {
+        shortcutFeedbackText = message
+        shortcutFeedbackJob?.cancel()
+        shortcutFeedbackJob = scope.launch {
+            delay(1600L)
+            shortcutFeedbackText = null
+        }
+    }
+
+    fun realPlaybackPositionMs(player: Player?): Long {
+        if (player == null || player.playbackState == Player.STATE_IDLE) {
+            return currentPositionMs.coerceAtLeast(0L)
+        }
+        return player.currentPosition.coerceAtLeast(0L)
+    }
+
+    fun switchToStreamPreservingProgress(
+        newUrl: String,
+        newTitle: String? = null,
+        newQualityBadge: String? = null,
+        newLinkId: String? = null,
+        newCandidates: List<CandidateLink>? = null,
+        overrideTargetPositionMs: Long? = null
+    ) {
+        val savedPos = (overrideTargetPositionMs ?: realPlaybackPositionMs(activePlayer)).coerceAtLeast(0L)
+        val savedDur = (activePlayer?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
+        if (savedPos > 0L) {
+            PlaybackProgressStore.saveProgress(context, currentContentKey, savedPos, savedDur)
+            pendingSeekMs = savedPos
+        } else {
+            pendingSeekMs = 0L
+        }
+        seekVerifyTargetMs = -1L
+        if (newTitle != null) currentTitle = newTitle
+        if (newQualityBadge != null) currentQualityBadge = newQualityBadge
+        if (newLinkId != null) currentSelectedLinkId = newLinkId
+        if (newCandidates != null) currentCandidates = newCandidates
+        activePopup = PlayerPopupMode.NONE
+        currentUrl = newUrl
+    }
+
+    fun resolveAvailableCandidates(): List<CandidateLink> {
+        if (currentCandidates.isNotEmpty()) return currentCandidates
+        val activeOpt = qualityOptionsState.firstOrNull { it.id == currentSelectedLinkId }
+            ?: qualityOptionsState.firstOrNull { opt ->
+                opt.candidates.any { it.url == currentUrl } || opt.resolvedUrl == currentUrl
+            }
+        if (activeOpt != null) {
+            if (activeOpt.candidates.isNotEmpty()) return activeOpt.candidates
+            val cached = StreamExtractor.getCachedExtraction(activeOpt.rawUrl)
+            if (cached != null && cached.candidates.isNotEmpty()) return cached.candidates
+        }
+        return emptyList()
+    }
+
+    fun tryAutoSwitchFromPixeldrain(
+        reason: String,
+        desiredPositionMs: Long
+    ): Boolean {
+        val activeUrlTrimmed = currentUrl.trim()
+        val canRecover = isPixeldrainStreamUrl(activeUrlTrimmed) || autoSwitchRecoveryActive
+        if (!canRecover) return false
+
+        val nextExcluded = failedServerUrls + activeUrlTrimmed
+        val fallback = pickBestFallbackServer(
+            candidates = resolveAvailableCandidates(),
+            excludedUrls = nextExcluded
+        ) ?: return false
+
+        failedServerUrls = nextExcluded
+        autoSwitchRecoveryActive = true
+        val serverLabel = friendlyFallbackServerLabel(fallback)
+        val safeDesired = desiredPositionMs.coerceAtLeast(0L)
+
+        seekVerifyTargetMs = -1L
+        errorMessage = null
+        isBuffering = true
+        showShortcutFeedback("$reason • Switching to $serverLabel")
+
+        switchToStreamPreservingProgress(
+            newUrl = fallback.url,
+            overrideTargetPositionMs = safeDesired
+        )
+        return true
+    }
+
+    fun verifyActiveSeekResult(player: Player) {
+        val target = seekVerifyTargetMs
+        if (target < 0L) return
+
+        val actualPos = player.currentPosition.coerceAtLeast(0L)
+        val elapsed = System.currentTimeMillis() - seekVerifyRequestedAtMs
+        val significantJump = abs(target - seekVerifyOriginMs) > 5_000L
+
+        if (player.playbackState == Player.STATE_READY &&
+            !player.isCurrentMediaItemSeekable &&
+            significantJump
+        ) {
+            seekVerifyTargetMs = -1L
+            if (!isScrubbingProgressBar) currentPositionMs = actualPos
+            if (!tryAutoSwitchFromPixeldrain("Pixeldrain cannot seek", target)) {
+                showShortcutFeedback("This server does not support seeking")
+            }
+            return
+        }
+
+        if (player.playbackState == Player.STATE_BUFFERING && elapsed > 8_000L) {
+            if (tryAutoSwitchFromPixeldrain("Pixeldrain stalled", target)) {
+                return
+            }
+        }
+
+        if (player.playbackState == Player.STATE_READY && elapsed >= 600L) {
+            val landedNearTarget = actualPos in (target - 5_000L)..(target + 20_000L)
+            if (landedNearTarget) {
+                if (elapsed >= 1_100L || (player.isPlaying && elapsed >= 900L)) {
+                    seekVerifyTargetMs = -1L
+                    autoSwitchRecoveryActive = false
+                }
+            } else if (significantJump) {
+                seekVerifyTargetMs = -1L
+                if (!isScrubbingProgressBar) currentPositionMs = actualPos
+                if (!tryAutoSwitchFromPixeldrain("Pixeldrain seek failed", target)) {
+                    showShortcutFeedback("Server could not jump to selected time")
+                }
+            } else {
+                seekVerifyTargetMs = -1L
+            }
         }
     }
 
@@ -589,10 +764,11 @@ private fun InAppPlayerContent(
             }
             val resumeMs = savedEpProg?.positionMs ?: 0L
             pendingSeekMs = resumeMs
-            seekTargetGuardMs = if (resumeMs > 0L) resumeMs else -1L
-            seekLockUntilMs = if (resumeMs > 0L) System.currentTimeMillis() + 6_000L else 0L
+            seekVerifyTargetMs = -1L
+            failedServerUrls = emptySet()
+            autoSwitchRecoveryActive = false
             resumedBannerMs = if (!isAutoNext && resumeMs > 3_000L) resumeMs else null
-            currentPositionMs = resumeMs
+            currentPositionMs = 0L
             durationMs = savedEpProg?.durationMs ?: 0L
             bufferedPositionMs = 0L
             isSubtitlesManuallyOff = false
@@ -673,21 +849,38 @@ private fun InAppPlayerContent(
                     errorMessage = null
                     val readyDur = player.duration.coerceAtLeast(0L)
                     if (readyDur > 0L) durationMs = readyDur
+                    val realPos = player.currentPosition.coerceAtLeast(0L)
+                    if (!isScrubbingProgressBar) {
+                        currentPositionMs = realPos
+                    }
                     if (pendingSeekMs > 0L) {
                         val target = if (readyDur > 0L) {
                             pendingSeekMs.coerceIn(0L, (readyDur - 1_000L).coerceAtLeast(0L))
                         } else {
                             pendingSeekMs
                         }
-                        if (abs(player.currentPosition - target) > 2_500L) {
-                            player.seekTo(target)
-                        }
-                        seekTargetGuardMs = target
-                        seekLockUntilMs = System.currentTimeMillis() + 4_500L
-                        currentPositionMs = target
                         pendingSeekMs = 0L
+                        if (target > 5_000L && !player.isCurrentMediaItemSeekable) {
+                            if (!tryAutoSwitchFromPixeldrain("Pixeldrain cannot seek", target)) {
+                                resumedBannerMs = null
+                            }
+                        } else if (abs(realPos - target) > 2_500L) {
+                            seekVerifyTargetMs = target
+                            seekVerifyOriginMs = realPos
+                            seekVerifyRequestedAtMs = System.currentTimeMillis()
+                            player.seekTo(target)
+                            if (!isScrubbingProgressBar) {
+                                currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                            }
+                        } else if (target > 5_000L) {
+                            seekVerifyTargetMs = target
+                            seekVerifyOriginMs = 0L
+                            seekVerifyRequestedAtMs = System.currentTimeMillis()
+                        }
                     }
+                    verifyActiveSeekResult(player)
                 } else if (playbackState == Player.STATE_ENDED) {
+                    seekVerifyTargetMs = -1L
                     val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
                     PlaybackProgressStore.saveProgress(
                         context = context,
@@ -704,14 +897,23 @@ private fun InAppPlayerContent(
                 }
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                val realPos = player.currentPosition.coerceAtLeast(0L)
+                if (!isScrubbingProgressBar) {
+                    currentPositionMs = realPos
+                }
+                verifyActiveSeekResult(player)
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (!playing) {
-                    val rawPos = player.currentPosition.coerceAtLeast(0L)
+                if (!playing && player.playbackState == Player.STATE_READY && seekVerifyTargetMs < 0L) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
-                    val settleGuard = pendingSeekMs > 0L ||
-                        (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
-                    val pos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
                     if (pos > 0L) {
                         PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
                     }
@@ -743,6 +945,16 @@ private fun InAppPlayerContent(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val resumeTarget = when {
+                    seekVerifyTargetMs >= 0L -> seekVerifyTargetMs
+                    pendingSeekMs > 0L -> pendingSeekMs
+                    else -> realPlaybackPositionMs(player)
+                }
+                if (tryAutoSwitchFromPixeldrain("Pixeldrain server error", resumeTarget)) {
+                    return
+                }
+                seekVerifyTargetMs = -1L
+                autoSwitchRecoveryActive = false
                 isBuffering = false
                 errorMessage = error.localizedMessage ?: "Unable to stream from this server."
                 controlsVisible = true
@@ -750,12 +962,9 @@ private fun InAppPlayerContent(
         }
         player.addListener(listener)
         onDispose {
-            val rawPos = player.currentPosition.coerceAtLeast(0L)
+            val finalPos = realPlaybackPositionMs(player)
             val finalDur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
-            val settleGuard = pendingSeekMs > 0L ||
-                (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
-            val finalPos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
-            if (finalPos > 0L) {
+            if (finalPos > 0L && player.playbackState != Player.STATE_IDLE) {
                 PlaybackProgressStore.saveProgress(context, latestContentKey, finalPos, finalDur)
             }
             player.removeListener(listener)
@@ -785,7 +994,7 @@ private fun InAppPlayerContent(
             durationMs = player.duration.coerceAtLeast(0L)
             currentPositionMs = player.currentPosition.coerceAtLeast(0L)
             pendingSeekMs = 0L
-            seekTargetGuardMs = -1L
+            seekVerifyTargetMs = -1L
             return@LaunchedEffect
         }
 
@@ -806,6 +1015,7 @@ private fun InAppPlayerContent(
 
         errorMessage = null
         isBuffering = true
+        seekVerifyTargetMs = -1L
         val resolvedPoster = session?.content?.posterUrl?.takeIf { it.isNotBlank() } ?: session?.posterUrl
         val mediaItem = buildCastFriendlyMediaItem(
             url = currentUrl,
@@ -814,10 +1024,10 @@ private fun InAppPlayerContent(
             posterUrl = resolvedPoster
         )
         val startPosMs = pendingSeekMs.coerceAtLeast(0L)
-        if (startPosMs > 0L) {
-            seekTargetGuardMs = startPosMs
-            seekLockUntilMs = System.currentTimeMillis() + 6_000L
-            currentPositionMs = startPosMs
+        if (startPosMs > 5_000L) {
+            seekVerifyTargetMs = startPosMs
+            seekVerifyOriginMs = 0L
+            seekVerifyRequestedAtMs = System.currentTimeMillis()
         }
         player.setMediaItem(mediaItem, startPosMs)
         player.setPlaybackSpeed(if (isHolding2x) 2.0f else playbackSpeed)
@@ -825,12 +1035,11 @@ private fun InAppPlayerContent(
         player.playWhenReady = true
     }
 
-    // Periodically update UI progress and persist watch duration against latestContentKey
+    // Periodically sync real player progress and persist watch duration against latestContentKey
     LaunchedEffect(activePlayer) {
         val player = activePlayer ?: return@LaunchedEffect
         var tick = 0
         while (isActive) {
-            val now = System.currentTimeMillis()
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(0L)
             val buf = player.bufferedPosition.coerceAtLeast(0L)
@@ -838,20 +1047,19 @@ private fun InAppPlayerContent(
             bufferedPositionMs = buf
             isPlaying = player.isPlaying
 
-            val reachedTarget = seekTargetGuardMs >= 0L && abs(pos - seekTargetGuardMs) <= 2_500L
-            if (reachedTarget) {
-                seekTargetGuardMs = -1L
-            }
-            val isSeekSettling = seekTargetGuardMs >= 0L && now < seekLockUntilMs && !reachedTarget
-
-            if (!isScrubbingProgressBar && pendingSeekMs <= 0L && !isSeekSettling) {
+            if (!isScrubbingProgressBar && player.playbackState != Player.STATE_IDLE) {
                 currentPositionMs = pos
+            }
+
+            verifyActiveSeekResult(player)
+
+            if (!isScrubbingProgressBar && seekVerifyTargetMs < 0L && pendingSeekMs <= 0L) {
                 tick++
-                if (tick % 3 == 0 && pos > 0L && player.playbackState == Player.STATE_READY) {
+                if (tick % 6 == 0 && pos > 0L && player.playbackState == Player.STATE_READY) {
                     PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
                 }
             }
-            delay(500L)
+            delay(250L)
         }
     }
 
@@ -928,27 +1136,44 @@ private fun InAppPlayerContent(
     }
 
     fun performSeekTo(targetMs: Long, saveProgressNow: Boolean = true) {
-        val player = activePlayer
-        val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
+        val player = activePlayer ?: return
+        val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
         val safeTarget = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
-        currentPositionMs = safeTarget
-        seekTargetGuardMs = safeTarget
-        seekLockUntilMs = System.currentTimeMillis() + 4_500L
+        val realPosBefore = player.currentPosition.coerceAtLeast(0L)
         pendingSeekMs = 0L
-        player?.seekTo(safeTarget)
-        if (saveProgressNow && safeTarget > 0L) {
-            PlaybackProgressStore.saveProgress(context, latestContentKey, safeTarget, dur)
+
+        if (player.playbackState == Player.STATE_READY &&
+            !player.isCurrentMediaItemSeekable &&
+            abs(safeTarget - realPosBefore) > 2_500L
+        ) {
+            currentPositionMs = realPosBefore
+            if (!tryAutoSwitchFromPixeldrain("Pixeldrain cannot seek", safeTarget)) {
+                showShortcutFeedback("This server does not support seeking")
+            }
+            return
+        }
+
+        if (abs(safeTarget - realPosBefore) > 5_000L) {
+            seekVerifyTargetMs = safeTarget
+            seekVerifyOriginMs = realPosBefore
+            seekVerifyRequestedAtMs = System.currentTimeMillis()
+        } else {
+            seekVerifyTargetMs = -1L
+        }
+
+        player.seekTo(safeTarget)
+        val updatedPos = player.currentPosition.coerceAtLeast(0L)
+        currentPositionMs = updatedPos
+        if (saveProgressNow && updatedPos > 0L && player.playbackState == Player.STATE_READY && seekVerifyTargetMs < 0L) {
+            PlaybackProgressStore.saveProgress(context, latestContentKey, updatedPos, dur)
         }
     }
 
     fun closePlayer() {
         val player = activePlayer
-        val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
+        val pos = realPlaybackPositionMs(player)
         val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
-        val settleGuard = pendingSeekMs > 0L ||
-            (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
-        val pos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
-        if (pos > 0L) {
+        if (pos > 0L && player?.playbackState != Player.STATE_IDLE) {
             PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
         }
         if (player != null && player.deviceInfo.playbackType != DeviceInfo.PLAYBACK_TYPE_REMOTE) {
@@ -1048,12 +1273,9 @@ private fun InAppPlayerContent(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 val player = activePlayer ?: return@LifecycleEventObserver
-                val rawPos = player.currentPosition.coerceAtLeast(0L)
+                val pos = realPlaybackPositionMs(player)
                 val dur = player.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
-                val settleGuard = pendingSeekMs > 0L ||
-                    (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
-                val pos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
-                if (pos > 0L) {
+                if (pos > 0L && player.playbackState != Player.STATE_IDLE) {
                     PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
                 }
                 if (player.deviceInfo.playbackType != DeviceInfo.PLAYBACK_TYPE_REMOTE) {
@@ -1077,11 +1299,11 @@ private fun InAppPlayerContent(
                         player.pause()
                     }
                     PIP_CONTROL_REWIND -> {
-                        val cur = maxOf(player.currentPosition.coerceAtLeast(0L), if (seekTargetGuardMs >= 0L) currentPositionMs else 0L)
+                        val cur = player.currentPosition.coerceAtLeast(0L)
                         performSeekTo((cur - 10_000L).coerceAtLeast(0L))
                     }
                     PIP_CONTROL_FORWARD -> {
-                        val cur = maxOf(player.currentPosition.coerceAtLeast(0L), if (seekTargetGuardMs >= 0L) currentPositionMs else 0L)
+                        val cur = player.currentPosition.coerceAtLeast(0L)
                         val dur = player.duration.coerceAtLeast(durationMs)
                         val target = if (dur > 0L) (cur + 10_000L).coerceIn(0L, dur) else cur + 10_000L
                         performSeekTo(target)
@@ -1142,32 +1364,6 @@ private fun InAppPlayerContent(
         }
     }
 
-    fun switchToStreamPreservingProgress(
-        newUrl: String,
-        newTitle: String? = null,
-        newQualityBadge: String? = null,
-        newLinkId: String? = null,
-        newCandidates: List<CandidateLink>? = null
-    ) {
-        val rawPos = (activePlayer?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
-        val settleGuard = pendingSeekMs > 0L ||
-            (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs && abs(rawPos - seekTargetGuardMs) > 2_500L)
-        val savedPos = if (settleGuard) maxOf(rawPos, currentPositionMs) else rawPos
-        val savedDur = (activePlayer?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
-        if (savedPos > 0L) {
-            PlaybackProgressStore.saveProgress(context, currentContentKey, savedPos, savedDur)
-            pendingSeekMs = savedPos
-            seekTargetGuardMs = savedPos
-            seekLockUntilMs = System.currentTimeMillis() + 6_000L
-        }
-        if (newTitle != null) currentTitle = newTitle
-        if (newQualityBadge != null) currentQualityBadge = newQualityBadge
-        if (newLinkId != null) currentSelectedLinkId = newLinkId
-        if (newCandidates != null) currentCandidates = newCandidates
-        activePopup = PlayerPopupMode.NONE
-        currentUrl = newUrl
-    }
-
     fun handleSelectQualityOption(option: PlayerQualityOption) {
         val matchingContent = session?.content
         if (matchingContent != null) {
@@ -1210,6 +1406,8 @@ private fun InAppPlayerContent(
             it.isNotBlank() && !HubcloudExtractor.isNonStreamableUrl(it)
         }
         if (readyUrl != null) {
+            failedServerUrls = emptySet()
+            autoSwitchRecoveryActive = false
             switchToStreamPreservingProgress(
                 newUrl = readyUrl,
                 newTitle = updatedTitle,
@@ -1227,26 +1425,26 @@ private fun InAppPlayerContent(
             val extracted = withContext(Dispatchers.IO) {
                 StreamExtractor.extractStream(option.rawUrl)
             }
-            val validCandidates = extracted.candidates.filterNot {
-                HubcloudExtractor.isNonStreamableUrl(it.url)
-            }
-            val chosenUrl = validCandidates.firstOrNull()?.url
+            val sortedCandidates = StreamExtractor.sortStreamCandidates(extracted.candidates)
+            val chosenUrl = sortedCandidates.firstOrNull()?.url
                 ?: extracted.directUrl?.takeIf { !HubcloudExtractor.isNonStreamableUrl(it) }
                 ?: option.rawUrl
 
             // Update cached option in list so switching back later is instant
             qualityOptionsState = qualityOptionsState.map {
                 if (it.id == option.id) {
-                    it.copy(resolvedUrl = chosenUrl, candidates = validCandidates)
+                    it.copy(resolvedUrl = chosenUrl, candidates = sortedCandidates)
                 } else it
             }
             isSwitchingQuality = false
+            failedServerUrls = emptySet()
+            autoSwitchRecoveryActive = false
             switchToStreamPreservingProgress(
                 newUrl = chosenUrl,
                 newTitle = updatedTitle,
                 newQualityBadge = option.qualityName,
                 newLinkId = option.id,
-                newCandidates = validCandidates
+                newCandidates = sortedCandidates
             )
         }
     }
@@ -1272,24 +1470,10 @@ private fun InAppPlayerContent(
         controlsInteractionTick++
     }
 
-    fun showShortcutFeedback(message: String) {
-        shortcutFeedbackText = message
-        shortcutFeedbackJob?.cancel()
-        shortcutFeedbackJob = scope.launch {
-            delay(1250L)
-            shortcutFeedbackText = null
-        }
-    }
-
     fun triggerSeekByWithHud(deltaSec: Int) {
-        val player = activePlayer
-        val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
-        val cur = if (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs) {
-            maxOf(rawPos, currentPositionMs)
-        } else {
-            rawPos
-        }
-        val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs)
+        val player = activePlayer ?: return
+        val cur = player.currentPosition.coerceAtLeast(0L)
+        val dur = player.duration.coerceAtLeast(durationMs)
         val target = if (dur > 0L) {
             (cur + deltaSec * 1000L).coerceIn(0L, dur)
         } else {
@@ -1913,12 +2097,7 @@ private fun InAppPlayerContent(
                             lastTapTimeMs = now
                             val stepSec = if (zone < 0) -10 else 10
                             val player = activePlayer
-                            val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
-                            val cur = if (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs) {
-                                maxOf(rawPos, currentPositionMs)
-                            } else {
-                                rawPos
-                            }
+                            val cur = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
                             val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs)
                             val target = if (dur > 0L) (cur + stepSec * 1000L).coerceIn(0L, dur) else (cur + stepSec * 1000L).coerceAtLeast(0L)
                             performSeekTo(target)
@@ -2114,12 +2293,7 @@ private fun InAppPlayerContent(
             onSeekBy = { deltaMs ->
                 markControlInteraction()
                 val player = activePlayer
-                val rawPos = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
-                val cur = if (seekTargetGuardMs >= 0L && System.currentTimeMillis() < seekLockUntilMs) {
-                    maxOf(rawPos, currentPositionMs)
-                } else {
-                    rawPos
-                }
+                val cur = (player?.currentPosition ?: currentPositionMs).coerceAtLeast(0L)
                 val target = if (durationMs > 0L) (cur + deltaMs).coerceIn(0L, durationMs)
                 else (cur + deltaMs).coerceAtLeast(0L)
                 performSeekTo(target)
@@ -2197,9 +2371,11 @@ private fun InAppPlayerContent(
                     posterUrl = resolvedPoster
                 )
                 val resumePos = currentPositionMs.coerceAtLeast(0L)
-                if (resumePos > 0L) {
-                    seekTargetGuardMs = resumePos
-                    seekLockUntilMs = System.currentTimeMillis() + 6_000L
+                pendingSeekMs = resumePos
+                if (resumePos > 5_000L) {
+                    seekVerifyTargetMs = resumePos
+                    seekVerifyOriginMs = 0L
+                    seekVerifyRequestedAtMs = System.currentTimeMillis()
                 }
                 player.setMediaItem(item, resumePos)
                 player.prepare()
@@ -2233,6 +2409,8 @@ private fun InAppPlayerContent(
                 },
                 onSelectQualityOption = { opt -> handleSelectQualityOption(opt) },
                 onSelectCandidate = { cand ->
+                    failedServerUrls = emptySet()
+                    autoSwitchRecoveryActive = false
                     switchToStreamPreservingProgress(newUrl = cand.url)
                 },
                 onSelectVideoTrackAuto = {
