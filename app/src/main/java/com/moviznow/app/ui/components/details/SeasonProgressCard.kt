@@ -1752,7 +1752,7 @@ fun StreamLinkActionCard(
                     )
                 }
 
-                if (sizeDisplay.isNotEmpty()) {
+                if (sizeDisplay.isNotEmpty() && isHubcloud) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -1769,6 +1769,25 @@ fun StreamLinkActionCard(
                             softWrap = false
                         )
                     }
+                }
+            }
+
+            if (sizeDisplay.isNotEmpty() && !isHubcloud) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = sizeDisplay,
+                        color = Color(0xFF10B981),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
