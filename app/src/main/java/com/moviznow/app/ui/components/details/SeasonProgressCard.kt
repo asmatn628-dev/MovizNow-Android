@@ -1728,15 +1728,10 @@ fun StreamLinkActionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Left: Title Pill + Size Badge on the same single line
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
+            // Left: Title Pill (uses remaining space cleanly without cutting off right-side badges)
+            Box(modifier = Modifier.weight(1f)) {
                 Box(
                     modifier = Modifier
-                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(6.dp))
                         .background(surfaceColor)
                         .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
@@ -1751,28 +1746,9 @@ fun StreamLinkActionCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                if (sizeDisplay.isNotEmpty() && isHubcloud) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = sizeDisplay,
-                            color = Color(0xFF10B981),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
             }
 
-            if (sizeDisplay.isNotEmpty() && !isHubcloud) {
+            if (sizeDisplay.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -1846,7 +1822,7 @@ fun StreamLinkActionCard(
                         modifier = Modifier.size(16.dp)
                     )
                 }
-            } else if (isLocked) {
+            } else if (isLocked && !isHubcloud) {
                 Box(
                     modifier = Modifier
                         .size(30.dp)
