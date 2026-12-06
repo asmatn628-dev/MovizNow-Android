@@ -1748,26 +1748,7 @@ fun StreamLinkActionCard(
                 }
             }
 
-            if (sizeDisplay.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = sizeDisplay,
-                        color = Color(0xFF10B981),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            // Right: Single Unified Play & Download (or Download) Pill (hidden on low space / portrait screens)
+            // Play & Download (or Download) Pill / Loading Spinner / Lock on the left side of Size
             if (showActionButton) {
                 Box(
                     modifier = Modifier
@@ -1836,6 +1817,25 @@ fun StreamLinkActionCard(
                         contentDescription = "Locked",
                         tint = Color(0xFFEF4444),
                         modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            if (sizeDisplay.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = sizeDisplay,
+                        color = Color(0xFF10B981),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
