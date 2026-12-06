@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.data.download.DownloadStatus
 import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.model.CandidateLink
@@ -44,6 +45,7 @@ import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.TelegramBlue
 import kotlinx.coroutines.delay
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +58,7 @@ fun PlaybackOptionsModal(
     contentId: String = "",
     contentKey: String = "",
     posterUrl: String = "",
+    sourceUrl: String = "",
     isSeries: Boolean = false,
     isZip: Boolean = false,
     isMkv: Boolean = false,
@@ -121,6 +124,20 @@ fun PlaybackOptionsModal(
 
     var selectedUrl by remember(streamUrl, sortedCandidates) {
         mutableStateOf(sortedCandidates.firstOrNull()?.url ?: streamUrl)
+    }
+    val downloadTasks by InAppDownloadManager.getInstance(context).tasks.collectAsState()
+    val existingCompletedZipTask = remember(isZip, downloadTasks, contentKey, sourceUrl, selectedUrl) {
+        if (!isZip) null
+        else downloadTasks.firstOrNull { task ->
+            task.status == DownloadStatus.COMPLETED &&
+                task.isZip &&
+                File(task.filePath).exists() &&
+                (
+                    (contentKey.isNotBlank() && task.contentKey == contentKey) ||
+                        (sourceUrl.isNotBlank() && task.sourceUrl == sourceUrl) ||
+                        task.streamUrl == selectedUrl
+                    )
+        }
     }
     var copied by remember { mutableStateOf(false) }
     var reportedLocal by remember(isLinkReported) { mutableStateOf(isLinkReported) }
@@ -450,7 +467,45 @@ fun PlaybackOptionsModal(
                     }
                 }
 
-                if (!isZip) {
+                if (isZip && existingCompletedZipTask != null && onDownloadStarted != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(primaryBtnHeight)
+                            .focusRequester(primaryActionFocusRequester)
+                            .tvFocusTarget(
+                                label = "Open Downloaded Zip Episodes",
+                                category = "BUTTON",
+                                shape = RoundedCornerShape(12.dp),
+                                scaleOnFocus = 1.03f
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Emerald500)
+                            .clickable {
+                                onDismiss()
+                                onDownloadStarted()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.FolderZip,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Open Downloaded Zip (View Episodes)",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = if (isLandscape) 12.5.sp else 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else if (!isZip) {
                     if (isLandscape) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -574,7 +629,11 @@ fun PlaybackOptionsModal(
                     Box(
                         modifier = btnModifier
                             .height(if (isLandscape) primaryBtnHeight else 48.dp)
-                            .then(if (isZip) Modifier.focusRequester(primaryActionFocusRequester) else Modifier)
+                            .then(
+                                if (isZip && (existingCompletedZipTask == null || onDownloadStarted == null)) {
+                                    Modifier.focusRequester(primaryActionFocusRequester)
+                                } else Modifier
+                            )
                             .tvFocusTarget(
                                 label = if (isZip) "Download Zip" else "Download",
                                 category = "BUTTON",
@@ -584,6 +643,9 @@ fun PlaybackOptionsModal(
                             .clip(RoundedCornerShape(12.dp))
                             .background(downloadGradient)
                             .clickable {
+                                val fallbackList = sortedCandidates
+                                    .map { it.url }
+                                    .filter { it.isNotBlank() && it != selectedUrl }
                                 onDismiss()
                                 downloadVideo(
                                     context = context,
@@ -592,7 +654,10 @@ fun PlaybackOptionsModal(
                                     linkName = linkName,
                                     contentId = contentId,
                                     contentKey = contentKey,
-                                    posterUrl = posterUrl
+                                    posterUrl = posterUrl,
+                                    sourceUrl = sourceUrl,
+                                    fallbackUrls = fallbackList,
+                                    isZip = isZip
                                 )
                                 onDownloadStarted?.invoke()
                             },
@@ -737,7 +802,10 @@ private fun downloadVideo(
     linkName: String = "",
     contentId: String = "",
     contentKey: String = "",
-    posterUrl: String = ""
+    posterUrl: String = "",
+    sourceUrl: String = "",
+    fallbackUrls: List<String> = emptyList(),
+    isZip: Boolean = false
 ) {
     try {
         val resolvedQuality = ContentFormatters.resolvePlaybackQuality(linkName)
@@ -747,7 +815,10 @@ private fun downloadVideo(
             subtitle = resolvedQuality.ifBlank { linkName },
             contentId = contentId,
             posterUrl = posterUrl,
-            contentKey = contentKey
+            contentKey = contentKey,
+            sourceUrl = sourceUrl,
+            fallbackUrls = fallbackUrls,
+            isZip = isZip
         )
         Toast.makeText(context, "High-speed download started: ${task.title}", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {
@@ -755,7 +826,8 @@ private fun downloadVideo(
             val fileName = ContentFormatters.buildDownloadFileName(
                 displayTitle = title,
                 streamUrl = streamUrl,
-                linkName = linkName
+                linkName = linkName,
+                forceZip = isZip
             )
             val notificationTitle = ContentFormatters.formatInAppDownloadNotificationTitle(
                 rawTitle = title,

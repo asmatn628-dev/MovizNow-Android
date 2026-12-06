@@ -43,8 +43,10 @@ import com.moviznow.app.data.download.DownloadTaskItem
 import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
+import com.moviznow.app.data.util.ZipPackManager
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.ZipViewerModal
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
@@ -65,12 +67,16 @@ fun DownloadsScreen(
     val threadsPerTask by downloadManager.threadsPerTask.collectAsState()
     val maxConcurrentTasks by downloadManager.maxConcurrentTasks.collectAsState()
 
-    var selectedFilter by remember { mutableStateOf("all") } // all, videos, images, active, completed
+    var selectedFilter by remember { mutableStateOf("all") } // all, videos, zips, images, active, completed
     var showSettingsSheet by remember { mutableStateOf(false) }
     var taskPendingDelete by remember { mutableStateOf<DownloadTaskItem?>(null) }
     var previewImageTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
+    var activeZipTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
 
     val videoTasksCount = remember(tasks) { tasks.count { !it.isImage } }
+    val zipTasksCount = remember(tasks) {
+        tasks.count { !it.isImage && isTaskZipArchive(it) }
+    }
     val imageTasksCount = remember(tasks) { tasks.count { it.isImage } }
 
     val activeTasksCount = remember(tasks) {
@@ -91,6 +97,7 @@ fun DownloadsScreen(
     val filteredTasks = remember(tasks, selectedFilter) {
         when (selectedFilter) {
             "videos" -> tasks.filter { !it.isImage }
+            "zips" -> tasks.filter { !it.isImage && isTaskZipArchive(it) }
             "images" -> tasks.filter { it.isImage }
             "active" -> tasks.filter { it.status != DownloadStatus.COMPLETED }
             "completed" -> tasks.filter { it.status == DownloadStatus.COMPLETED }
@@ -241,6 +248,7 @@ fun DownloadsScreen(
                             listOf(
                                 "all" to "All (${tasks.size})",
                                 "videos" to "Videos ($videoTasksCount)",
+                                "zips" to "ZIP Packs ($zipTasksCount)",
                                 "images" to "Images ($imageTasksCount)",
                                 "active" to "Active ($activeTasksCount)",
                                 "completed" to "Done ($completedTasksCount)"
@@ -441,6 +449,7 @@ fun DownloadsScreen(
                         Text(
                             text = when (selectedFilter) {
                                 "videos" -> "No Video Downloads Yet"
+                                "zips" -> "No Downloaded ZIP Packs Yet"
                                 "images" -> "No Downloaded Images Yet"
                                 "active" -> "No Active Downloads"
                                 "completed" -> "No Completed Downloads Yet"
@@ -499,7 +508,7 @@ fun DownloadsScreen(
             }
         } else {
             if (filteredVideoTasks.isNotEmpty()) {
-                if (selectedFilter != "videos") {
+                if (selectedFilter != "videos" && selectedFilter != "zips") {
                     item(key = "videos_section_header") {
                         DownloadSectionHeader(
                             title = "Videos & Packs",
@@ -535,6 +544,14 @@ fun DownloadsScreen(
                                 onPlayDownloadedFile(file.absolutePath, formattedTitle, resolvedKey, task.posterUrl)
                             } else {
                                 Toast.makeText(context, "Downloaded file not found on disk", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onOpenZip = {
+                            val file = File(task.filePath)
+                            if (file.exists()) {
+                                activeZipTask = task
+                            } else {
+                                Toast.makeText(context, "Downloaded ZIP file not found on disk", Toast.LENGTH_SHORT).show()
                             }
                         },
                         onViewImage = { previewImageTask = task },
@@ -597,6 +614,16 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+
+    // In-App ZIP Pack Episodes & Seasons Viewer Modal
+    val currentZipTask = activeZipTask
+    if (currentZipTask != null) {
+        ZipViewerModal(
+            task = currentZipTask,
+            onDismiss = { activeZipTask = null },
+            onPlayEpisode = onPlayDownloadedFile
+        )
     }
 
     // Full-Screen Image Preview Dialog for Downloaded Posters & Gallery Images
@@ -1087,6 +1114,7 @@ private fun DownloadTaskCard(
     onResume: () -> Unit,
     onRetry: () -> Unit,
     onPlayInApp: () -> Unit,
+    onOpenZip: (() -> Unit)? = null,
     onViewImage: () -> Unit,
     onOpenExternal: () -> Unit,
     onShareFile: () -> Unit,
@@ -1098,6 +1126,9 @@ private fun DownloadTaskCard(
     val isPaused = task.status == DownloadStatus.PAUSED
     val isCompleted = task.status == DownloadStatus.COMPLETED
     val isFailed = task.status == DownloadStatus.FAILED
+    val isZipArchive = remember(task.id, task.isZip, task.filePath, task.status) {
+        !task.isImage && isTaskZipArchive(task)
+    }
     val cardContext = LocalContext.current
     val progressRev by PlaybackProgressStore.progressRevision.collectAsState()
     val savedResumeProgress = remember(task.id, task.contentKey, task.contentId, task.filePath, task.status, progressRev) {
@@ -1174,6 +1205,7 @@ private fun DownloadTaskCard(
                             .then(
                                 when {
                                     task.isImage && isCompleted -> Modifier.clickable { onViewImage() }
+                                    isZipArchive && isCompleted && onOpenZip != null -> Modifier.clickable { onOpenZip() }
                                     onOpenContent != null -> Modifier.clickable { onOpenContent() }
                                     else -> Modifier
                                 }
@@ -1186,13 +1218,18 @@ private fun DownloadTaskCard(
                             .height(70.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(statusColor.copy(alpha = 0.14f))
-                            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .then(
+                                if (isZipArchive && isCompleted && onOpenZip != null) {
+                                    Modifier.clickable { onOpenZip() }
+                                } else Modifier
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = when {
                                 task.isImage -> Icons.Default.Image
-                                task.fileName.endsWith(".zip", true) -> Icons.Default.FolderZip
+                                isZipArchive -> Icons.Default.FolderZip
                                 else -> Icons.Default.Movie
                             },
                             contentDescription = null,
@@ -1227,6 +1264,20 @@ private fun DownloadTaskCard(
                                     color = statusColor,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
+                            }
+                            if (isZipArchive) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Color(0xFF8B5CF6).copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = "ZIP PACK",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFFA78BFA),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                             if (task.subtitle.isNotBlank()) {
                                 Surface(
@@ -1430,7 +1481,6 @@ private fun DownloadTaskCard(
                         }
                     }
                     isCompleted -> {
-                        val isZipFile = task.fileName.endsWith(".zip", ignoreCase = true)
                         if (task.isImage) {
                             Button(
                                 onClick = onViewImage,
@@ -1454,7 +1504,36 @@ private fun DownloadTaskCard(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("View Image", fontSize = 12.sp, fontWeight = FontWeight.Black)
                             }
-                        } else if (!isZipFile) {
+                        } else if (isZipArchive && onOpenZip != null) {
+                            Button(
+                                onClick = onOpenZip,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Emerald500,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("open_zip_downloaded_${task.id}")
+                                    .tvFocusTarget(
+                                        label = "View Episodes in ${task.title}",
+                                        category = "DOWNLOAD",
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                            ) {
+                                Icon(Icons.Default.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "View Episodes",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        } else if (!isZipArchive) {
                             Button(
                                 onClick = onPlayInApp,
                                 colors = ButtonDefaults.buttonColors(
@@ -1507,7 +1586,7 @@ private fun DownloadTaskCard(
                             Text(
                                 text = when {
                                     task.isImage -> "Open With"
-                                    isZipFile -> "Open Zip"
+                                    isZipArchive -> "Open With"
                                     else -> "External Player"
                                 },
                                 fontSize = 11.5.sp,
@@ -1555,6 +1634,7 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
         return
     }
     try {
+        val isZip = isTaskZipArchive(task)
         val originalFileName = if (task.isImage) {
             task.fileName.ifBlank {
                 com.moviznow.app.data.util.ContentFormatters.buildImageDownloadFileName(
@@ -1567,7 +1647,8 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
             com.moviznow.app.data.util.ContentFormatters.buildDownloadFileName(
                 displayTitle = task.fileName.ifBlank { task.title },
                 streamUrl = task.streamUrl,
-                linkName = task.subtitle
+                linkName = task.subtitle,
+                forceZip = isZip
             )
         }
         var file = File(task.filePath)
@@ -1592,8 +1673,12 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
             return
         }
 
-        val mimeType = task.mimeType.ifBlank {
-            com.moviznow.app.data.util.ContentFormatters.resolveDownloadMimeType(originalFileName)
+        val mimeType = if (isZip) {
+            "application/zip"
+        } else {
+            task.mimeType.ifBlank {
+                com.moviznow.app.data.util.ContentFormatters.resolveDownloadMimeType(originalFileName)
+            }
         }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
@@ -1613,6 +1698,15 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
     }
 }
 
+private fun isTaskZipArchive(task: DownloadTaskItem): Boolean {
+    if (task.isZip) return true
+    if (task.status == DownloadStatus.COMPLETED && task.filePath.isNotBlank()) {
+        val file = File(task.filePath)
+        if (ZipPackManager.isZipFile(file)) return true
+    }
+    return false
+}
+
 private fun openDownloadedFileExternally(context: Context, task: DownloadTaskItem) {
     try {
         val file = File(task.filePath)
@@ -1629,9 +1723,15 @@ private fun openDownloadedFileExternally(context: Context, task: DownloadTaskIte
             return
         }
 
-        val fallbackMime = if (task.isImage) "image/*" else "video/*"
+        val isZip = isTaskZipArchive(task)
+        val fallbackMime = when {
+            task.isImage -> "image/*"
+            isZip -> "application/zip"
+            else -> "video/*"
+        }
+        val resolvedMime = if (isZip) "application/zip" else task.mimeType.ifBlank { fallbackMime }
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, task.mimeType.ifBlank { fallbackMime })
+            setDataAndType(uri, resolvedMime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(intent, "Open with...").apply {

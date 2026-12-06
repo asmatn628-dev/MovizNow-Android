@@ -284,6 +284,7 @@ fun MovieDetailsScreen(
     var showPlaybackModal by remember { mutableStateOf(false) }
     var activePlaybackTitle by remember { mutableStateOf("") }
     var activePlaybackUrl by remember { mutableStateOf("") }
+    var activePlaybackSourceUrl by remember { mutableStateOf("") }
     var activePlaybackLinkName by remember { mutableStateOf("") }
     var activePlaybackLinkSize by remember { mutableStateOf("") }
     var activeCandidates by remember { mutableStateOf<List<CandidateLink>>(emptyList()) }
@@ -584,6 +585,7 @@ fun MovieDetailsScreen(
             activePlaybackLinkName = resolvedQuality
             activePlaybackLinkSize = sizeDisplay
             activePlaybackUrl = result.directUrl ?: rawUrl
+            activePlaybackSourceUrl = rawUrl
             activeCandidates = result.candidates
             activePlaybackContentKey = contentKey
             activePlaybackLinkId = stableLinkId
@@ -1893,6 +1895,7 @@ fun MovieDetailsScreen(
                 contentId = currentContent.id,
                 contentKey = activePlaybackContentKey,
                 posterUrl = currentContent.posterUrl,
+                sourceUrl = activePlaybackSourceUrl,
                 isSeries = currentContent.type.equals("series", ignoreCase = true),
                 isZip = activePlaybackIsZip,
                 isMkv = activePlaybackIsMkv,

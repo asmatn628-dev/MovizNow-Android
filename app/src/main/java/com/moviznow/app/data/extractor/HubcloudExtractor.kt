@@ -4,8 +4,11 @@ import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.model.ExtractionResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -107,13 +110,25 @@ object HubcloudExtractor {
             // Fall back to direct live redirect probing
         }
 
-        // 2. Direct live redirect probe across HubCloud seeds
+        // 2. Direct live redirect probe across HubCloud seeds (HEAD, then GET fallback for servers rejecting HEAD)
         val candidates = (listOf(activeHubcloudDomain) + HUBCLOUD_PROBE_SEEDS).distinct()
         for (seed in candidates) {
             try {
-                val reqBuilder = Request.Builder().url(seed).head()
-                BROWSER_HEADERS.forEach { (k, v) -> reqBuilder.header(k, v) }
-                probeClient.newCall(reqBuilder.build()).execute().use { res ->
+                val headReq = Request.Builder().url(seed).head()
+                BROWSER_HEADERS.forEach { (k, v) -> headReq.header(k, v) }
+                probeClient.newCall(headReq.build()).execute().use { res ->
+                    val finalHost = res.request.url.host
+                    if (res.code in 200..399 && isHubcloudHost(finalHost)) {
+                        return updateActiveHubcloudDomain("${res.request.url.scheme}://$finalHost")
+                    }
+                }
+            } catch (_: Exception) {
+                // Try GET fallback below
+            }
+            try {
+                val getReq = Request.Builder().url(seed).get()
+                BROWSER_HEADERS.forEach { (k, v) -> getReq.header(k, v) }
+                probeClient.newCall(getReq.build()).execute().use { res ->
                     val finalHost = res.request.url.host
                     if (res.code in 200..399 && isHubcloudHost(finalHost)) {
                         return updateActiveHubcloudDomain("${res.request.url.scheme}://$finalHost")
@@ -180,22 +195,66 @@ object HubcloudExtractor {
         return nonStreamablePatterns.any { lower.contains(it) }
     }
 
+    fun cleanHref(raw: String): String {
+        return raw.trim()
+            .replace("&amp;", "&")
+            .replace("&#038;", "&")
+            .replace("&#38;", "&")
+    }
+
+    fun isExtractablePageUrl(rawUrl: String): Boolean {
+        val lower = rawUrl.trim().lowercase()
+        if (lower.isEmpty()) return false
+        if (lower.contains("pixeldrain") || lower.contains("pixeldra.in") || lower.contains("pixel.drain")) {
+            return lower.contains("/u/")
+        }
+        return lower.contains("hubcloud") ||
+            lower.contains("hubcould") ||
+            lower.contains("hubdrive") ||
+            lower.contains("vcloud") ||
+            lower.contains("gamerxyt") ||
+            lower.contains("sportverse") ||
+            lower.contains("gadgetscloud") ||
+            lower.contains("moviesdrive") ||
+            lower.contains("mdrive") ||
+            lower.contains("skymovies") ||
+            lower.contains("filmygo")
+    }
+
     fun normalizePixeldrain(url: String): String {
+        val cleaned = cleanHref(url)
         val pattern = Pattern.compile(
             "(?:https?://)?(?:www\\.)?(pixeldrain\\.(?:dev|com|net)|pixel\\.drain|pixeldra\\.in)/(?:u|api/file)/([a-zA-Z0-9_-]+)",
             Pattern.CASE_INSENSITIVE
         )
-        val matcher = pattern.matcher(url)
+        val matcher = pattern.matcher(cleaned)
         if (matcher.find()) {
             val fileId = matcher.group(2).orEmpty()
             if (fileId.lowercase() in BLOCKED_PIXELDRAIN_IDS) return ""
             return "https://pixeldrain.com/api/file/$fileId"
         }
-        return if (isBlockedUrl(url)) "" else url
+        return if (isBlockedUrl(cleaned)) "" else cleaned
+    }
+
+    fun buildPixeldrainMirrors(url: String): List<String> {
+        val cleaned = cleanHref(url)
+        val pattern = Pattern.compile(
+            "(?:https?://)?(?:www\\.)?(pixeldrain\\.(?:dev|com|net)|pixel\\.drain|pixeldra\\.in)/(?:u|api/file)/([a-zA-Z0-9_-]+)",
+            Pattern.CASE_INSENSITIVE
+        )
+        val matcher = pattern.matcher(cleaned)
+        if (!matcher.find()) return emptyList()
+        val fileId = matcher.group(2).orEmpty()
+        if (fileId.isBlank() || fileId.lowercase() in BLOCKED_PIXELDRAIN_IDS) return emptyList()
+        return listOf(
+            "https://pixeldrain.com/api/file/$fileId",
+            "https://pixeldrain.dev/api/file/$fileId",
+            "https://pixeldrain.net/api/file/$fileId"
+        )
     }
 
     fun toPixeldrainPageUrl(url: String): String {
-        val trimmed = url.trim()
+        val trimmed = cleanHref(url)
         val pattern = Pattern.compile(
             "(?:https?://)?(?:www\\.)?(pixeldrain\\.(?:dev|com|net)|pixel\\.drain|pixeldra\\.in)/(?:u|api/file)/([a-zA-Z0-9_-]+)",
             Pattern.CASE_INSENSITIVE
@@ -357,20 +416,35 @@ object HubcloudExtractor {
 
             val isSuccessful = candidates.isNotEmpty() || (!isNonStreamableUrl(bestDirectUrl) && bestDirectUrl != targetUrl)
 
-            ExtractionResult(
-                originalUrl = rawUrl,
-                directUrl = bestDirectUrl,
-                candidates = candidates.ifEmpty {
-                    if (!isNonStreamableUrl(bestDirectUrl) && bestDirectUrl != targetUrl) {
-                        listOf(CandidateLink("Direct Video Stream", bestDirectUrl))
-                    } else emptyList()
-                },
-                isSuccess = isSuccessful,
-                errorMessage = if (!isSuccessful) "No playable stream servers found" else null
-            )
+            if (isSuccessful) {
+                ExtractionResult(
+                    originalUrl = rawUrl,
+                    directUrl = bestDirectUrl,
+                    candidates = candidates.ifEmpty {
+                        if (!isNonStreamableUrl(bestDirectUrl) && bestDirectUrl != targetUrl) {
+                            listOf(CandidateLink("Direct Video Stream", bestDirectUrl))
+                        } else emptyList()
+                    },
+                    isSuccess = true,
+                    errorMessage = null
+                )
+            } else {
+                // Direct mobile scraping found no valid servers (e.g., Cloudflare/JS gateway) -> fallback to MovizNow backend extractor
+                extractViaBackendApi(rawUrl) ?: ExtractionResult(
+                    originalUrl = rawUrl,
+                    directUrl = null,
+                    candidates = emptyList(),
+                    isSuccess = false,
+                    errorMessage = "No playable stream servers found"
+                )
+            }
         } catch (e: Exception) {
+            val backendFallback = extractViaBackendApi(rawUrl)
+            if (backendFallback != null && backendFallback.isSuccess) {
+                return@withContext backendFallback
+            }
             val fallbackDirect = if (rawUrl.contains("pixeldrain")) normalizePixeldrain(rawUrl) else targetUrl
-            val validFallback = if (!isNonStreamableUrl(fallbackDirect)) fallbackDirect else ""
+            val validFallback = if (!isNonStreamableUrl(fallbackDirect) && !isExtractablePageUrl(fallbackDirect)) fallbackDirect else ""
             ExtractionResult(
                 originalUrl = rawUrl,
                 directUrl = validFallback.ifBlank { null },
@@ -381,13 +455,87 @@ object HubcloudExtractor {
         }
     }
 
+    private fun extractViaBackendApi(rawUrl: String): ExtractionResult? {
+        return try {
+            val payload = JSONObject().apply {
+                put("url", rawUrl)
+                put("force", true)
+            }
+            val req = Request.Builder()
+                .url("https://moviznow.com/api/hubcloud/direct-link")
+                .header("Accept", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body?.string().orEmpty()
+                if (body.isBlank()) return null
+                val obj = JSONObject(body)
+                if (obj.optBoolean("isNotFound", false) || obj.optBoolean("isCloudflare", false)) {
+                    return null
+                }
+
+                val parsedCandidates = mutableListOf<CandidateLink>()
+                val candArr = obj.optJSONArray("candidates")
+                if (candArr != null) {
+                    for (i in 0 until candArr.length()) {
+                        val c = candArr.optJSONObject(i) ?: continue
+                        val rawHref = cleanHref(c.optString("href").ifBlank { c.optString("url") })
+                        if (rawHref.isBlank()) continue
+                        val normalizedHref = if (rawHref.contains("pixeldrain", true) || rawHref.contains("pixeldra.in", true) || rawHref.contains("pixel.drain", true)) {
+                            normalizePixeldrain(rawHref)
+                        } else {
+                            rawHref
+                        }
+                        if (normalizedHref.isBlank() || isNonStreamableUrl(normalizedHref)) continue
+                        val label = c.optString("text").trim().ifBlank { "Server ${parsedCandidates.size + 1}" }
+                        if (parsedCandidates.none { it.url == normalizedHref }) {
+                            parsedCandidates.add(CandidateLink(label, normalizedHref))
+                        }
+                    }
+                }
+
+                val rawTopUrl = cleanHref(obj.optString("url"))
+                val normalizedTop = if (rawTopUrl.contains("pixeldrain", true) || rawTopUrl.contains("pixeldra.in", true) || rawTopUrl.contains("pixel.drain", true)) {
+                    normalizePixeldrain(rawTopUrl)
+                } else {
+                    rawTopUrl
+                }
+                if (normalizedTop.isNotBlank() &&
+                    !isNonStreamableUrl(normalizedTop) &&
+                    !isExtractablePageUrl(normalizedTop) &&
+                    parsedCandidates.none { it.url == normalizedTop }
+                ) {
+                    parsedCandidates.add(0, CandidateLink("Direct Server", normalizedTop))
+                }
+
+                if (parsedCandidates.isEmpty()) return null
+                ExtractionResult(
+                    originalUrl = rawUrl,
+                    directUrl = parsedCandidates.first().url,
+                    candidates = parsedCandidates,
+                    title = obj.optString("title", ""),
+                    size = obj.optString("size", ""),
+                    isSuccess = true,
+                    errorMessage = null
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun fetchHtml(url: String, referer: String? = null): String {
-        val reqBuilder = Request.Builder().url(url)
+        val reqBuilder = Request.Builder().url(cleanHref(url))
         BROWSER_HEADERS.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (!referer.isNullOrBlank()) {
-            reqBuilder.header("Referer", referer)
+            reqBuilder.header("Referer", cleanHref(referer))
         }
         client.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code >= 400) {
+                throw IllegalStateException("HTTP ${response.code} fetching $url")
+            }
             val finalHost = response.request.url.host
             if (response.isSuccessful && isHubcloudHost(finalHost)) {
                 updateActiveHubcloudDomain("${response.request.url.scheme}://$finalHost")
@@ -401,7 +549,7 @@ object HubcloudExtractor {
         val metaRefresh = Pattern.compile("<meta[^>]+http-equiv=[\"']refresh[\"'][^>]+content=[\"'][^\"']*url=([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
         val metaMatcher = metaRefresh.matcher(html)
         if (metaMatcher.find()) {
-            val refreshUrl = metaMatcher.group(1).orEmpty().trim()
+            val refreshUrl = cleanHref(metaMatcher.group(1).orEmpty())
             if (refreshUrl.isNotEmpty()) return resolveUrl(baseUrl, refreshUrl)
         }
 
@@ -409,7 +557,7 @@ object HubcloudExtractor {
         val jsRedirect = Pattern.compile("(?:window\\.)?location(?:\\.href)?\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
         val jsMatcher = jsRedirect.matcher(html)
         if (jsMatcher.find()) {
-            val jsUrl = jsMatcher.group(1).orEmpty().trim()
+            val jsUrl = cleanHref(jsMatcher.group(1).orEmpty())
             if (jsUrl.isNotEmpty() && !jsUrl.startsWith("#")) return resolveUrl(baseUrl, jsUrl)
         }
 
@@ -418,7 +566,7 @@ object HubcloudExtractor {
         val matcher = pattern.matcher(html)
 
         while (matcher.find()) {
-            val href = matcher.group(1).orEmpty().trim()
+            val href = cleanHref(matcher.group(1).orEmpty())
             val text = matcher.group(2).orEmpty().lowercase()
 
             if (href.contains("gamerxyt.com") ||
@@ -438,11 +586,12 @@ object HubcloudExtractor {
     }
 
     private fun resolveUrl(baseUrl: String, relUrl: String): String {
-        return if (relUrl.startsWith("http://") || relUrl.startsWith("https://")) relUrl else {
+        val cleaned = cleanHref(relUrl)
+        return if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) cleaned else {
             try {
-                java.net.URI(baseUrl).resolve(relUrl).toString()
+                java.net.URI(baseUrl).resolve(cleaned).toString()
             } catch (e: Exception) {
-                relUrl
+                cleaned
             }
         }
     }
@@ -469,13 +618,51 @@ object HubcloudExtractor {
             }
         }
 
-        // Anchor tags parsing
-        val pattern = Pattern.compile("<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        // Anchor tags parsing (supporting dynamic JS getElementById(id).href overrides and HTML entity decoding)
+        val pattern = Pattern.compile("<a([^>]*)>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val hrefAttrPattern = Pattern.compile("href\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE)
+        val idAttrPattern = Pattern.compile("id\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
         val matcher = pattern.matcher(html)
 
         while (matcher.find()) {
-            val rawHref = matcher.group(1).orEmpty().trim()
+            val attrs = matcher.group(1).orEmpty()
             val text = matcher.group(2).orEmpty().replace(Regex("<[^>]*>"), "").trim()
+            val hrefM = hrefAttrPattern.matcher(attrs)
+            var rawHref = if (hrefM.find()) cleanHref(hrefM.group(1).orEmpty()) else ""
+
+            val idM = idAttrPattern.matcher(attrs)
+            if (idM.find()) {
+                val elemId = idM.group(1).orEmpty()
+                if (elemId.isNotBlank()) {
+                    val directJs = Pattern.compile(
+                        "getElementById\\(\\s*[\"']${Pattern.quote(elemId)}[\"']\\s*\\)\\.href\\s*=\\s*[\"']([^\"']+)[\"']",
+                        Pattern.CASE_INSENSITIVE
+                    ).matcher(html)
+                    if (directJs.find()) {
+                        rawHref = cleanHref(directJs.group(1).orEmpty())
+                    } else {
+                        val varAssign = Pattern.compile(
+                            "getElementById\\(\\s*[\"']${Pattern.quote(elemId)}[\"']\\s*\\)\\.href\\s*=\\s*([a-zA-Z0-9_]+)",
+                            Pattern.CASE_INSENSITIVE
+                        ).matcher(html)
+                        if (varAssign.find()) {
+                            val varName = varAssign.group(1).orEmpty()
+                            val varDecl = Pattern.compile(
+                                "(?:var|let|const)\\s+${Pattern.quote(varName)}\\s*=\\s*[\"']([^\"']+)[\"']",
+                                Pattern.CASE_INSENSITIVE
+                            ).matcher(html)
+                            if (varDecl.find()) {
+                                rawHref = cleanHref(varDecl.group(1).orEmpty())
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (rawHref.isBlank() || rawHref == "#" || rawHref.startsWith("javascript:", ignoreCase = true)) {
+                continue
+            }
+
             val resolvedHref = resolveUrl(baseUrl, rawHref)
             val lowerHref = resolvedHref.lowercase()
             val lowerText = text.lowercase()
@@ -506,9 +693,22 @@ object HubcloudExtractor {
                     onFsl(resolvedHref)
                 }
             }
-            // 5. Buzz Server / FastDL / direct video streams (e.g. fuckingfast.net, direct .mp4/.mkv)
-            else if (lowerText.contains("buzz") || lowerHref.contains("fuckingfast.net") || lowerHref.endsWith(".mp4") || lowerHref.endsWith(".mkv")) {
-                val label = if (lowerText.contains("buzz") || lowerHref.contains("fuckingfast.net")) "Buzz Server" else if (text.isNotBlank()) text else "Direct Media Stream"
+            // 5. Buzz Server / FastDL / direct video streams (e.g. fuckingfast.net, workers.dev, direct .mp4/.mkv/.zip)
+            else if (
+                lowerText.contains("buzz") ||
+                lowerHref.contains("fuckingfast.net") ||
+                lowerHref.contains("workers.dev") ||
+                lowerHref.endsWith(".mp4") ||
+                lowerHref.endsWith(".mkv") ||
+                lowerHref.endsWith(".zip")
+            ) {
+                val label = if (lowerText.contains("buzz") || lowerHref.contains("fuckingfast.net")) {
+                    "Buzz Server"
+                } else if (text.isNotBlank()) {
+                    text
+                } else {
+                    "Direct Media Stream"
+                }
                 onOther(label, resolvedHref)
             }
         }

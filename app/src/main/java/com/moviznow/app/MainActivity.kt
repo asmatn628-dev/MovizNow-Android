@@ -1987,6 +1987,10 @@ class MainActivity : AppCompatActivity() {
                                 contentId = activePlaybackSession?.content?.id.orEmpty(),
                                 contentKey = activePlaybackSession?.contentKey.orEmpty(),
                                 posterUrl = activePlaybackSession?.content?.posterUrl.orEmpty(),
+                                sourceUrl = activePlaybackSession?.qualityOptions
+                                    ?.firstOrNull { it.id == activePlaybackSession?.selectedLinkId }
+                                    ?.rawUrl
+                                    .orEmpty(),
                                 onDismiss = { showPlaybackOptions = false },
                                 onPlayInApp = { chosenUrl ->
                                     activeStreamUrl = chosenUrl

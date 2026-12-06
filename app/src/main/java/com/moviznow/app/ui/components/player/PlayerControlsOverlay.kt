@@ -285,13 +285,18 @@ fun PlayerControlsOverlay(
             }
         }
 
-        // 4. Double-Tap Seek Feedback Overlay
+        // 4. Double-Tap Seek Feedback Overlays (separate left/right overlays so exit fade never flips direction)
+        var lastRewindDeltaSec by remember { mutableIntStateOf(-10) }
+        var lastForwardDeltaSec by remember { mutableIntStateOf(10) }
+        if (doubleTapDeltaSec < 0) lastRewindDeltaSec = doubleTapDeltaSec
+        if (doubleTapDeltaSec > 0) lastForwardDeltaSec = doubleTapDeltaSec
+
         AnimatedVisibility(
-            visible = doubleTapDeltaSec != 0 && !isSlidingGesture,
+            visible = doubleTapDeltaSec < 0 && !isSlidingGesture,
             enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.9f),
             exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f),
             modifier = Modifier
-                .align(if (doubleTapDeltaSec < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                .align(Alignment.CenterStart)
                 .padding(horizontal = 42.dp)
         ) {
             Surface(
@@ -305,13 +310,47 @@ fun PlayerControlsOverlay(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = if (doubleTapDeltaSec < 0) Icons.Default.FastRewind else Icons.Default.FastForward,
+                        imageVector = Icons.Default.FastRewind,
                         contentDescription = null,
                         tint = Emerald500,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = if (doubleTapDeltaSec < 0) "${doubleTapDeltaSec}s" else "+${doubleTapDeltaSec}s",
+                        text = "${lastRewindDeltaSec}s",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = doubleTapDeltaSec > 0 && !isSlidingGesture,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.9f),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(horizontal = 42.dp)
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = null,
+                        tint = Emerald500,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "+${lastForwardDeltaSec}s",
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Black

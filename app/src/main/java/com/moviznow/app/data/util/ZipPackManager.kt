@@ -1,0 +1,513 @@
+package com.moviznow.app.data.util
+
+import android.content.Context
+import com.moviznow.app.data.download.InAppDownloadManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import kotlin.coroutines.coroutineContext
+
+data class ZipVideoEntry(
+    val entryName: String,
+    val fileName: String,
+    val folderPath: String,
+    val displayTitle: String,
+    val seasonNumber: Int,
+    val episodeNumber: Int?,
+    val seasonEpisodeTag: String,
+    val compressedSize: Long,
+    val uncompressedSize: Long,
+    val extension: String,
+    val matchingSubtitleEntry: String? = null,
+    val extractedFile: File? = null
+)
+
+data class ZipSeasonGroup(
+    val seasonNumber: Int,
+    val label: String,
+    val episodes: List<ZipVideoEntry>
+)
+
+data class ZipInspectResult(
+    val zipFile: File,
+    val totalEntriesCount: Int = 0,
+    val videoEntries: List<ZipVideoEntry> = emptyList(),
+    val seasons: List<ZipSeasonGroup> = emptyList(),
+    val hasMultipleSeasons: Boolean = false,
+    val isValidZip: Boolean = false,
+    val errorMessage: String? = null
+)
+
+object ZipPackManager {
+
+    private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts")
+    private val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "sub")
+
+    private val SXX_EXX_REGEX = Regex("""(?i)(?:^|[^a-z0-9])S(\d{1,2})\s*[._-]?\s*E(\d{1,3})(?:[^0-9]|$)""")
+    private val NXNN_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?:[^0-9]|$)""")
+    private val FOLDER_SEASON_REGEX = Regex("""(?i)(?:season|series|s)[\s._-]*(\d{1,2})(?:\b|[^0-9])""")
+    private val PACK_SEASON_REGEX = Regex("""(?i)(?:\bseason[\s._-]*(\d{1,2})\b|\bS(\d{1,2})\b)""")
+    private val EPISODE_WORD_REGEX = Regex("""(?i)(?:episode|ep\.?)[\s._-]*(\d{1,3})(?:\b|[^0-9])""")
+    private val STANDALONE_E_REGEX = Regex("""(?i)(?:^|[\s._\-\[\(])E(\d{1,3})(?=[\s._\-\]\).]|$)""")
+    private val TECH_NOISE_REGEX = Regex(
+        """(?i)\b(?:19\d{2}|20\d{2}|2160p|1440p|1080p|720p|540p|480p|360p|240p|4k|8k|uhd|fhd|hd|10bit|8bit|x264|x265|h\.?264|h\.?265|hevc|avc|aac\d*|ac3|eac3|ddp?5\.?1|dts|hdr10?\+?)\b"""
+    )
+    private val LEADING_EP_REGEX = Regex("""^(\d{1,3})[\s._-]+""")
+    private val BRACKET_EP_REGEX = Regex("""[\[\(](\d{1,3})[\]\)]""")
+    private val DELIMITED_EP_REGEX = Regex("""[\s._-](\d{1,3})(?:[\s._-]|$)""")
+    private val FILE_EXT_REGEX = Regex("""\.[a-z0-9]{2,4}$""", RegexOption.IGNORE_CASE)
+    private val ILLEGAL_PATH_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
+
+    fun isZipFile(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 4L) return false
+        return try {
+            FileInputStream(file).use { fis ->
+                val header = ByteArray(4)
+                val read = fis.read(header)
+                read >= 4 &&
+                    header[0] == 'P'.code.toByte() &&
+                    header[1] == 'K'.code.toByte() &&
+                    ((header[2] == 3.toByte() && header[3] == 4.toByte()) ||
+                        (header[2] == 5.toByte() && header[3] == 6.toByte()))
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun getExtractedDir(context: Context, taskId: String): File {
+        val safeId = taskId.replace(ILLEGAL_PATH_CHARS, "_").ifBlank { "zip_pack" }
+        val baseDir = File(InAppDownloadManager.getInstance(context).getDownloadsDirectory(), "extracted_zips")
+        val target = File(baseDir, safeId)
+        if (!target.exists()) target.mkdirs()
+        return target
+    }
+
+    fun getExtractedBytesForTask(context: Context, taskId: String): Long {
+        val dir = getExtractedDir(context, taskId)
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown()
+            .filter { it.isFile && !it.name.endsWith(".part", ignoreCase = true) }
+            .sumOf { it.length() }
+    }
+
+    fun deleteExtractedForTask(context: Context, taskId: String): Boolean {
+        val dir = getExtractedDir(context, taskId)
+        return runCatching {
+            if (dir.exists()) dir.deleteRecursively() else true
+        }.getOrDefault(false)
+    }
+
+    private fun buildExtractedFileTarget(extractedDir: File, entry: ZipVideoEntry): File {
+        val entryHash = entry.entryName.hashCode().toUInt().toString(16)
+        val cleanBase = entry.fileName.replace(ILLEGAL_PATH_CHARS, "_").ifBlank { "episode.${entry.extension}" }
+        return File(extractedDir, "${entryHash}_$cleanBase")
+    }
+
+    private fun findExistingExtractedFile(extractedDir: File, entryName: String, fileName: String, expectedSize: Long): File? {
+        val entryHash = entryName.hashCode().toUInt().toString(16)
+        val cleanBase = fileName.replace(ILLEGAL_PATH_CHARS, "_")
+        val candidate = File(extractedDir, "${entryHash}_$cleanBase")
+        if (!candidate.exists() || !candidate.isFile || candidate.length() <= 0L) return null
+        if (expectedSize > 0L && candidate.length() != expectedSize) return null
+        return candidate
+    }
+
+    private fun openZipFileSafe(file: File): ZipFile {
+        return try {
+            ZipFile(file, StandardCharsets.UTF_8)
+        } catch (_: Exception) {
+            ZipFile(file)
+        }
+    }
+
+    private fun detectSeasonFromText(text: String): Int? {
+        val sxe = SXX_EXX_REGEX.find(text)
+        if (sxe != null) return sxe.groupValues[1].toIntOrNull()
+        val nxn = NXNN_REGEX.find(text)
+        if (nxn != null) return nxn.groupValues[1].toIntOrNull()
+        val pack = PACK_SEASON_REGEX.find(text)
+        if (pack != null) {
+            return (pack.groupValues[1].ifBlank { pack.groupValues[2] }).toIntOrNull()
+        }
+        return null
+    }
+
+    private data class ParsedSeasonEpisode(
+        val season: Int?,
+        val episode: Int?
+    )
+
+    private fun parseSeasonAndEpisodeFromPath(entryName: String): ParsedSeasonEpisode {
+        val normalizedPath = entryName.replace('\\', '/')
+        val fileName = normalizedPath.substringAfterLast('/')
+        val folderPath = normalizedPath.substringBeforeLast('/', "")
+        val baseName = fileName.replace(FILE_EXT_REGEX, "")
+
+        var season: Int? = null
+        var episode: Int? = null
+
+        // 1. Combined SxxExx or NxNN in filename or full path
+        val sxe = SXX_EXX_REGEX.find(baseName) ?: SXX_EXX_REGEX.find(normalizedPath)
+        if (sxe != null) {
+            season = sxe.groupValues[1].toIntOrNull()
+            episode = sxe.groupValues[2].toIntOrNull()
+        } else {
+            val nxn = NXNN_REGEX.find(baseName) ?: NXNN_REGEX.find(normalizedPath)
+            if (nxn != null) {
+                season = nxn.groupValues[1].toIntOrNull()
+                episode = nxn.groupValues[2].toIntOrNull()
+            }
+        }
+
+        // 2. Folder path season (e.g. "Season 2/03.mkv", "S02/Ep 03.mkv")
+        if (season == null && folderPath.isNotBlank()) {
+            val segments = folderPath.split('/').filter { it.isNotBlank() }.reversed()
+            for (seg in segments) {
+                val m = FOLDER_SEASON_REGEX.find(seg)
+                if (m != null) {
+                    val parsed = m.groupValues[1].toIntOrNull()
+                    if (parsed != null && parsed in 0..99) {
+                        season = parsed
+                        break
+                    }
+                }
+            }
+        }
+
+        // 3. Explicit season in filename if still missing
+        if (season == null) {
+            val packMatch = PACK_SEASON_REGEX.find(baseName)
+            if (packMatch != null) {
+                val parsed = (packMatch.groupValues[1].ifBlank { packMatch.groupValues[2] }).toIntOrNull()
+                if (parsed != null && parsed in 0..99) season = parsed
+            }
+        }
+
+        // 4. Episode extraction if not already matched from SxxExx / NxNN
+        if (episode == null) {
+            val epWord = EPISODE_WORD_REGEX.find(baseName)
+            if (epWord != null) {
+                episode = epWord.groupValues[1].toIntOrNull()
+            }
+        }
+        if (episode == null) {
+            val standE = STANDALONE_E_REGEX.find(baseName)
+            if (standE != null) {
+                episode = standE.groupValues[1].toIntOrNull()
+            }
+        }
+        if (episode == null) {
+            val cleanedForNumeric = baseName
+                .replace(TECH_NOISE_REGEX, " ")
+                .replace(PACK_SEASON_REGEX, " ")
+                .trim()
+            val numStr = LEADING_EP_REGEX.find(cleanedForNumeric)?.groupValues?.getOrNull(1)
+                ?: BRACKET_EP_REGEX.find(cleanedForNumeric)?.groupValues?.getOrNull(1)
+                ?: DELIMITED_EP_REGEX.findAll(cleanedForNumeric)
+                    .mapNotNull { it.groupValues.getOrNull(1) }
+                    .firstOrNull { cand ->
+                        val v = cand.toIntOrNull() ?: -1
+                        v in 1..400
+                    }
+            episode = numStr?.toIntOrNull()
+        }
+
+        return ParsedSeasonEpisode(season = season, episode = episode)
+    }
+
+    private fun buildCleanDisplayTitle(fileName: String, seasonNumber: Int, episodeNumber: Int?): String {
+        val rawBase = fileName.replace(FILE_EXT_REGEX, "").trim()
+        var cleaned = rawBase
+            .replace('.', ' ')
+            .replace('_', ' ')
+            .replace(Regex("""(?i)\bMovizNow(?:\s+\d+)?\b"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('-', ' ')
+
+        if (cleaned.isBlank()) {
+            return if (episodeNumber != null) "Episode $episodeNumber" else rawBase
+        }
+        return cleaned
+    }
+
+    suspend fun inspectZip(
+        context: Context,
+        zipFile: File,
+        taskId: String,
+        fallbackTitle: String = ""
+    ): ZipInspectResult = withContext(Dispatchers.IO) {
+        if (!zipFile.exists() || !zipFile.isFile) {
+            return@withContext ZipInspectResult(
+                zipFile = zipFile,
+                isValidZip = false,
+                errorMessage = "ZIP file not found on storage."
+            )
+        }
+        if (!isZipFile(zipFile)) {
+            return@withContext ZipInspectResult(
+                zipFile = zipFile,
+                isValidZip = false,
+                errorMessage = "This file is not a valid or completed ZIP archive."
+            )
+        }
+
+        val extractedDir = getExtractedDir(context, taskId)
+        val fallbackSeason = detectSeasonFromText("$fallbackTitle ${zipFile.name}")
+
+        try {
+            openZipFileSafe(zipFile).use { zip ->
+                val rawVideoItems = mutableListOf<ZipEntry>()
+                val subtitleItems = mutableListOf<ZipEntry>()
+                var totalEntries = 0
+
+                val enumEntries = zip.entries()
+                while (enumEntries.hasMoreElements()) {
+                    coroutineContext.ensureActive()
+                    val entry = enumEntries.nextElement()
+                    if (entry.isDirectory) continue
+                    val name = entry.name.replace('\\', '/')
+                    val fileName = name.substringAfterLast('/')
+                    if (name.startsWith("__MACOSX/", ignoreCase = true) ||
+                        fileName.startsWith("._") ||
+                        fileName.equals(".DS_Store", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+                    totalEntries++
+                    val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    if (ext in VIDEO_EXTENSIONS) {
+                        rawVideoItems.add(entry)
+                    } else if (ext in SUBTITLE_EXTENSIONS) {
+                        subtitleItems.add(entry)
+                    }
+                }
+
+                if (rawVideoItems.isEmpty()) {
+                    return@withContext ZipInspectResult(
+                        zipFile = zipFile,
+                        totalEntriesCount = totalEntries,
+                        videoEntries = emptyList(),
+                        seasons = emptyList(),
+                        hasMultipleSeasons = false,
+                        isValidZip = true,
+                        errorMessage = if (totalEntries == 0) {
+                            "This ZIP archive is empty."
+                        } else {
+                            "No playable video files found inside this ZIP ($totalEntries other files)."
+                        }
+                    )
+                }
+
+                // Parse preliminary season/episode info for every video entry
+                val prelim = rawVideoItems.map { entry ->
+                    val entryPath = entry.name.replace('\\', '/')
+                    val parsed = parseSeasonAndEpisodeFromPath(entryPath)
+                    Triple(entry, entryPath, parsed)
+                }
+
+                // Determine best default season when an entry omits season explicitly
+                val explicitSeasons = prelim.mapNotNull { it.third.season }.distinct()
+                val inferredDefaultSeason = when {
+                    fallbackSeason != null -> fallbackSeason
+                    explicitSeasons.size == 1 -> explicitSeasons.first()
+                    else -> 1
+                }
+
+                // Pre-index subtitles with normalized basename + parsed season/episode
+                val parsedSubtitles = subtitleItems.map { subEntry ->
+                    val subPath = subEntry.name.replace('\\', '/')
+                    val subBase = subPath.substringAfterLast('/').replace(FILE_EXT_REGEX, "")
+                        .replace(Regex("""(?i)\.(?:en|eng|hi|hin|ur|urd|es|spa|fr|ar|ara)$"""), "")
+                    val subParsed = parseSeasonAndEpisodeFromPath(subPath)
+                    Triple(subPath, subBase.lowercase(Locale.ROOT), subParsed)
+                }
+
+                val builtVideos = prelim.map { (entry, entryPath, parsed) ->
+                    val fileName = entryPath.substringAfterLast('/')
+                    val folderPath = entryPath.substringBeforeLast('/', "")
+                    val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    val resolvedSeason = parsed.season ?: inferredDefaultSeason
+                    val resolvedEpisode = parsed.episode
+
+                    val sPad = resolvedSeason.coerceAtLeast(0).toString().padStart(2, '0')
+                    val tag = if (resolvedEpisode != null) {
+                        val ePad = resolvedEpisode.coerceAtLeast(0).toString().padStart(2, '0')
+                        "S${sPad}E${ePad}"
+                    } else {
+                        "S$sPad"
+                    }
+
+                    val videoBase = fileName.replace(FILE_EXT_REGEX, "").lowercase(Locale.ROOT)
+                    val matchedSub = parsedSubtitles.firstOrNull { (_, subBase, _) ->
+                        subBase == videoBase || subBase.startsWith("$videoBase.")
+                    }?.first ?: if (resolvedEpisode != null) {
+                        parsedSubtitles.firstOrNull { (_, _, subParsed) ->
+                            val subSeason = subParsed.season ?: inferredDefaultSeason
+                            subSeason == resolvedSeason && subParsed.episode == resolvedEpisode
+                        }?.first
+                    } else null
+
+                    val alreadyExtracted = findExistingExtractedFile(
+                        extractedDir = extractedDir,
+                        entryName = entry.name,
+                        fileName = fileName,
+                        expectedSize = entry.size
+                    )
+
+                    ZipVideoEntry(
+                        entryName = entry.name,
+                        fileName = fileName,
+                        folderPath = folderPath,
+                        displayTitle = buildCleanDisplayTitle(fileName, resolvedSeason, resolvedEpisode),
+                        seasonNumber = resolvedSeason,
+                        episodeNumber = resolvedEpisode,
+                        seasonEpisodeTag = tag,
+                        compressedSize = entry.compressedSize.coerceAtLeast(0L),
+                        uncompressedSize = entry.size.coerceAtLeast(0L),
+                        extension = ext.uppercase(Locale.ROOT),
+                        matchingSubtitleEntry = matchedSub,
+                        extractedFile = alreadyExtracted
+                    )
+                }.sortedWith(
+                    compareBy<ZipVideoEntry>(
+                        { it.seasonNumber },
+                        { it.episodeNumber ?: Int.MAX_VALUE },
+                        { it.fileName.lowercase(Locale.ROOT) }
+                    )
+                )
+
+                val seasonGroups = builtVideos
+                    .groupBy { it.seasonNumber }
+                    .toSortedMap()
+                    .map { (seasonNum, eps) ->
+                        val label = if (seasonNum <= 0) "Specials / Bonus" else "Season $seasonNum"
+                        ZipSeasonGroup(
+                            seasonNumber = seasonNum,
+                            label = label,
+                            episodes = eps
+                        )
+                    }
+
+                ZipInspectResult(
+                    zipFile = zipFile,
+                    totalEntriesCount = totalEntries,
+                    videoEntries = builtVideos,
+                    seasons = seasonGroups,
+                    hasMultipleSeasons = seasonGroups.size > 1,
+                    isValidZip = true
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            ZipInspectResult(
+                zipFile = zipFile,
+                isValidZip = false,
+                errorMessage = "Unable to read ZIP archive: ${e.localizedMessage ?: "Corrupt or incomplete file"}"
+            )
+        }
+    }
+
+    suspend fun extractVideoEntry(
+        context: Context,
+        zipFile: File,
+        taskId: String,
+        entry: ZipVideoEntry,
+        onProgress: (bytesCopied: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): File = withContext(Dispatchers.IO) {
+        val extractedDir = getExtractedDir(context, taskId)
+        val existing = findExistingExtractedFile(
+            extractedDir = extractedDir,
+            entryName = entry.entryName,
+            fileName = entry.fileName,
+            expectedSize = entry.uncompressedSize
+        )
+        if (existing != null) {
+            // Also ensure matching subtitle is extracted if present inside the zip
+            extractMatchingSubtitleIfNeeded(zipFile, entry, existing)
+            onProgress(existing.length(), existing.length())
+            return@withContext existing
+        }
+
+        val targetFile = buildExtractedFileTarget(extractedDir, entry)
+        val tempFile = File(extractedDir, "${targetFile.name}.part")
+        if (tempFile.exists()) {
+            runCatching { tempFile.delete() }
+        }
+
+        openZipFileSafe(zipFile).use { zip ->
+            val zipEntry = zip.getEntry(entry.entryName)
+                ?: throw IllegalStateException("Episode not found inside ZIP archive")
+            val totalSize = zipEntry.size.takeIf { it > 0L } ?: entry.uncompressedSize
+
+            try {
+                BufferedInputStream(zip.getInputStream(zipEntry), 128 * 1024).use { input ->
+                    BufferedOutputStream(FileOutputStream(tempFile), 128 * 1024).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var copied = 0L
+                        var lastReportAt = 0L
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportAt >= 120L) {
+                                lastReportAt = now
+                                onProgress(copied, totalSize)
+                            }
+                        }
+                        output.flush()
+                        onProgress(copied, totalSize.coerceAtLeast(copied))
+                    }
+                }
+                if (targetFile.exists()) {
+                    targetFile.delete()
+                }
+                if (!tempFile.renameTo(targetFile)) {
+                    throw IllegalStateException("Failed to save extracted episode file")
+                }
+                extractMatchingSubtitleIfNeeded(zipFile, entry, targetFile)
+                targetFile
+            } catch (e: Exception) {
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+                throw e
+            }
+        }
+    }
+
+    private fun extractMatchingSubtitleIfNeeded(zipFile: File, entry: ZipVideoEntry, videoTargetFile: File) {
+        val subEntryName = entry.matchingSubtitleEntry ?: return
+        val subExt = subEntryName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (subExt !in SUBTITLE_EXTENSIONS) return
+        val subTarget = File(
+            videoTargetFile.parentFile,
+            "${videoTargetFile.nameWithoutExtension}.$subExt"
+        )
+        if (subTarget.exists() && subTarget.length() > 0L) return
+
+        runCatching {
+            openZipFileSafe(zipFile).use { zip ->
+                val subZipEntry = zip.getEntry(subEntryName) ?: return@use
+                zip.getInputStream(subZipEntry).use { input ->
+                    FileOutputStream(subTarget).use { output ->
+                        input.copyTo(output, 16 * 1024)
+                    }
+                }
+            }
+        }
+    }
+}

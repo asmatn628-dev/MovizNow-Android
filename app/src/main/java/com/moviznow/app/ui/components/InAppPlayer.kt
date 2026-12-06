@@ -134,6 +134,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -257,14 +258,44 @@ private fun buildCastFriendlyMediaItem(
             }
         }
         .build()
+    val subtitleConfigs = rememberLocalSubtitleConfigs(url)
     return MediaItem.Builder()
         .setMediaId(contentIdKey)
         .setUri(url)
         .apply {
             if (mimeType != null) setMimeType(mimeType)
+            if (subtitleConfigs.isNotEmpty()) {
+                setSubtitleConfigurations(subtitleConfigs)
+            }
         }
         .setMediaMetadata(metadata)
         .build()
+}
+
+private fun rememberLocalSubtitleConfigs(url: String): List<MediaItem.SubtitleConfiguration> {
+    if (!url.startsWith("file://", ignoreCase = true)) return emptyList()
+    val videoPath = runCatching { Uri.parse(url).path }.getOrNull() ?: return emptyList()
+    val videoFile = File(videoPath)
+    val parent = videoFile.parentFile ?: return emptyList()
+    if (!parent.exists()) return emptyList()
+    val base = videoFile.nameWithoutExtension
+    val subSpecs = listOf(
+        "srt" to MimeTypes.APPLICATION_SUBRIP,
+        "vtt" to MimeTypes.TEXT_VTT,
+        "ass" to MimeTypes.TEXT_SSA,
+        "ssa" to MimeTypes.TEXT_SSA
+    )
+    return subSpecs.mapNotNull { (ext, subMime) ->
+        val subFile = File(parent, "$base.$ext")
+        if (subFile.exists() && subFile.length() > 0L) {
+            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subFile))
+                .setMimeType(subMime)
+                .setLanguage("und")
+                .setLabel("Subtitles ($ext)")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+        } else null
+    }
 }
 
 private fun readConnectedCastDeviceName(context: Context): String? {
@@ -2101,7 +2132,11 @@ private fun InAppPlayerContent(
                             val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs)
                             val target = if (dur > 0L) (cur + stepSec * 1000L).coerceIn(0L, dur) else (cur + stepSec * 1000L).coerceAtLeast(0L)
                             performSeekTo(target)
-                            doubleTapDeltaSec += stepSec
+                            doubleTapDeltaSec = if ((stepSec < 0 && doubleTapDeltaSec < 0) || (stepSec > 0 && doubleTapDeltaSec > 0)) {
+                                doubleTapDeltaSec + stepSec
+                            } else {
+                                stepSec
+                            }
                             doubleTapResetJob?.cancel()
                             doubleTapResetJob = scope.launch {
                                 delay(750L)

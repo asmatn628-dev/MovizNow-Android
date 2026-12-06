@@ -209,6 +209,7 @@ object ContentFormatters {
         streamUrl: String = "",
         linkName: String = "",
         forceMkvForVideo: Boolean = true,
+        forceZip: Boolean = false,
         contactNumber: String? = null
     ): String {
         val sanitizedBase = displayTitle
@@ -249,7 +250,11 @@ object ContentFormatters {
 
         val baseExt = baseExtMatch?.groupValues?.getOrNull(1)?.lowercase()
         if (baseExt != null) {
-            val finalBaseExt = if (forceMkvForVideo && baseExt == "mp4") "mkv" else baseExt
+            val finalBaseExt = when {
+                forceZip && baseExt != "rar" -> "zip"
+                forceMkvForVideo && baseExt == "mp4" -> "mkv"
+                else -> baseExt
+            }
             return "$brandedBase.$finalBaseExt"
         }
 
@@ -257,7 +262,7 @@ object ContentFormatters {
         val urlExt = MEDIA_EXTENSION_REGEX.find(urlPath)?.groupValues?.getOrNull(1)?.lowercase()
         val ext = when {
             urlExt == "zip" || urlExt == "rar" -> urlExt
-            linkName.contains("zip", ignoreCase = true) -> "zip"
+            forceZip || linkName.contains("zip", ignoreCase = true) -> "zip"
             linkName.contains("rar", ignoreCase = true) -> "rar"
             !urlExt.isNullOrBlank() && (!forceMkvForVideo || urlExt != "mp4") -> urlExt
             else -> "mkv"
