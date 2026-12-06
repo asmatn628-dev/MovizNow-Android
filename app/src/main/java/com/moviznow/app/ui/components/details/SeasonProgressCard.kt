@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -1700,7 +1701,11 @@ fun StreamLinkActionCard(
     val linkDisplayTitle = link.name.ifBlank { "1080p" }
     val sizeDisplay = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else ""
 
-    Box(
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isPortraitScreen = configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+        configuration.screenWidthDp <= configuration.screenHeightDp
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .tvFocusTarget(
@@ -1716,6 +1721,8 @@ fun StreamLinkActionCard(
             .clickable(enabled = !isExtracting) { triggerPrimaryAction() }
             .padding(horizontal = 9.dp, vertical = 8.dp)
     ) {
+        val showActionButton = maxWidth >= 360.dp && (!isPortraitScreen || configuration.screenWidthDp >= 600)
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1740,7 +1747,7 @@ fun StreamLinkActionCard(
                         color = onSurfaceColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = if (showActionButton) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1765,46 +1772,75 @@ fun StreamLinkActionCard(
                 }
             }
 
-            // Right: Single Unified Play & Download (or Download) Pill + Telegram Button
-            Box(
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(actionBrush)
-                    .then(
-                        if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                        else Modifier
-                    )
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isExtracting) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(13.dp)
+            // Right: Single Unified Play & Download (or Download) Pill (hidden on low space / portrait screens)
+            if (showActionButton) {
+                Box(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(actionBrush)
+                        .then(
+                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            else Modifier
                         )
-                    } else {
-                        Icon(
-                            imageVector = when {
-                                isLocked -> Icons.Default.Lock
-                                showPlayButton -> Icons.Default.PlayArrow
-                                else -> Icons.Default.Download
-                            },
-                            contentDescription = primaryActionLabel,
-                            tint = if (isLocked) Color(0xFFEF4444) else Color.White,
-                            modifier = Modifier.size(13.dp)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isExtracting) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = when {
+                                    isLocked -> Icons.Default.Lock
+                                    showPlayButton -> Icons.Default.PlayArrow
+                                    else -> Icons.Default.Download
+                                },
+                                contentDescription = primaryActionLabel,
+                                tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = primaryActionLabel,
+                            color = if (isLocked) Color(0xFFEF4444) else Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = primaryActionLabel,
-                        color = if (isLocked) Color(0xFFEF4444) else Color.White,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 1,
-                        softWrap = false
+                }
+            } else if (isExtracting) {
+                Box(
+                    modifier = Modifier.size(30.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF10B981),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else if (isLocked) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(surfaceVariantColor)
+                        .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked",
+                        tint = Color(0xFFEF4444),
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
