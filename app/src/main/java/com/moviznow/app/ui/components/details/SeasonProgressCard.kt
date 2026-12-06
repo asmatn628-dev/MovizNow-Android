@@ -55,11 +55,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
@@ -70,13 +76,94 @@ import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.UpcomingSubscriptionManager
 import com.moviznow.app.ui.components.tvFocusTarget
 
-private val SeasonCardBorderBrush = Brush.linearGradient(
+private val SeasonBorderLeftColor = Color(0xFF10B981).copy(alpha = 0.45f)
+private val SeasonBorderRightColor = Color(0xFF06B6D4).copy(alpha = 0.45f)
+
+private val SeasonCardBorderBrush = Brush.horizontalGradient(
     colors = listOf(
-        Color(0xFF10B981).copy(alpha = 0.45f),
-        Color(0xFF14B8A6).copy(alpha = 0.35f),
-        Color(0xFF06B6D4).copy(alpha = 0.45f)
+        SeasonBorderLeftColor,
+        Color(0xFF14B8A6).copy(alpha = 0.38f),
+        SeasonBorderRightColor
     )
 )
+
+private enum class SeasonCardChrome {
+    FULL,
+    TOP_CAP,
+    NONE
+}
+
+private fun Modifier.seasonCardSegmentBorder(
+    isTop: Boolean = false,
+    isBottom: Boolean = false,
+    cornerRadiusDp: Dp = 22.dp,
+    strokeWidthDp: Dp = 1.dp
+): Modifier = drawWithContent {
+    drawContent()
+    val strokePx = strokeWidthDp.toPx()
+    val halfStroke = strokePx / 2f
+    val r = cornerRadiusDp.toPx()
+
+    if (isTop && isBottom) {
+        return@drawWithContent
+    }
+
+    val path = Path()
+    when {
+        isTop -> {
+            path.moveTo(halfStroke, size.height)
+            path.lineTo(halfStroke, r)
+            path.arcTo(
+                rect = Rect(halfStroke, halfStroke, 2f * r - halfStroke, 2f * r - halfStroke),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false
+            )
+            path.lineTo(size.width - r, halfStroke)
+            path.arcTo(
+                rect = Rect(size.width - 2f * r + halfStroke, halfStroke, size.width - halfStroke, 2f * r - halfStroke),
+                startAngleDegrees = 270f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false
+            )
+            path.lineTo(size.width - halfStroke, size.height)
+            drawPath(path = path, brush = SeasonCardBorderBrush, style = Stroke(width = strokePx))
+        }
+        isBottom -> {
+            path.moveTo(halfStroke, 0f)
+            path.lineTo(halfStroke, size.height - r)
+            path.arcTo(
+                rect = Rect(halfStroke, size.height - 2f * r + halfStroke, 2f * r - halfStroke, size.height - halfStroke),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false
+            )
+            path.lineTo(size.width - r, size.height - halfStroke)
+            path.arcTo(
+                rect = Rect(size.width - 2f * r + halfStroke, size.height - 2f * r + halfStroke, size.width - halfStroke, size.height - halfStroke),
+                startAngleDegrees = 90f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false
+            )
+            path.lineTo(size.width - halfStroke, 0f)
+            drawPath(path = path, brush = SeasonCardBorderBrush, style = Stroke(width = strokePx))
+        }
+        else -> {
+            drawLine(
+                color = SeasonBorderLeftColor,
+                start = Offset(halfStroke, 0f),
+                end = Offset(halfStroke, size.height),
+                strokeWidth = strokePx
+            )
+            drawLine(
+                color = SeasonBorderRightColor,
+                start = Offset(size.width - halfStroke, 0f),
+                end = Offset(size.width - halfStroke, size.height),
+                strokeWidth = strokePx
+            )
+        }
+    }
+}
 
 private val ComingSoonBannerBrush = Brush.horizontalGradient(
     listOf(
@@ -131,16 +218,18 @@ fun LazyListScope.seasonProgressItems(
     seasonFee: Int = 100,
     onAddToCart: ((com.moviznow.app.data.model.OrderItemRecord) -> Unit)? = null,
     onNavigateToCart: (() -> Unit)? = null,
-    onNavigateToMembership: (() -> Unit)? = null
+    onNavigateToMembership: (() -> Unit)? = null,
+    topSpacing: Dp = 0.dp
 ) {
     if (sortedSeasons.isEmpty()) return
     val currentSeason = sortedSeasons.find { it.seasonNumber == selectedSeasonNumber } ?: sortedSeasons.first()
     val seasonAccessible = isSeasonAccessible(currentSeason)
     val hasSeasonPackLinks = currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
         currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+    val hasEpisodes = currentSeason.episodes.isNotEmpty()
 
     item(key = "seasons_header_${content.id}", contentType = "seasons_header") {
-        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = topSpacing)) {
             SeasonHeaderAndSummaryCard(
                 content = content,
                 sortedSeasons = sortedSeasons,
@@ -163,12 +252,13 @@ fun LazyListScope.seasonProgressItems(
                 seasonFee = seasonFee,
                 onAddToCart = onAddToCart,
                 onNavigateToCart = onNavigateToCart,
-                onNavigateToMembership = onNavigateToMembership
+                onNavigateToMembership = onNavigateToMembership,
+                cardChrome = if (hasEpisodes) SeasonCardChrome.TOP_CAP else SeasonCardChrome.FULL
             )
         }
     }
 
-    if (currentSeason.episodes.isNotEmpty()) {
+    if (hasEpisodes) {
         val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
         val episodeRows = currentSeason.episodes.chunked(episodeColumns)
 
@@ -178,42 +268,70 @@ fun LazyListScope.seasonProgressItems(
                 "ep_row_${content.id}_s${currentSeason.seasonNumber}_${rowEpisodes.first().episodeNumber}_$rowIdx"
             },
             contentType = { _, _ -> "episode_row" }
-        ) { _, rowEpisodes ->
-            Row(
+        ) { rowIdx, rowEpisodes ->
+            val isLastRow = rowIdx == episodeRows.lastIndex
+            val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                rowEpisodes.forEach { episode ->
-                    val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
-                    val isWatched = watchedEpisodeIds.contains(epKey)
-                    val isExpanded = expandedEpisodeKeys.contains(epKey)
-
-                    EpisodeItemRow(
-                        contentId = content.id,
-                        seasonNumber = currentSeason.seasonNumber,
-                        episode = episode,
-                        isWatched = isWatched,
-                        isSeasonAccessible = seasonAccessible,
-                        hasSeasonPackLinks = hasSeasonPackLinks,
-                        extractingLinkId = extractingLinkId,
-                        isMultiColumnEpisodeGrid = episodeColumns > 1,
-                        isLandscape = isLandscape,
-                        availableWidthDp = availableWidthDp,
-                        isDescriptionExpanded = isExpanded,
-                        onToggleDescription = { onToggleEpisodeDescription(epKey) },
-                        onToggleWatched = { onToggleEpisodeWatched(epKey) },
-                        onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
-                        onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
-                        onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
-                        modifier = Modifier.weight(1f)
+                    .padding(horizontal = 16.dp)
+                    .then(
+                        if (isLastRow) {
+                            Modifier.clip(
+                                RoundedCornerShape(
+                                    topStart = 0.dp,
+                                    topEnd = 0.dp,
+                                    bottomStart = 22.dp,
+                                    bottomEnd = 22.dp
+                                )
+                            )
+                        } else Modifier
                     )
-                }
-                if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
-                    repeat(episodeColumns - rowEpisodes.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+                    .background(surfaceColor)
+                    .seasonCardSegmentBorder(
+                        isTop = false,
+                        isBottom = isLastRow
+                    )
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        bottom = if (isLastRow) 16.dp else 10.dp
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    rowEpisodes.forEach { episode ->
+                        val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
+                        val isWatched = watchedEpisodeIds.contains(epKey)
+                        val isExpanded = expandedEpisodeKeys.contains(epKey)
+
+                        EpisodeItemRow(
+                            contentId = content.id,
+                            seasonNumber = currentSeason.seasonNumber,
+                            episode = episode,
+                            isWatched = isWatched,
+                            isSeasonAccessible = seasonAccessible,
+                            hasSeasonPackLinks = hasSeasonPackLinks,
+                            extractingLinkId = extractingLinkId,
+                            isMultiColumnEpisodeGrid = episodeColumns > 1,
+                            isLandscape = isLandscape,
+                            availableWidthDp = availableWidthDp,
+                            isDescriptionExpanded = isExpanded,
+                            onToggleDescription = { onToggleEpisodeDescription(epKey) },
+                            onToggleWatched = { onToggleEpisodeWatched(epKey) },
+                            onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
+                            onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
+                            onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
+                        repeat(episodeColumns - rowEpisodes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -313,75 +431,88 @@ fun SeasonProgressCard(
     val availableWidthDp = if (isLandscape) (configuration.screenWidthDp - 58).coerceAtLeast(320) else configuration.screenWidthDp
     val seasonTabsListState = rememberLazyListState()
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+    val hasEpisodes = currentSeason.episodes.isNotEmpty()
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(surfaceColor)
+            .border(1.dp, SeasonCardBorderBrush, RoundedCornerShape(22.dp))
+            .padding(horizontal = 14.dp, vertical = 16.dp)
     ) {
-        SeasonHeaderAndSummaryCard(
-            content = content,
-            sortedSeasons = sortedSeasons,
-            currentSeason = currentSeason,
-            selectedSeasonNumber = currentSeason.seasonNumber,
-            onSelectSeason = { seasonNum ->
-                hasUserSelectedSeason = true
-                selectedSeasonNumber = seasonNum
-            },
-            seasonTabsListState = seasonTabsListState,
-            watchedEpisodeIds = watchedEpisodeIds,
-            extractingLinkId = extractingLinkId,
-            isLandscape = isLandscape,
-            availableWidthDp = availableWidthDp,
-            onToggleEpisodeWatched = onToggleEpisodeWatched,
-            onToggleSeasonWatched = onToggleSeasonWatched,
-            onDownloadSeasonZip = onDownloadSeasonZip,
-            onPlaySeasonMkv = onPlaySeasonMkv,
-            onDownloadSeasonMkv = onDownloadSeasonMkv,
-            onTelegramSeasonPack = onTelegramSeasonPack,
-            isSeasonAccessible = isSeasonAccessible,
-            cartItems = cartItems,
-            seasonFee = seasonFee,
-            onAddToCart = onAddToCart,
-            onNavigateToCart = onNavigateToCart,
-            onNavigateToMembership = onNavigateToMembership
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SeasonHeaderAndSummaryCard(
+                content = content,
+                sortedSeasons = sortedSeasons,
+                currentSeason = currentSeason,
+                selectedSeasonNumber = currentSeason.seasonNumber,
+                onSelectSeason = { seasonNum ->
+                    hasUserSelectedSeason = true
+                    selectedSeasonNumber = seasonNum
+                },
+                seasonTabsListState = seasonTabsListState,
+                watchedEpisodeIds = watchedEpisodeIds,
+                extractingLinkId = extractingLinkId,
+                isLandscape = isLandscape,
+                availableWidthDp = availableWidthDp,
+                onToggleEpisodeWatched = onToggleEpisodeWatched,
+                onToggleSeasonWatched = onToggleSeasonWatched,
+                onDownloadSeasonZip = onDownloadSeasonZip,
+                onPlaySeasonMkv = onPlaySeasonMkv,
+                onDownloadSeasonMkv = onDownloadSeasonMkv,
+                onTelegramSeasonPack = onTelegramSeasonPack,
+                isSeasonAccessible = isSeasonAccessible,
+                cartItems = cartItems,
+                seasonFee = seasonFee,
+                onAddToCart = onAddToCart,
+                onNavigateToCart = onNavigateToCart,
+                onNavigateToMembership = onNavigateToMembership,
+                cardChrome = SeasonCardChrome.NONE
+            )
 
-        if (currentSeason.episodes.isNotEmpty()) {
-            val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                currentSeason.episodes.chunked(episodeColumns).forEach { rowEpisodes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        rowEpisodes.forEach { episode ->
-                            val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
-                            val isWatched = watchedEpisodeIds.contains(epKey)
+            if (hasEpisodes) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val episodeColumns = if (isLandscape && availableWidthDp >= 780 && currentSeason.episodes.size > 1) 2 else 1
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    currentSeason.episodes.chunked(episodeColumns).forEach { rowEpisodes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            rowEpisodes.forEach { episode ->
+                                val epKey = "${content.id}_s${currentSeason.seasonNumber}_e${episode.episodeNumber}"
+                                val isWatched = watchedEpisodeIds.contains(epKey)
 
-                            EpisodeItemRow(
-                                contentId = content.id,
-                                seasonNumber = currentSeason.seasonNumber,
-                                episode = episode,
-                                isWatched = isWatched,
-                                isSeasonAccessible = seasonAccessible,
-                                hasSeasonPackLinks = hasSeasonPackLinks,
-                                extractingLinkId = extractingLinkId,
-                                isMultiColumnEpisodeGrid = episodeColumns > 1,
-                                isLandscape = isLandscape,
-                                availableWidthDp = availableWidthDp,
-                                onToggleWatched = { onToggleEpisodeWatched(epKey) },
-                                onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
-                                onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
-                                onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
-                            repeat(episodeColumns - rowEpisodes.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                EpisodeItemRow(
+                                    contentId = content.id,
+                                    seasonNumber = currentSeason.seasonNumber,
+                                    episode = episode,
+                                    isWatched = isWatched,
+                                    isSeasonAccessible = seasonAccessible,
+                                    hasSeasonPackLinks = hasSeasonPackLinks,
+                                    extractingLinkId = extractingLinkId,
+                                    isMultiColumnEpisodeGrid = episodeColumns > 1,
+                                    isLandscape = isLandscape,
+                                    availableWidthDp = availableWidthDp,
+                                    onToggleWatched = { onToggleEpisodeWatched(epKey) },
+                                    onPlay = { link -> onPlayEpisode(currentSeason.seasonNumber, episode, link) },
+                                    onDownload = { link -> onDownloadEpisode(currentSeason.seasonNumber, episode, link) },
+                                    onTelegram = { link -> onTelegramEpisode(currentSeason.seasonNumber, episode, link) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (episodeColumns > 1 && rowEpisodes.size < episodeColumns) {
+                                repeat(episodeColumns - rowEpisodes.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -416,6 +547,7 @@ private fun SeasonHeaderAndSummaryCard(
     onAddToCart: ((com.moviznow.app.data.model.OrderItemRecord) -> Unit)? = null,
     onNavigateToCart: (() -> Unit)? = null,
     onNavigateToMembership: (() -> Unit)? = null,
+    cardChrome: SeasonCardChrome = SeasonCardChrome.FULL,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -466,13 +598,31 @@ private fun SeasonHeaderAndSummaryCard(
     val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
+    val boxChromeModifier = when (cardChrome) {
+        SeasonCardChrome.FULL -> Modifier
             .clip(RoundedCornerShape(22.dp))
             .background(surfaceColor)
             .border(1.dp, SeasonCardBorderBrush, RoundedCornerShape(22.dp))
-            .padding(16.dp)
+            .padding(horizontal = 14.dp, vertical = 16.dp)
+        SeasonCardChrome.TOP_CAP -> Modifier
+            .clip(
+                RoundedCornerShape(
+                    topStart = 22.dp,
+                    topEnd = 22.dp,
+                    bottomStart = 0.dp,
+                    bottomEnd = 0.dp
+                )
+            )
+            .background(surfaceColor)
+            .seasonCardSegmentBorder(isTop = true, isBottom = false)
+            .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 10.dp)
+        SeasonCardChrome.NONE -> Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(boxChromeModifier)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 1. Section Header
@@ -763,12 +913,12 @@ private fun SeasonHeaderAndSummaryCard(
             }
 
             val packColumns = if (!isLandscape) 1 else when {
-                availableWidthDp >= 900 -> 3
-                availableWidthDp >= 520 -> 2
+                availableWidthDp >= 1020 -> 3
+                availableWidthDp >= 660 -> 2
                 else -> 1
             }
 
-            if (isLandscape && availableWidthDp >= 560 && seasonZipLinks.isNotEmpty() && seasonMkvLinks.isNotEmpty()) {
+            if (isLandscape && availableWidthDp >= 660 && seasonZipLinks.isNotEmpty() && seasonMkvLinks.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1111,6 +1261,17 @@ private fun SeasonHeaderAndSummaryCard(
                     }
                 }
             }
+
+            if (currentSeason.episodes.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "EPISODES",
+                    color = onSurfaceVariantColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp
+                )
+            }
         }
     }
 }
@@ -1190,7 +1351,7 @@ fun EpisodeItemRow(
                 else outlineColor.copy(alpha = 0.25f),
                 RoundedCornerShape(16.dp)
             )
-            .padding(14.dp)
+            .padding(12.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Top Row: E{num} + Title + Chevron on Left, AirDate/Duration/Watched on Right
@@ -1389,8 +1550,8 @@ fun EpisodeItemRow(
                     1
                 } else {
                     when {
-                        resolvedAvailableWidthDp >= 900 -> 3
-                        resolvedAvailableWidthDp >= 520 -> 2
+                        resolvedAvailableWidthDp >= 1020 -> 3
+                        resolvedAvailableWidthDp >= 660 -> 2
                         else -> 1
                     }.coerceAtMost(validSortedLinks.size.coerceAtLeast(1))
                 }
@@ -1514,189 +1675,163 @@ fun StreamLinkActionCard(
     val isHubcloud = remember(link.url) {
         val u = link.url.lowercase()
         u.contains("hubcloud") || u.contains("hubcould") ||
-                u.contains("hubdrive") || u.contains("vcloud") ||
-                u.contains("pixeldrain") || u.contains("tg://") || u.contains("t.me")
+            u.contains("hubdrive") || u.contains("vcloud") ||
+            u.contains("pixeldrain") || u.contains("tg://") || u.contains("t.me")
     }
 
-    val playBrush = remember(isLocked, surfaceVariantColor) {
-        if (isLocked) {
-            Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
-        } else {
-            PlayActiveBrush
+    val actionBrush = remember(isLocked, showPlayButton, surfaceVariantColor) {
+        when {
+            isLocked -> Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
+            showPlayButton -> PlayActiveBrush
+            else -> DownloadActiveBrush
         }
     }
 
-    val downloadBrush = remember(isLocked, surfaceVariantColor) {
-        if (isLocked) {
-            Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
-        } else {
-            DownloadActiveBrush
-        }
+    val primaryActionLabel = when {
+        isLocked -> "Locked"
+        showPlayButton -> "Play & Download"
+        else -> "Download"
     }
+
+    val triggerPrimaryAction = {
+        if (showPlayButton) onPlay() else onDownload()
+    }
+
+    val linkDisplayTitle = link.name.ifBlank { "1080p" }
+    val sizeDisplay = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else ""
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .tvFocusTarget(
+                label = linkDisplayTitle,
+                category = "BUTTON",
+                actionHint = if (isLocked) "OK • Unlock" else "OK • $primaryActionLabel",
+                shape = RoundedCornerShape(12.dp),
+                scaleOnFocus = 1.02f
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(surfaceVariantColor.copy(alpha = 0.6f))
             .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-            .padding(10.dp)
+            .clickable(enabled = !isExtracting) { triggerPrimaryAction() }
+            .padding(horizontal = 9.dp, vertical = 8.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Link Name + Size Pill Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Left: Title Pill + Size Badge on the same single line
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Box(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(6.dp))
                         .background(surfaceColor)
                         .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = link.name.ifBlank { "1080p" },
+                        text = linkDisplayTitle,
                         color = onSurfaceColor,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (link.size.isNotBlank() || isLocked) {
+                if (sizeDisplay.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFF10B981).copy(alpha = 0.14f))
                             .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = if (isLocked) "Locked" else "${link.size} ${link.unit}".trim(),
+                            text = sizeDisplay,
                             color = Color(0xFF10B981),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // 3-Button Row: [Play], [Download], [Telegram]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Right: Single Unified Play & Download (or Download) Pill + Telegram Button
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(actionBrush)
+                    .then(
+                        if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        else Modifier
+                    )
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                // Play Button
-                if (showPlayButton) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .tvFocusTarget(label = "Play", shape = RoundedCornerShape(9.dp))
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(playBrush)
-                            .then(
-                                if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                                else Modifier
-                            )
-                            .clickable(enabled = !isExtracting) { onPlay() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isExtracting) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.PlayArrow,
-                                    contentDescription = "Play",
-                                    tint = if (isLocked) Color(0xFFEF4444) else Color.White,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (isLocked) "Locked" else "Play",
-                                color = if (isLocked) Color(0xFFEF4444) else Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isExtracting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                isLocked -> Icons.Default.Lock
+                                showPlayButton -> Icons.Default.PlayArrow
+                                else -> Icons.Default.Download
+                            },
+                            contentDescription = primaryActionLabel,
+                            tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
                     }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = primaryActionLabel,
+                        color = if (isLocked) Color(0xFFEF4444) else Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
+            }
 
-                // Download Button
+            if (isHubcloud) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(36.dp)
-                        .tvFocusTarget(label = "Download", shape = RoundedCornerShape(9.dp))
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(downloadBrush)
+                        .size(30.dp)
+                        .tvFocusTarget(label = "Telegram", shape = RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isLocked) surfaceVariantColor
+                            else Color(0xFF24A1DE)
+                        )
                         .then(
-                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                             else Modifier
                         )
-                        .clickable(enabled = !isExtracting) { onDownload() },
+                        .clickable { onTelegram() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isExtracting) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Download,
-                                contentDescription = "Download",
-                                tint = if (isLocked) Color(0xFFEF4444) else Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isLocked) "Locked" else "Download",
-                            color = if (isLocked) Color(0xFFEF4444) else Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Telegram Button
-                if (isHubcloud) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .tvFocusTarget(label = "Telegram", shape = RoundedCornerShape(9.dp))
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(
-                                if (isLocked) surfaceVariantColor
-                                else Color(0xFF24A1DE)
-                            )
-                            .then(
-                                if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                                else Modifier
-                            )
-                            .clickable { onTelegram() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Send,
-                            contentDescription = "Telegram",
-                            tint = if (isLocked) Color(0xFFEF4444) else Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Send,
+                        contentDescription = "Telegram",
+                        tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }

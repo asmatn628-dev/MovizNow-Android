@@ -1064,6 +1064,8 @@ fun MovieDetailsScreen(
         180.dp
     }
 
+    val sectionGapDp = if (isLandscape) 12.dp else 14.dp
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1075,8 +1077,7 @@ fun MovieDetailsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .remoteStepScroll(listState = listState, stepDp = stepScrollDp, isReadingPage = false),
-            contentPadding = PaddingValues(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 14.dp)
+            contentPadding = PaddingValues(bottom = 20.dp)
         ) {
             // 1. Hero Banner Section
             item(key = "hero_${currentContent.id}", contentType = "hero") {
@@ -1225,7 +1226,7 @@ fun MovieDetailsScreen(
             // 2. Access Restricted / Sign-In Required Banner (Matching web MovieDetails.tsx lines 3541-3821)
             if (!canPlay) {
                 item(key = "access_banner_${currentContent.id}", contentType = "access_banner") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = sectionGapDp)) {
                         if (isGuest) {
                             // Emerald Sign-In Required Banner for Guests
                             Box(
@@ -1482,7 +1483,7 @@ fun MovieDetailsScreen(
 
             // 3. Movie / Series Specifications Card (with clickable Genre, Language, Quality filters)
             item(key = "specs_${currentContent.id}", contentType = "specs") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = sectionGapDp)) {
                     MovieSpecificationsCard(
                         content = currentContent,
                         imdbRating = imdbRating,
@@ -1603,7 +1604,8 @@ fun MovieDetailsScreen(
                     seasonFee = seasonFee,
                     onAddToCart = onAddToCart,
                     onNavigateToCart = onNavigateToCart,
-                    onNavigateToMembership = if (isUserStatusActive || currentContent.status.equals("selected_content", ignoreCase = true)) null else onNavigateToMembership
+                    onNavigateToMembership = if (isUserStatusActive || currentContent.status.equals("selected_content", ignoreCase = true)) null else onNavigateToMembership,
+                    topSpacing = sectionGapDp
                 )
             }
 
@@ -1621,7 +1623,7 @@ fun MovieDetailsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(start = 16.dp, end = 16.dp, top = sectionGapDp)
                             .clip(RoundedCornerShape(22.dp))
                             .background(MaterialTheme.colorScheme.surface)
                             .border(1.dp, linksCardBorder, RoundedCornerShape(22.dp))
@@ -1655,8 +1657,8 @@ fun MovieDetailsScreen(
                                     1
                                 } else {
                                     when {
-                                        availableWidthDp >= 920 -> 3
-                                        availableWidthDp >= 520 -> 2
+                                        availableWidthDp >= 1020 -> 3
+                                        availableWidthDp >= 660 -> 2
                                         else -> 1
                                     }.coerceAtMost(validMovieLinks.size.coerceAtLeast(1))
                                 }
@@ -1790,7 +1792,7 @@ fun MovieDetailsScreen(
 
             // 6. Contact Support & Community Channels
             item(key = "support_${currentContent.id}", contentType = "support") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = sectionGapDp)) {
                     ContactSupportButtons(
                         content = currentContent,
                         userProfile = userProfile
@@ -1804,7 +1806,7 @@ fun MovieDetailsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp)
+                            .padding(top = sectionGapDp + 4.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
