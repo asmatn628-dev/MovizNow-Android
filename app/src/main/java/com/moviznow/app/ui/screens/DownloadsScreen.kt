@@ -52,6 +52,7 @@ import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +70,7 @@ fun DownloadsScreen(
     reopenZipTaskId: String? = null,
     onConsumedReopenZipTask: () -> Unit = {},
     onOpenZipViewer: ((DownloadTaskItem) -> Unit)? = null,
+    onOpenSeriesViewer: ((primaryTask: DownloadTaskItem, seriesTasks: List<DownloadTaskItem>) -> Unit)? = null,
     onOpenContentDetails: ((String) -> Unit)? = null,
     onExploreClick: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
@@ -76,58 +78,92 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val tasks by downloadManager.tasks.collectAsState()
+    val extractionStatusMap by downloadManager.extractionStatus.collectAsState()
     val threadsPerTask by downloadManager.threadsPerTask.collectAsState()
     val maxConcurrentTasks by downloadManager.maxConcurrentTasks.collectAsState()
 
     var selectedFilter by remember { mutableStateOf("all") } // all, videos, zips, images, active, completed
     var showSettingsSheet by remember { mutableStateOf(false) }
     var taskPendingDelete by remember { mutableStateOf<DownloadTaskItem?>(null) }
+    var seriesGroupPendingDelete by remember { mutableStateOf<DownloadedSeriesGroup?>(null) }
     var previewImageTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
-    var activeZipTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
+    var activeZipTaskPair by remember { mutableStateOf<Pair<DownloadTaskItem, List<DownloadTaskItem>>?>(null) }
+
+    val groupedCompletedSeriesByKey = remember(tasks, extractionStatusMap) {
+        buildSeriesGroupsByKey(context, tasks, extractionStatusMap)
+    }
 
     LaunchedEffect(reopenZipTaskId, tasks) {
         if (!reopenZipTaskId.isNullOrBlank()) {
             val match = tasks.firstOrNull { it.id == reopenZipTaskId }
-            if (match != null && File(match.filePath).exists()) {
-                activeZipTask = match
+            if (match != null && (File(match.filePath).exists() || ZipPackManager.hasExtractedEpisodes(context, match.id))) {
+                val gKey = resolveSeriesGroupKey(match)
+                val groupTasks = groupedCompletedSeriesByKey[gKey]?.tasks ?: listOf(match)
+                activeZipTaskPair = match to groupTasks
             }
             onConsumedReopenZipTask()
         }
     }
 
     val videoTasksCount = remember(tasks) { tasks.count { !it.isImage } }
-    val zipTasksCount = remember(tasks) {
-        tasks.count { !it.isImage && isTaskZipArchive(it) }
+    val seriesTasksList = remember(tasks) {
+        tasks.filter { !it.isImage && (isTaskZipArchive(context, it) || InAppDownloadManager.isSeriesEpisodeTask(it)) }
+    }
+    val seriesDisplayCount = remember(seriesTasksList, groupedCompletedSeriesByKey, extractionStatusMap) {
+        val completedKeys = mutableSetOf<String>()
+        var activeCount = 0
+        for (t in seriesTasksList) {
+            if (t.status == DownloadStatus.COMPLETED && extractionStatusMap[t.id] == null) {
+                completedKeys.add(resolveSeriesGroupKey(t))
+            } else {
+                activeCount++
+            }
+        }
+        completedKeys.size + activeCount
     }
     val imageTasksCount = remember(tasks) { tasks.count { it.isImage } }
 
-    val activeTasksCount = remember(tasks) {
+    val activeTasksCount = remember(tasks, extractionStatusMap) {
         tasks.count {
             it.status == DownloadStatus.DOWNLOADING ||
                 it.status == DownloadStatus.QUEUED ||
                 it.status == DownloadStatus.PAUSED ||
-                it.status == DownloadStatus.FAILED
+                it.status == DownloadStatus.FAILED ||
+                extractionStatusMap[it.id] != null
         }
     }
-    val completedTasksCount = remember(tasks) {
-        tasks.count { it.status == DownloadStatus.COMPLETED }
+    val completedTasksCount = remember(tasks, extractionStatusMap) {
+        tasks.count { it.status == DownloadStatus.COMPLETED && extractionStatusMap[it.id] == null }
     }
     val totalAggregateSpeed = remember(tasks) {
         tasks.filter { it.status == DownloadStatus.DOWNLOADING }.sumOf { it.speedBytesPerSec }
     }
 
-    val filteredTasks = remember(tasks, selectedFilter) {
+    val filteredTasks = remember(tasks, selectedFilter, extractionStatusMap) {
         when (selectedFilter) {
             "videos" -> tasks.filter { !it.isImage }
-            "zips" -> tasks.filter { !it.isImage && isTaskZipArchive(it) }
+            "zips" -> tasks.filter {
+                !it.isImage && (isTaskZipArchive(context, it) || InAppDownloadManager.isSeriesEpisodeTask(it))
+            }
             "images" -> tasks.filter { it.isImage }
-            "active" -> tasks.filter { it.status != DownloadStatus.COMPLETED }
-            "completed" -> tasks.filter { it.status == DownloadStatus.COMPLETED }
+            "active" -> tasks.filter {
+                it.status != DownloadStatus.COMPLETED || extractionStatusMap[it.id] != null
+            }
+            "completed" -> tasks.filter {
+                it.status == DownloadStatus.COMPLETED && extractionStatusMap[it.id] == null
+            }
             else -> tasks
         }
     }
 
-    val filteredVideoTasks = remember(filteredTasks) { filteredTasks.filter { !it.isImage } }
+    val filteredVideoEntries = remember(filteredTasks, groupedCompletedSeriesByKey, extractionStatusMap) {
+        buildFilteredVideoEntries(
+            context = context,
+            filteredTasks = filteredTasks.filter { !it.isImage },
+            groupedSeriesByKey = groupedCompletedSeriesByKey,
+            extractionStatusMap = extractionStatusMap
+        )
+    }
     val filteredImageTasks = remember(filteredTasks) { filteredTasks.filter { it.isImage } }
 
     LazyColumn(
@@ -271,7 +307,7 @@ fun DownloadsScreen(
                             listOf(
                                 "all" to "All (${tasks.size})",
                                 "videos" to "Videos ($videoTasksCount)",
-                                "zips" to "ZIP Packs ($zipTasksCount)",
+                                "zips" to "Series ($seriesDisplayCount)",
                                 "images" to "Images ($imageTasksCount)",
                                 "active" to "Active ($activeTasksCount)",
                                 "completed" to "Done ($completedTasksCount)"
@@ -472,7 +508,7 @@ fun DownloadsScreen(
                         Text(
                             text = when (selectedFilter) {
                                 "videos" -> "No Video Downloads Yet"
-                                "zips" -> "No Downloaded ZIP Packs Yet"
+                                "zips" -> "No Downloaded Series Yet"
                                 "images" -> "No Downloaded Images Yet"
                                 "active" -> "No Active Downloads"
                                 "completed" -> "No Completed Downloads Yet"
@@ -530,69 +566,92 @@ fun DownloadsScreen(
                 }
             }
         } else {
-            if (filteredVideoTasks.isNotEmpty()) {
+            if (filteredVideoEntries.isNotEmpty()) {
                 if (selectedFilter != "videos" && selectedFilter != "zips") {
                     item(key = "videos_section_header") {
                         DownloadSectionHeader(
-                            title = "Videos & Packs",
-                            count = filteredVideoTasks.size,
+                            title = "Movies & Series",
+                            count = filteredVideoEntries.size,
                             icon = Icons.Default.Movie,
                             accentColor = Emerald500
                         )
                     }
                 }
                 items(
-                    items = filteredVideoTasks,
-                    key = { it.id }
-                ) { task ->
-                    DownloadTaskCard(
-                        task = task,
-                        onPause = { downloadManager.pauseDownload(task.id) },
-                        onResume = { downloadManager.resumeDownload(task.id) },
-                        onRetry = { downloadManager.retryDownload(task.id) },
-                        onPlayInApp = {
-                            val file = File(task.filePath)
-                            if (file.exists()) {
-                                val resolvedKey = PlaybackProgressStore.downloadedKey(
-                                    explicitContentKey = task.contentKey,
-                                    contentId = task.contentId,
-                                    filePath = file.absolutePath,
-                                    title = task.title,
-                                    subtitle = task.subtitle
-                                )
-                                val formattedTitle = ContentFormatters.formatInAppDownloadTitle(
-                                    task.title,
-                                    task.subtitle
-                                )
-                                onPlayDownloadedFile(file.absolutePath, formattedTitle, resolvedKey, task.posterUrl)
-                            } else {
-                                Toast.makeText(context, "Downloaded file not found on disk", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onOpenZip = {
-                            val file = File(task.filePath)
-                            if (file.exists()) {
-                                if (onOpenZipViewer != null) {
-                                    onOpenZipViewer(task)
-                                } else {
-                                    activeZipTask = task
-                                }
-                            } else {
-                                Toast.makeText(context, "Downloaded ZIP file not found on disk", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onViewImage = { previewImageTask = task },
-                        onOpenExternal = {
-                            openDownloadedFileExternally(context, task)
-                        },
-                        onShareFile = {
-                            shareDownloadedFile(context, task)
-                        },
-                        onOpenContent = if (task.contentId.isNotBlank() && onOpenContentDetails != null) {
-                            { onOpenContentDetails(task.contentId) }
-                        } else null,
-                        onDelete = { taskPendingDelete = task }
-                    )
+                    items = filteredVideoEntries,
+                    key = { it.itemKey }
+                ) { entry ->
+                    when (entry) {
+                        is DownloadsVideoEntry.SeriesGroup -> {
+                            val grp = entry.group
+                            DownloadSeriesPackCard(
+                                group = grp,
+                                onViewEpisodes = {
+                                    when {
+                                        onOpenSeriesViewer != null -> onOpenSeriesViewer(grp.primaryTask, grp.tasks)
+                                        grp.tasks.size == 1 && onOpenZipViewer != null -> onOpenZipViewer(grp.primaryTask)
+                                        else -> activeZipTaskPair = grp.primaryTask to grp.tasks
+                                    }
+                                },
+                                onOpenContent = if (grp.contentId.isNotBlank() && onOpenContentDetails != null) {
+                                    { onOpenContentDetails(grp.contentId) }
+                                } else null,
+                                onDeleteSeries = { seriesGroupPendingDelete = grp }
+                            )
+                        }
+                        is DownloadsVideoEntry.SingleTask -> {
+                            val task = entry.task
+                            DownloadTaskCard(
+                                task = task,
+                                extractionProgress = extractionStatusMap[task.id],
+                                onPause = { downloadManager.pauseDownload(task.id) },
+                                onResume = { downloadManager.resumeDownload(task.id) },
+                                onRetry = { downloadManager.retryDownload(task.id) },
+                                onPlayInApp = {
+                                    val file = File(task.filePath)
+                                    if (file.exists() && file.isFile) {
+                                        val resolvedKey = PlaybackProgressStore.downloadedKey(
+                                            explicitContentKey = task.contentKey,
+                                            contentId = task.contentId,
+                                            filePath = file.absolutePath,
+                                            title = task.title,
+                                            subtitle = task.subtitle
+                                        )
+                                        val formattedTitle = ContentFormatters.formatInAppDownloadTitle(
+                                            task.title,
+                                            task.subtitle
+                                        )
+                                        onPlayDownloadedFile(file.absolutePath, formattedTitle, resolvedKey, task.posterUrl)
+                                    } else {
+                                        Toast.makeText(context, "Downloaded file not found on disk", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onOpenZip = {
+                                    val file = File(task.filePath)
+                                    if (file.exists() || ZipPackManager.hasExtractedEpisodes(context, task.id)) {
+                                        when {
+                                            onOpenSeriesViewer != null -> onOpenSeriesViewer(task, listOf(task))
+                                            onOpenZipViewer != null -> onOpenZipViewer(task)
+                                            else -> activeZipTaskPair = task to listOf(task)
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Downloaded episodes not found on disk", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onViewImage = { previewImageTask = task },
+                                onOpenExternal = {
+                                    openDownloadedFileExternally(context, task)
+                                },
+                                onShareFile = {
+                                    shareDownloadedFile(context, task)
+                                },
+                                onOpenContent = if (task.contentId.isNotBlank() && onOpenContentDetails != null) {
+                                    { onOpenContentDetails(task.contentId) }
+                                } else null,
+                                onDelete = { taskPendingDelete = task }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -643,12 +702,13 @@ fun DownloadsScreen(
         }
     }
 
-    // In-App ZIP Pack Episodes & Seasons Viewer Modal
-    val currentZipTask = activeZipTask
-    if (currentZipTask != null) {
+    // In-App Series / ZIP Pack Episodes Viewer Modal
+    val currentZipPair = activeZipTaskPair
+    if (currentZipPair != null) {
         ZipViewerModal(
-            task = currentZipTask,
-            onDismiss = { activeZipTask = null },
+            task = currentZipPair.first,
+            seriesTasks = currentZipPair.second,
+            onDismiss = { activeZipTaskPair = null },
             onPlayEpisode = onPlayDownloadedFile,
             onPlayZipEpisode = onPlayZipEpisode
         )
@@ -767,6 +827,112 @@ fun DownloadsScreen(
                             .fillMaxSize()
                             .clip(RoundedCornerShape(12.dp))
                     )
+                }
+            }
+        }
+    }
+
+    // Series Group Delete Confirmation Dialog
+    val targetSeriesGroup = seriesGroupPendingDelete
+    if (targetSeriesGroup != null) {
+        AnimatedModalDialog(
+            visible = true,
+            onDismissRequest = { seriesGroupPendingDelete = null },
+            style = ModalAnimationStyle.CONTAINER
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .widthIn(max = 420.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Remove Series Downloads?",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { seriesGroupPendingDelete = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${targetSeriesGroup.seriesTitle} (${targetSeriesGroup.episodeCount} episode${if (targetSeriesGroup.episodeCount == 1) "" else "s"} • ${InAppDownloadManager.formatBytes(targetSeriesGroup.totalBytes)})",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                targetSeriesGroup.tasks.forEach { t ->
+                                    downloadManager.removeDownload(t.id, deleteFile = false)
+                                }
+                                seriesGroupPendingDelete = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Remove From List Only",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                targetSeriesGroup.tasks.forEach { t ->
+                                    downloadManager.removeDownload(t.id, deleteFile = true)
+                                }
+                                seriesGroupPendingDelete = null
+                                Toast.makeText(context, "Series downloads deleted", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Delete Files",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1159,6 +1325,7 @@ private fun DownloadSectionHeader(
 @Composable
 private fun DownloadTaskCard(
     task: DownloadTaskItem,
+    extractionProgress: Pair<Int, String>? = null,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRetry: () -> Unit,
@@ -1170,18 +1337,23 @@ private fun DownloadTaskCard(
     onOpenContent: (() -> Unit)?,
     onDelete: () -> Unit
 ) {
-    val isDownloading = task.status == DownloadStatus.DOWNLOADING
-    val isQueued = task.status == DownloadStatus.QUEUED
-    val isPaused = task.status == DownloadStatus.PAUSED
-    val isCompleted = task.status == DownloadStatus.COMPLETED
-    val isFailed = task.status == DownloadStatus.FAILED
-    val isZipArchive = remember(task.id, task.isZip, task.filePath, task.status) {
-        !task.isImage && isTaskZipArchive(task)
-    }
     val cardContext = LocalContext.current
+    val isExtracting = extractionProgress != null
+    val isDownloading = !isExtracting && task.status == DownloadStatus.DOWNLOADING
+    val isQueued = !isExtracting && task.status == DownloadStatus.QUEUED
+    val isPaused = !isExtracting && task.status == DownloadStatus.PAUSED
+    val isCompleted = !isExtracting && task.status == DownloadStatus.COMPLETED
+    val isFailed = !isExtracting && task.status == DownloadStatus.FAILED
+    val isZipArchive = remember(task.id, task.isZip, task.isZipPack, task.filePath, task.status) {
+        !task.isImage && isTaskZipArchive(cardContext, task)
+    }
+    val hasDirectFile = remember(task.id, task.filePath, task.status) {
+        val f = File(task.filePath)
+        f.exists() && f.isFile
+    }
     val progressRev by PlaybackProgressStore.progressRevision.collectAsState()
     val savedResumeProgress = remember(task.id, task.contentKey, task.contentId, task.filePath, task.status, progressRev) {
-        if (!task.isImage && task.status == DownloadStatus.COMPLETED) {
+        if (!task.isImage && task.status == DownloadStatus.COMPLETED && hasDirectFile) {
             val k = PlaybackProgressStore.downloadedKey(
                 explicitContentKey = task.contentKey,
                 contentId = task.contentId,
@@ -1193,20 +1365,22 @@ private fun DownloadTaskCard(
         } else null
     }
 
-    val statusColor = when (task.status) {
-        DownloadStatus.DOWNLOADING -> Emerald500
-        DownloadStatus.QUEUED -> Color(0xFF38BDF8)
-        DownloadStatus.PAUSED -> Color(0xFFF59E0B)
-        DownloadStatus.COMPLETED -> Color(0xFF10B981)
-        DownloadStatus.FAILED -> Color(0xFFEF4444)
+    val statusColor = when {
+        isExtracting -> Color(0xFF8B5CF6)
+        task.status == DownloadStatus.DOWNLOADING -> Emerald500
+        task.status == DownloadStatus.QUEUED -> Color(0xFF38BDF8)
+        task.status == DownloadStatus.PAUSED -> Color(0xFFF59E0B)
+        task.status == DownloadStatus.COMPLETED -> Color(0xFF10B981)
+        else -> Color(0xFFEF4444)
     }
 
-    val statusLabel = when (task.status) {
-        DownloadStatus.DOWNLOADING -> "DOWNLOADING (${task.threadCount}x)"
-        DownloadStatus.QUEUED -> "QUEUED"
-        DownloadStatus.PAUSED -> "PAUSED"
-        DownloadStatus.COMPLETED -> "COMPLETED"
-        DownloadStatus.FAILED -> "FAILED"
+    val statusLabel = when {
+        isExtracting -> "EXTRACTING (${extractionProgress?.first ?: 0}%)"
+        task.status == DownloadStatus.DOWNLOADING -> "DOWNLOADING (${task.threadCount}x)"
+        task.status == DownloadStatus.QUEUED -> "QUEUED"
+        task.status == DownloadStatus.PAUSED -> "PAUSED"
+        task.status == DownloadStatus.COMPLETED -> "COMPLETED"
+        else -> "FAILED"
     }
 
     Surface(
@@ -1214,8 +1388,11 @@ private fun DownloadTaskCard(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         border = BorderStroke(
             1.dp,
-            if (isDownloading) Emerald500.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+            when {
+                isExtracting -> Color(0xFF8B5CF6).copy(alpha = 0.5f)
+                isDownloading -> Emerald500.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1320,7 +1497,7 @@ private fun DownloadTaskCard(
                                     color = Color(0xFF8B5CF6).copy(alpha = 0.18f)
                                 ) {
                                     Text(
-                                        text = "ZIP PACK",
+                                        text = if (hasDirectFile) "ZIP PACK" else "SERIES PACK",
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Black,
                                         color = Color(0xFFA78BFA),
@@ -1328,13 +1505,17 @@ private fun DownloadTaskCard(
                                     )
                                 }
                             }
-                            if (task.subtitle.isNotBlank()) {
+                            val cleanQualitySub = remember(task.subtitle) {
+                                ContentFormatters.extractCleanZipQuality(task.subtitle, "")
+                                    .ifBlank { ContentFormatters.stripUnnecessarySitesAndNoise(task.subtitle) }
+                            }
+                            if (cleanQualitySub.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(5.dp),
                                     color = MaterialTheme.colorScheme.surface
                                 ) {
                                     Text(
-                                        text = task.subtitle,
+                                        text = cleanQualitySub,
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1346,28 +1527,30 @@ private fun DownloadTaskCard(
                             }
                         }
 
-                        // Share Downloaded File Button (Top-Right Corner)
-                        Box(
-                            modifier = Modifier
-                                .padding(start = 8.dp)
-                                .size(24.dp)
-                                .testTag("share_download_${task.id}")
-                                .tvFocusTarget(
-                                    label = "Share ${task.fileName.ifBlank { task.title }}",
-                                    category = "DOWNLOAD",
-                                    shape = CircleShape
+                        // Share Downloaded File Button (Top-Right Corner, only for single direct files)
+                        if (isCompleted && hasDirectFile) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(24.dp)
+                                    .testTag("share_download_${task.id}")
+                                    .tvFocusTarget(
+                                        label = "Share ${task.fileName.ifBlank { task.title }}",
+                                        category = "DOWNLOAD",
+                                        shape = CircleShape
+                                    )
+                                    .clip(CircleShape)
+                                    .background(Emerald500.copy(alpha = 0.14f))
+                                    .clickable(onClick = onShareFile),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Share File",
+                                    tint = Emerald500,
+                                    modifier = Modifier.size(12.5.dp)
                                 )
-                                .clip(CircleShape)
-                                .background(Emerald500.copy(alpha = 0.14f))
-                                .clickable(onClick = onShareFile),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share File",
-                                tint = Emerald500,
-                                modifier = Modifier.size(12.5.dp)
-                            )
+                            }
                         }
                     }
 
@@ -1411,7 +1594,16 @@ private fun DownloadTaskCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    if (isDownloading) {
+                    if (isExtracting && extractionProgress != null) {
+                        Text(
+                            text = extractionProgress.second.ifBlank { "Extracting episodes…" },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFA78BFA),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (isDownloading) {
                         val speedStr = InAppDownloadManager.formatSpeed(task.speedBytesPerSec)
                         val etaStr = InAppDownloadManager.formatEta(task.etaSeconds)
                         Text(
@@ -1436,10 +1628,16 @@ private fun DownloadTaskCard(
                 }
             }
 
-            // Progress Bar for active/paused/failed tasks
+            // Progress Bar for active/paused/failed/extracting tasks
             if (!isCompleted) {
                 LinearProgressIndicator(
-                    progress = { task.progressFraction },
+                    progress = {
+                        if (isExtracting && extractionProgress != null) {
+                            (extractionProgress.first.coerceIn(0, 100)) / 100f
+                        } else {
+                            task.progressFraction
+                        }
+                    },
                     color = statusColor,
                     trackColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
@@ -1456,6 +1654,36 @@ private fun DownloadTaskCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when {
+                    isExtracting -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF8B5CF6).copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFFA78BFA),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = extractionProgress?.second?.ifBlank { "Extracting…" } ?: "Extracting…",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFA78BFA),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                     isDownloading || isQueued -> {
                         Button(
                             onClick = onPause,
@@ -1616,32 +1844,34 @@ private fun DownloadTaskCard(
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = onOpenExternal,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .tvFocusTarget(
-                                    label = "Open ${task.title} Externally",
-                                    category = "DOWNLOAD",
-                                    shape = RoundedCornerShape(10.dp)
+                        if (hasDirectFile) {
+                            OutlinedButton(
+                                onClick = onOpenExternal,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .tvFocusTarget(
+                                        label = "Open ${task.title} Externally",
+                                        category = "DOWNLOAD",
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                            ) {
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        task.isImage -> "Open With"
+                                        isZipArchive -> "Open With"
+                                        else -> "External Player"
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                        ) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = when {
-                                    task.isImage -> "Open With"
-                                    isZipArchive -> "Open With"
-                                    else -> "External Player"
-                                },
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            }
                         }
                     }
                 }
@@ -1673,6 +1903,340 @@ private fun DownloadTaskCard(
     }
 }
 
+private data class DownloadedSeriesGroup(
+    val key: String,
+    val seriesTitle: String,
+    val posterUrl: String,
+    val contentId: String,
+    val primaryTask: DownloadTaskItem,
+    val tasks: List<DownloadTaskItem>,
+    val episodeCount: Int,
+    val totalBytes: Long,
+    val qualityTags: List<String>,
+    val sortTimestamp: Long
+)
+
+private sealed class DownloadsVideoEntry(
+    val itemKey: String,
+    val sortTimestamp: Long
+) {
+    class SingleTask(val task: DownloadTaskItem) :
+        DownloadsVideoEntry(itemKey = task.id, sortTimestamp = task.createdAt)
+
+    class SeriesGroup(val group: DownloadedSeriesGroup) :
+        DownloadsVideoEntry(itemKey = "series_group_${group.key}", sortTimestamp = group.sortTimestamp)
+}
+
+private fun resolveSeriesGroupKey(task: DownloadTaskItem): String {
+    if (task.contentId.isNotBlank()) {
+        return "cid_${task.contentId.trim()}"
+    }
+    val base = InAppDownloadManager.resolveSeriesBaseTitleForTask(task)
+        .lowercase(Locale.ROOT)
+        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .trim()
+    return if (base.isNotBlank()) "title_$base" else "task_${task.id}"
+}
+
+private fun buildSeriesGroupsByKey(
+    context: Context,
+    tasks: List<DownloadTaskItem>,
+    extractionStatusMap: Map<String, Pair<Int, String>>
+): Map<String, DownloadedSeriesGroup> {
+    val completedSeriesTasks = tasks.filter { task ->
+        !task.isImage &&
+            task.status == DownloadStatus.COMPLETED &&
+            extractionStatusMap[task.id] == null &&
+            (isTaskZipArchive(context, task) || InAppDownloadManager.isSeriesEpisodeTask(task))
+    }
+    if (completedSeriesTasks.isEmpty()) return emptyMap()
+
+    return completedSeriesTasks
+        .groupBy { resolveSeriesGroupKey(it) }
+        .mapValues { (groupKey, groupTasks) ->
+            val primaryTask = groupTasks.firstOrNull { it.isZipPack } ?: groupTasks.first()
+            val seriesTitle = InAppDownloadManager.resolveSeriesBaseTitleForTask(primaryTask)
+            val poster = groupTasks.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl.orEmpty()
+            val contentId = groupTasks.firstOrNull { it.contentId.isNotBlank() }?.contentId.orEmpty()
+
+            var episodeCount = 0
+            var totalBytes = 0L
+            val qualitySet = linkedSetOf<String>()
+
+            for (t in groupTasks) {
+                val qTag = ContentFormatters.extractCleanZipQuality(t.subtitle, "")
+                    .ifBlank { ContentFormatters.resolvePlaybackQuality(t.subtitle, "") }
+                if (qTag.isNotBlank()) qualitySet.add(qTag)
+
+                val f = if (t.filePath.isNotBlank()) File(t.filePath) else null
+                if (t.isZipPack) {
+                    val inspect = if (f != null && f.isDirectory) {
+                        runCatching { ZipPackManager.inspectExtractedDirectorySync(context, t.id, t.title, seriesTitle, t.subtitle) }.getOrNull()
+                    } else if (f != null && f.isFile) {
+                        ZipPackManager.getCachedInspectResult(context, f, t.id, seriesTitle, t.subtitle)
+                            ?: if (ZipPackManager.hasExtractedEpisodes(context, t.id)) {
+                                runCatching { ZipPackManager.inspectExtractedDirectorySync(context, t.id, t.title, seriesTitle, t.subtitle) }.getOrNull()
+                            } else null
+                    } else null
+
+                    if (inspect != null && inspect.videoEntries.isNotEmpty()) {
+                        episodeCount += inspect.videoEntries.size
+                        val dirBytes = inspect.videoEntries.sumOf { e ->
+                            e.extractedFile?.takeIf { it.exists() }?.length() ?: e.uncompressedSize
+                        }
+                        totalBytes += dirBytes.coerceAtLeast(t.totalBytes.coerceAtLeast(t.downloadedBytes))
+                    } else {
+                        episodeCount += 1
+                        totalBytes += t.totalBytes.coerceAtLeast(t.downloadedBytes)
+                    }
+                } else {
+                    episodeCount += 1
+                    val fBytes = f?.takeIf { it.exists() && it.isFile }?.length() ?: 0L
+                    totalBytes += if (fBytes > 0L) fBytes else t.totalBytes.coerceAtLeast(t.downloadedBytes)
+                }
+            }
+
+            DownloadedSeriesGroup(
+                key = groupKey,
+                seriesTitle = seriesTitle,
+                posterUrl = poster,
+                contentId = contentId,
+                primaryTask = primaryTask,
+                tasks = groupTasks,
+                episodeCount = episodeCount.coerceAtLeast(groupTasks.size),
+                totalBytes = totalBytes,
+                qualityTags = qualitySet.toList(),
+                sortTimestamp = groupTasks.maxOfOrNull { it.createdAt } ?: primaryTask.createdAt
+            )
+        }
+}
+
+private fun buildFilteredVideoEntries(
+    context: Context,
+    filteredTasks: List<DownloadTaskItem>,
+    groupedSeriesByKey: Map<String, DownloadedSeriesGroup>,
+    extractionStatusMap: Map<String, Pair<Int, String>>
+): List<DownloadsVideoEntry> {
+    if (filteredTasks.isEmpty()) return emptyList()
+    val emittedGroupKeys = HashSet<String>()
+    val result = mutableListOf<DownloadsVideoEntry>()
+
+    for (task in filteredTasks) {
+        val isCompletedSeries = task.status == DownloadStatus.COMPLETED &&
+            extractionStatusMap[task.id] == null &&
+            (isTaskZipArchive(context, task) || InAppDownloadManager.isSeriesEpisodeTask(task))
+
+        if (isCompletedSeries) {
+            val gKey = resolveSeriesGroupKey(task)
+            if (emittedGroupKeys.add(gKey)) {
+                val grp = groupedSeriesByKey[gKey]
+                if (grp != null) {
+                    result += DownloadsVideoEntry.SeriesGroup(grp)
+                } else {
+                    result += DownloadsVideoEntry.SingleTask(task)
+                }
+            }
+        } else {
+            result += DownloadsVideoEntry.SingleTask(task)
+        }
+    }
+    return result
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DownloadSeriesPackCard(
+    group: DownloadedSeriesGroup,
+    onViewEpisodes: () -> Unit,
+    onOpenContent: (() -> Unit)?,
+    onDeleteSeries: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("download_series_card_${group.key}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (group.posterUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = group.posterUrl,
+                        contentDescription = group.seriesTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(50.dp)
+                            .height(70.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF18181B))
+                            .clickable(onClick = onOpenContent ?: onViewEpisodes)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .width(50.dp)
+                            .height(70.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Emerald500.copy(alpha = 0.14f))
+                            .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onViewEpisodes),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VideoLibrary,
+                            contentDescription = null,
+                            tint = Emerald500,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = Color(0xFF10B981).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "COMPLETED",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF10B981),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = Color(0xFF8B5CF6).copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = "SERIES",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFA78BFA),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        group.qualityTags.take(2).forEach { qTag ->
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = MaterialTheme.colorScheme.surface
+                            ) {
+                                Text(
+                                    text = qTag,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = group.seriesTitle,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    val epWord = if (group.episodeCount == 1) "Episode" else "Episodes"
+                    val sizeText = InAppDownloadManager.formatBytes(group.totalBytes)
+                    Text(
+                        text = if (group.totalBytes > 0L) {
+                            "${group.episodeCount} $epWord • $sizeText"
+                        } else {
+                            "${group.episodeCount} $epWord"
+                        },
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onViewEpisodes,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Emerald500,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .testTag("view_series_episodes_${group.key}")
+                        .tvFocusTarget(
+                            label = "View Episodes of ${group.seriesTitle}",
+                            category = "DOWNLOAD",
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                ) {
+                    Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "View Episodes",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .testTag("delete_series_${group.key}")
+                        .tvFocusTarget(
+                            label = "Delete ${group.seriesTitle}",
+                            category = "DOWNLOAD",
+                            shape = CircleShape
+                        )
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                        .clickable(onClick = onDeleteSeries),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Delete Series",
+                        tint = Color(0xFFEF4444),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
     if (task.status != DownloadStatus.COMPLETED) {
         Toast.makeText(
@@ -1683,24 +2247,28 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
         return
     }
     try {
-        val isZip = isTaskZipArchive(task)
+        val isZip = isTaskZipArchive(context, task)
         val originalFileName = if (task.isImage) {
             task.fileName.ifBlank {
-                com.moviznow.app.data.util.ContentFormatters.buildImageDownloadFileName(
+                ContentFormatters.buildImageDownloadFileName(
                     displayTitle = task.title,
                     imageUrl = task.streamUrl,
                     isPoster = task.subtitle.equals("Poster", ignoreCase = true)
                 )
             }
         } else {
-            com.moviznow.app.data.util.ContentFormatters.buildDownloadFileName(
-                displayTitle = task.fileName.ifBlank { task.title },
+            ContentFormatters.buildDownloadFileName(
+                displayTitle = task.title,
                 streamUrl = task.streamUrl,
                 linkName = task.subtitle,
                 forceZip = isZip
             )
         }
         var file = File(task.filePath)
+        if (file.isDirectory) {
+            Toast.makeText(context, "Open View Episodes to share individual episodes", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (file.exists() && file.name != originalFileName) {
             val renamedTarget = File(file.parentFile, originalFileName)
             if (!renamedTarget.exists() && file.renameTo(renamedTarget)) {
@@ -1726,7 +2294,7 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
             "application/zip"
         } else {
             task.mimeType.ifBlank {
-                com.moviznow.app.data.util.ContentFormatters.resolveDownloadMimeType(originalFileName)
+                ContentFormatters.resolveDownloadMimeType(originalFileName)
             }
         }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1747,11 +2315,15 @@ private fun shareDownloadedFile(context: Context, task: DownloadTaskItem) {
     }
 }
 
-private fun isTaskZipArchive(task: DownloadTaskItem): Boolean {
+private fun isTaskZipArchive(context: Context, task: DownloadTaskItem): Boolean {
     if (task.isZip) return true
+    if (task.isZipPack && task.status == DownloadStatus.COMPLETED) {
+        if (task.filePath.isNotBlank() && File(task.filePath).isDirectory) return true
+        if (ZipPackManager.hasExtractedEpisodes(context, task.id)) return true
+    }
     if (task.status == DownloadStatus.COMPLETED && task.filePath.isNotBlank()) {
         val file = File(task.filePath)
-        if (ZipPackManager.isZipFile(file)) return true
+        if (file.exists() && file.isFile && ZipPackManager.isZipFile(file)) return true
     }
     return false
 }
@@ -1759,6 +2331,10 @@ private fun isTaskZipArchive(task: DownloadTaskItem): Boolean {
 private fun openDownloadedFileExternally(context: Context, task: DownloadTaskItem) {
     try {
         val file = File(task.filePath)
+        if (file.isDirectory) {
+            Toast.makeText(context, "Open View Episodes to launch an episode externally", Toast.LENGTH_SHORT).show()
+            return
+        }
         val uri: Uri = if (file.exists()) {
             FileProvider.getUriForFile(
                 context,
@@ -1772,7 +2348,7 @@ private fun openDownloadedFileExternally(context: Context, task: DownloadTaskIte
             return
         }
 
-        val isZip = isTaskZipArchive(task)
+        val isZip = isTaskZipArchive(context, task)
         val fallbackMime = when {
             task.isImage -> "image/*"
             isZip -> "application/zip"

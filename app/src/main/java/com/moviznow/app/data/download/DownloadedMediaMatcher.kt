@@ -43,7 +43,8 @@ object DownloadedMediaMatcher {
     private val RES_TAG_REGEX = Regex("""(?i)\b(2160p|1440p|1080p|720p|540p|480p|360p|240p|4k|2k|8k|uhd|fhd|hd)\b""")
 
     private fun normalizeTitle(raw: String): String {
-        return raw
+        val cleaned = ContentFormatters.cleanSeriesBaseTitle(raw).ifBlank { raw }
+        return cleaned
             .replace(YEAR_SUFFIX_REGEX, "")
             .replace(Regex("""(?i)\b(?:zip\s*pack|zip|rar|complete|season\s*\d{1,2}|s\d{1,2}\s*e\d{1,3}|s\d{1,2})\b"""), " ")
             .lowercase(Locale.ROOT)
@@ -67,13 +68,9 @@ object DownloadedMediaMatcher {
     }
 
     private fun cleanZipQualityLabel(subtitle: String, fallbackQuality: String = ""): String {
-        val clean = subtitle
-            .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-            .trim('-', '[', ']', '(', ')')
-        return ContentFormatters.resolvePlaybackQuality(clean, fallbackQuality)
-            .ifBlank { clean }
+        return ContentFormatters.extractCleanZipQuality(subtitle, fallbackQuality)
+            .ifBlank { ContentFormatters.resolvePlaybackQuality(subtitle, fallbackQuality) }
+            .ifBlank { ContentFormatters.stripUnnecessarySitesAndNoise(subtitle) }
     }
 
     suspend fun findLocalSourcesForMovie(
@@ -191,8 +188,9 @@ object DownloadedMediaMatcher {
                     streamUrl = task.streamUrl
                 )
             } else {
-                val zipFile = File(task.filePath)
-                if (!zipFile.exists() || !zipFile.isFile || zipFile.length() <= 0L) continue
+                val pathFile = File(task.filePath)
+                val hasExtracted = ZipPackManager.hasExtractedEpisodes(context, task.id)
+                if (!hasExtracted && (!pathFile.exists() || (pathFile.isFile && pathFile.length() <= 0L))) continue
 
                 val byContentId = content.id.isNotBlank() && task.contentId == content.id
                 val byZipUrl = (task.sourceUrl.isNotBlank() && task.sourceUrl in seasonZipUrls) ||
@@ -201,13 +199,27 @@ object DownloadedMediaMatcher {
                     normalizeTitle(ContentFormatters.formatInAppDownloadTitle(task.title, task.subtitle)) == normalizedSeriesTitle
                 if (!byContentId && !byZipUrl && !byTitle) continue
 
-                val inspectRes = ZipPackManager.getCachedInspectResult(context, zipFile, task.id)
-                    ?: ZipPackManager.inspectZip(
-                        context = context,
-                        zipFile = zipFile,
-                        taskId = task.id,
-                        fallbackTitle = "${task.title} ${task.subtitle} ${task.fileName}"
-                    )
+                val inspectRes = ZipPackManager.inspectTaskOrDirectory(
+                    context = context,
+                    pathFile = pathFile,
+                    taskId = task.id,
+                    fallbackTitle = "${task.title} ${task.subtitle} ${task.fileName}",
+                    seriesTitle = content.title,
+                    qualityLabel = task.subtitle
+                ) ?: ZipPackManager.getCachedInspectResult(
+                    context = context,
+                    zipFile = pathFile,
+                    taskId = task.id,
+                    seriesTitle = content.title,
+                    qualityLabel = task.subtitle
+                ) ?: ZipPackManager.inspectZip(
+                    context = context,
+                    zipFile = pathFile,
+                    taskId = task.id,
+                    fallbackTitle = "${task.title} ${task.subtitle} ${task.fileName}",
+                    seriesTitle = content.title,
+                    qualityLabel = task.subtitle
+                )
                 if (!inspectRes.isValidZip) continue
 
                 val zipEntry = inspectRes.videoEntries.firstOrNull { entry ->
@@ -233,7 +245,7 @@ object DownloadedMediaMatcher {
                     sizeBytes = byteLen,
                     isZipEntry = true,
                     zipTaskId = task.id,
-                    zipFilePath = zipFile.absolutePath,
+                    zipFilePath = pathFile.absolutePath,
                     zipEntryName = zipEntry.entryName,
                     zipQualityLabel = task.subtitle,
                     zipSeriesTitle = content.title,

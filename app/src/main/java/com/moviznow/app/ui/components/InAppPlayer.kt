@@ -828,13 +828,12 @@ private fun InAppPlayerContent(
                 }
             }
 
-            val cleanQuality = session.zipQualityLabel
-                .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-                .trim('-', '[', ']', '(', ')')
-            val resolvedQuality = ContentFormatters.resolvePlaybackQuality(cleanQuality, contentItem.quality)
-                .ifBlank { cleanQuality.ifBlank { matchedZipEntry.extension } }
+            val resolvedQuality = ContentFormatters.extractCleanZipQuality(
+                qualityLabel = session.zipQualityLabel,
+                rawFileName = matchedZipEntry.fileName
+            ).ifBlank {
+                ContentFormatters.resolvePlaybackQuality(session.zipQualityLabel, contentItem.quality)
+            }.ifBlank { matchedZipEntry.extension.ifBlank { "Offline" } }
             val newTitle = ContentFormatters.formatSeriesEpisodePlaybackTitle(
                 seriesTitle = contentItem.title,
                 seasonNumber = targetSeason.seasonNumber,
@@ -902,18 +901,27 @@ private fun InAppPlayerContent(
                 currentUrl = fileUri
             }
 
-            val alreadyExtracted = matchedZipEntry.extractedFile?.takeIf { it.exists() && it.length() > 0L }
+            val alreadyExtracted = matchedZipEntry.extractedFile?.takeIf { it.exists() && it.isFile && it.length() > 0L }
                 ?: ZipPackManager.getExistingExtractedFile(context, session.zipTaskId, matchedZipEntry)
             if (alreadyExtracted != null) {
-                ZipPackManager.ensureSubtitleAndExportAsync(
-                    context = context,
-                    zipFile = File(zipFilePath),
-                    entry = matchedZipEntry,
-                    extractedFile = alreadyExtracted,
-                    seriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title },
-                    qualityLabel = session.zipQualityLabel
-                )
+                val zipFileObj = File(zipFilePath)
+                if (zipFileObj.exists() && zipFileObj.isFile) {
+                    ZipPackManager.ensureSubtitleAndExportAsync(
+                        context = context,
+                        zipFile = zipFileObj,
+                        entry = matchedZipEntry,
+                        extractedFile = alreadyExtracted,
+                        seriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title },
+                        qualityLabel = session.zipQualityLabel
+                    )
+                }
                 applyZipEpisodeFile(alreadyExtracted)
+                return
+            }
+
+            val zipFileObj = File(zipFilePath)
+            if (!zipFileObj.exists() || !zipFileObj.isFile) {
+                showShortcutFeedback("Episode file not found on disk")
                 return
             }
 
@@ -923,7 +931,7 @@ private fun InAppPlayerContent(
                 try {
                     val outFile = ZipPackManager.extractVideoEntry(
                         context = context,
-                        zipFile = File(zipFilePath),
+                        zipFile = zipFileObj,
                         taskId = session.zipTaskId,
                         entry = matchedZipEntry,
                         seriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title },
@@ -1720,34 +1728,64 @@ private fun InAppPlayerContent(
             return
         }
 
-        // If this quality option points to a downloaded ZIP pack whose entry has not been unzipped yet, extract it now
-        if (option.isDownloaded && option.zipFilePath.isNotBlank() && option.zipEntryName.isNotBlank()) {
+        // If this quality option points to a downloaded series/ZIP pack, use extracted file or extract lazily
+        if (option.isDownloaded && (option.zipFilePath.isNotBlank() || option.zipTaskId.isNotBlank()) && option.zipEntryName.isNotBlank()) {
             scope.launch {
                 isSwitchingQuality = true
                 activePopup = PlayerPopupMode.NONE
                 try {
-                    val zipFile = File(option.zipFilePath)
-                    val inspectRes = ZipPackManager.getCachedInspectResult(context, zipFile, option.zipTaskId)
-                        ?: ZipPackManager.inspectZip(
+                    val pathFile = File(option.zipFilePath)
+                    val sTitle = option.zipSeriesTitle.ifBlank { matchingContent?.title.orEmpty() }
+                    val qLabel = option.zipQualityLabel.ifBlank { option.qualityName }
+                    val inspectRes = ZipPackManager.inspectTaskOrDirectory(
+                        context = context,
+                        pathFile = pathFile,
+                        taskId = option.zipTaskId,
+                        fallbackTitle = "$sTitle $qLabel",
+                        seriesTitle = sTitle,
+                        qualityLabel = qLabel
+                    ) ?: ZipPackManager.getCachedInspectResult(
+                        context = context,
+                        zipFile = pathFile,
+                        taskId = option.zipTaskId,
+                        seriesTitle = sTitle,
+                        qualityLabel = qLabel
+                    ) ?: if (pathFile.exists() && pathFile.isFile) {
+                        ZipPackManager.inspectZip(
                             context = context,
-                            zipFile = zipFile,
+                            zipFile = pathFile,
                             taskId = option.zipTaskId,
-                            fallbackTitle = "${option.zipSeriesTitle} ${option.zipQualityLabel}"
+                            fallbackTitle = "$sTitle $qLabel",
+                            seriesTitle = sTitle,
+                            qualityLabel = qLabel
                         )
-                    val zipEntry = inspectRes.videoEntries.firstOrNull { it.entryName == option.zipEntryName }
+                    } else null
+
+                    val zipEntry = inspectRes?.videoEntries?.firstOrNull { it.entryName == option.zipEntryName }
                     if (zipEntry == null) {
                         isSwitchingQuality = false
-                        showShortcutFeedback("Episode not found inside downloaded ZIP")
+                        showShortcutFeedback("Episode not found in downloaded series")
                         return@launch
                     }
-                    val outFile = ZipPackManager.extractVideoEntry(
-                        context = context,
-                        zipFile = zipFile,
-                        taskId = option.zipTaskId,
-                        entry = zipEntry,
-                        seriesTitle = option.zipSeriesTitle.ifBlank { matchingContent?.title.orEmpty() },
-                        qualityLabel = option.zipQualityLabel.ifBlank { option.qualityName }
-                    )
+                    val outFile = zipEntry.extractedFile?.takeIf { it.exists() && it.isFile && it.length() > 0L }
+                        ?: ZipPackManager.getExistingExtractedFile(context, option.zipTaskId, zipEntry)
+                        ?: if (pathFile.exists() && pathFile.isFile) {
+                            ZipPackManager.extractVideoEntry(
+                                context = context,
+                                zipFile = pathFile,
+                                taskId = option.zipTaskId,
+                                entry = zipEntry,
+                                seriesTitle = sTitle,
+                                qualityLabel = qLabel
+                            )
+                        } else null
+
+                    if (outFile == null) {
+                        isSwitchingQuality = false
+                        showShortcutFeedback("Downloaded episode file not found")
+                        return@launch
+                    }
+
                     val fileUri = Uri.fromFile(outFile).toString()
                     qualityOptionsState = qualityOptionsState.map {
                         if (it.id == option.id) it.copy(resolvedUrl = fileUri) else it
@@ -1767,7 +1805,7 @@ private fun InAppPlayerContent(
                     throw ce
                 } catch (e: Exception) {
                     isSwitchingQuality = false
-                    showShortcutFeedback("Failed to open ZIP quality: ${e.localizedMessage ?: "Error"}")
+                    showShortcutFeedback("Failed to open downloaded quality: ${e.localizedMessage ?: "Error"}")
                 }
             }
             return

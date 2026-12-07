@@ -26,6 +26,34 @@ object ContentFormatters {
     private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
     private val MEDIA_EXTENSION_REGEX = Regex("""\.(mp4|mkv|zip|webm|avi|mov|m4v|ts|rar)$""", RegexOption.IGNORE_CASE)
     private val IMAGE_EXTENSION_REGEX = Regex("""\.(jpe?g|png|webp)$""", RegexOption.IGNORE_CASE)
+    private val URL_REGEX = Regex("""(?i)\b(?:https?://|t\.me/)[^\s\]\)]+""")
+    private val WWW_DOMAIN_REGEX = Regex("""(?i)\bwww\d*\.[a-z0-9-]+(?:\.[a-z0-9-]+)+""")
+    private val TELEGRAM_HANDLE_REGEX = Regex("""(?i)(?:^|[\s\[\(\-_])@[a-z0-9_]{3,}\b""")
+    private val BRACKET_SITE_REGEX = Regex(
+        """(?i)[\[\(][^\]\)]*(?:www\.|https?://|@|\.(?:com|net|org|ms|in|pk|tv|cc|io|me|vc|lol|vip|pro|fun|buzz|ws|sx|icu|cfd|xyz|club|site|online|top|live|stream|mov|info|biz|nl|dad|tel|bid|lat|uk|ru|de|fr|to|pw|gg|ink|bond)\b|hdhub|4khdhub|vegamovies|katmovie|moviesmod|movies4u|filmyzilla|filmy4wap|filmywap|mkvcinemas|mkvcage|uhdmovies|olamovies|skymovies|downloadhub|extramovies|worldfree4u|bolly4u|9xmovies|desiremovies|cinevood|tamilrockers|tamilmv|khatrimaza|mp4moviez|rdxhd|ssrmovies|sdmovies|pagalworld|netmirror|fmovies|toonworld|hubcloud|hubdrive|movierulz|ibomma|mlwbd|yts|yify|rarbg|galaxyrg|pahe|psa|tgx|torrentgalaxy|bollyflix|hdmovie2|jiorockers|tamilyogi|kuttymovies|moviesda|fzmovies|netnaija|nkiri)[^\]\)]*[\]\)]"""
+    )
+    private val HIGH_CONFIDENCE_DOMAIN_REGEX = Regex(
+        """(?i)\b[a-z0-9][a-z0-9-]{2,}\.(?:com|net|org|pk|cc|vc|lol|vip|pro|fun|buzz|ws|sx|icu|cfd|xyz|club|site|online|top|live|stream|mov|info|biz|dad|tel|bid|lat|click|link|fit|bar|skin|quest|uno|cyou|sbs|pics|boats|makeup|beauty|hair|autos|homes|rest|monster|bz|pw|gg|fm|nl|uk|ru|de|fr|ink|bond)\b"""
+    )
+    private val SITE_PREFIX_DOMAIN_REGEX = Regex(
+        """(?i)(?:^|[\s\-_.])(?:hdhub|4khdhub|vegamovie|katmovie|moviesmod|movies4u|filmy|mkvcinema|mkvcage|uhdmovie|olamovie|skymovie|downloadhub|extramovie|worldfree|bolly4u|9xmovie|desiremovie|cinevood|tamilrocker|tamilmv|khatrimaza|mp4moviez|rdxhd|ssrmovie|sdmovie|pagalworld|netmirror|fmovies|toonworld|hubcloud|hubdrive|movierulz|ibomma|mlwbd|bollyflix|hdmovie2|jiorocker|tamilyogi|kuttymovie|moviesda|fzmovie|netnaija|nkiri|yts|yify|rarbg|galaxyrg|tgx)[a-z0-9-]*\.(?:in|tv|me|io|co|to|is|it|ms|com|net|org|nl|vip|lol|pro|cc|xyz)\b"""
+    )
+    private val KNOWN_SITE_TOKEN_REGEX = Regex(
+        """(?i)(?:^|[\s\-_.])(?:hdhub4u|4khdhub|vegamovies|katmoviehd|moviesmod|movies4u|filmyzilla|filmy4wap|filmywap|mkvcinemas|mkvcage|uhdmovies|olamovies|skymovieshd|skymovies|downloadhub|extramovies|worldfree4u|bolly4u|9xmovies|desiremovies|cinevood|tamilrockers|1tamilmv|tamilmv|khatrimaza|mp4moviez|rdxhd|ssrmovies|sdmoviespoint|pagalworld|netmirror|fmovies|toonworld4all|toonworld|hubcloud|hubdrive|movierulz|ibomma|mlwbd|yts|yify|rarbg|galaxyrg|torrentgalaxy|pahe|bollyflix|hdmovie2|jiorockers|tamilyogi|kuttymovies|moviesda|fzmovies|netnaija|nkiri|awafim|tfpdl|hdtoday|flixhq|sflix|soap2day)(?:[\s.]+(?:ms|tv|in|com|net|org|nl|lol|vip|pro|cc|xyz|me|ws|bz|to|pw|club|live|site|top|fun))?\b"""
+    )
+    private val CODEC_GROUP_SUFFIX_REGEX = Regex(
+        """(?i)\b(?:x264|x265|h\.?264|h\.?265|hevc|avc|10bit|8bit|web-?dl|web-?rip|bluray|blu-?ray|hdrip|brrip|bdrip|dvdrip|hdcam|camrip|esub|esubs|msub|msubs|aac(?:\d(?:\.\d)?)?|ddp?(?:\d(?:\.\d)?)?|ac3|eac3|dts|atmos)-(?!\s)(?:[a-z0-9._]+)(?:\s+(?:ms|tv|in|com|net|org|nl|lol|vip|pro|cc|xyz|me|ws|bz|to|pw)\b)?"""
+    )
+    private val RELEASE_TECH_TOKEN_REGEX = Regex(
+        """(?i)\b(?:web-?dl|web-?rip|bluray|blu-?ray|hdrip|brrip|bdrip|dvdrip|hdcam|camrip|hdts|pre-?dvd|predvd|telesync|hd-?tc|hdtc|x264|x265|h\.?264|h\.?265|hevc|avc|xvid|divx|10bit|8bit|12bit|esub|esubs|msub|msubs|hc|hardcoded|aac\d(?:\.\d)?|aac|ac3|eac3|ddp?\d(?:\.\d)?|ddp|dts(?:-?hd)?|atmos|truehd|flac|hdr10\+?|dv|dolby\s*vision|dual[\s._-]*audio|multi[\s._-]*audio|repack|proper|remastered|nf|amzn|dsnp|hmax|atvp)\b"""
+    )
+    private val RESOLUTION_TOKEN_REGEX = Regex("""(?i)\b(2160p|1440p|1080p|720p|540p|480p|360p|240p|4k|8k|uhd|fhd)\b""")
+    private val DOTTED_SEPARATOR_REGEX = Regex("""(?<!\d)\.(?!\d)""")
+    private val SEASON_PACK_SUFFIX_REGEX = Regex(
+        """(?i)\s*(?:[\(\[\-•]?\s*(?:season\s*\d{1,2}|s\d{1,2}|zip\s*pack|complete\s*season|full\s*season)\s*[\)\]]?\s*)+$"""
+    )
+    private val SXE_ANY_REGEX = Regex("""(?i)\bS(\d{1,2})\s*[._-]?\s*E(\d{1,3})\b""")
+    private val NXN_ANY_REGEX = Regex("""(?i)\b(\d{1,2})x(\d{1,3})\b""")
 
     fun isRomanized(str: String?): Boolean {
         if (str.isNullOrBlank()) return false
@@ -38,8 +66,57 @@ object ContentFormatters {
         return GENERIC_EPISODE_TITLE_REGEX.matches(trimmed)
     }
 
+    /**
+     * Auto-detects and strips unnecessary release websites, domains, Telegram handles,
+     * group suffixes (e.g. `x264-HDHub4u.Ms`, `[Vegamovies]`), and optionally codec/rip tags.
+     */
+    fun stripUnnecessarySitesAndNoise(raw: String, stripReleaseTech: Boolean = false): String {
+        var text = raw.trim()
+        if (text.isEmpty()) return ""
+
+        // Strip trailing file extension if present
+        text = text.replace(MEDIA_EXTENSION_REGEX, "")
+        // Strip bracketed/parenthesized site tags, URLs, domains, Telegram handles BEFORE dot replacement
+        text = text.replace(URL_REGEX, " ")
+        text = text.replace(WWW_DOMAIN_REGEX, " ")
+        text = text.replace(BRACKET_SITE_REGEX, " ")
+        text = text.replace(TELEGRAM_HANDLE_REGEX, " ")
+        text = text.replace(SITE_PREFIX_DOMAIN_REGEX, " ")
+        text = text.replace(HIGH_CONFIDENCE_DOMAIN_REGEX, " ")
+
+        // Replace filename dot/underscore separators (keeping decimals like 5.1 / 2.0 intact)
+        text = text
+            .replace(DOTTED_SEPARATOR_REGEX, " ")
+            .replace('_', ' ')
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+
+        // Remove known site names and trailing codec-group suffixes (e.g. "x264-HDHub4u Ms", "-RARBG")
+        text = text.replace(CODEC_GROUP_SUFFIX_REGEX, " ")
+        text = text.replace(KNOWN_SITE_TOKEN_REGEX, " ")
+        // Remove standalone trailing "-GroupName" when not a resolution/quality/MovizNow/Season tag
+        text = text.replace(
+            Regex("""(?i)\s*-\s*(?!(?:2160p|1440p|1080p|720p|540p|480p|360p|240p|4k|8k|uhd|fhd|hd|sd|zip|mkv|moviznow|poster|image|part\s*\d+|season\s*\d+|episode\s*\d+)\b)[a-z0-9]{2,18}(?:\s+(?:ms|tv|in|com|net|org|nl|lol|vip|pro|cc|xyz))?$"""),
+            ""
+        )
+
+        if (stripReleaseTech) {
+            text = text.replace(RELEASE_TECH_TOKEN_REGEX, " ")
+        }
+
+        // Remove empty brackets left behind after stripping sites/tags
+        text = text
+            .replace(Regex("""\[\s*\]|\(\s*\)"""), " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('-', '•', '|')
+            .trim()
+
+        return text
+    }
+
     fun resolvePlaybackQuality(linkName: String?, fallbackQuality: String? = null): String {
-        val raw = linkName?.trim().orEmpty()
+        val raw = stripUnnecessarySitesAndNoise(linkName?.trim().orEmpty(), stripReleaseTech = false)
         val isPlaceholder = raw.isEmpty() ||
             raw.equals("Standard", ignoreCase = true) ||
             raw.equals("Stream", ignoreCase = true) ||
@@ -48,9 +125,118 @@ object ContentFormatters {
             raw.equals("Selected", ignoreCase = true) ||
             raw.equals("N/A", ignoreCase = true)
         if (!isPlaceholder) return raw
-        return fallbackQuality?.trim().orEmpty()
+        val cleanFallback = stripUnnecessarySitesAndNoise(fallbackQuality?.trim().orEmpty(), stripReleaseTech = false)
+        return cleanFallback
             .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
             .orEmpty()
+    }
+
+    fun extractSeasonEpisodePair(text: String): Pair<Int, Int>? {
+        val sxe = SXE_ANY_REGEX.find(text)
+        if (sxe != null) {
+            val s = sxe.groupValues[1].toIntOrNull() ?: return null
+            val e = sxe.groupValues[2].toIntOrNull() ?: return null
+            return s to e
+        }
+        val nxn = NXN_ANY_REGEX.find(text)
+        if (nxn != null) {
+            val s = nxn.groupValues[1].toIntOrNull() ?: return null
+            val e = nxn.groupValues[2].toIntOrNull() ?: return null
+            return s to e
+        }
+        return null
+    }
+
+    fun cleanSeriesBaseTitle(rawSeriesTitle: String, qualityHint: String = ""): String {
+        val noQuality = formatInAppDownloadTitle(rawSeriesTitle, qualityHint)
+        val cleaned = stripUnnecessarySitesAndNoise(noQuality, stripReleaseTech = true)
+            .replace(Regex("""(?i)\s*\bS\d{1,2}\s*[._-]?\s*E\d{1,3}\b.*$"""), "")
+            .replace(Regex("""(?i)\s*\b\d{1,2}x\d{1,3}\b.*$"""), "")
+            .replace(RESOLUTION_TOKEN_REGEX, " ")
+            .replace(SEASON_PACK_SUFFIX_REGEX, "")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('-', '•')
+            .trim()
+        return cleaned.ifBlank { stripUnnecessarySitesAndNoise(noQuality) }
+    }
+
+    fun extractResolutionTag(text: String): String {
+        val m = RESOLUTION_TOKEN_REGEX.find(text)?.groupValues?.getOrNull(1).orEmpty()
+        return when (m.lowercase(Locale.ROOT)) {
+            "4k", "uhd" -> "4K"
+            "8k" -> "8K"
+            "fhd" -> "1080p"
+            else -> m
+        }
+    }
+
+    fun extractCleanZipQuality(qualityLabel: String = "", rawFileName: String = "", fallbackQuality: String = ""): String {
+        val cleanedLabel = stripUnnecessarySitesAndNoise(qualityLabel, stripReleaseTech = false)
+            .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('-', '[', ']', '(', ')')
+        val resolved = resolvePlaybackQuality(cleanedLabel, fallbackQuality)
+        if (resolved.isNotBlank()) return resolved
+        return extractResolutionTag(rawFileName)
+    }
+
+    fun formatZipEpisodeDisplayTitle(
+        seriesTitle: String,
+        seasonNumber: Int,
+        episodeNumber: Int?,
+        seasonEpisodeTag: String,
+        catalogEpisodeTitle: String? = null,
+        qualityLabel: String = "",
+        rawFileName: String = ""
+    ): String {
+        val cleanQuality = extractCleanZipQuality(qualityLabel = qualityLabel, rawFileName = rawFileName)
+
+        // Resolve clean series title from catalog/task title, or parse before SxxExx from filename
+        var baseSeries = cleanSeriesBaseTitle(seriesTitle, qualityLabel)
+        if (baseSeries.isBlank() && rawFileName.isNotBlank()) {
+            val cleanedFile = stripUnnecessarySitesAndNoise(rawFileName, stripReleaseTech = true)
+            val sxeMatch = SXE_ANY_REGEX.find(cleanedFile) ?: NXN_ANY_REGEX.find(cleanedFile)
+            baseSeries = if (sxeMatch != null && sxeMatch.range.first > 0) {
+                cleanedFile.substring(0, sxeMatch.range.first).trim()
+            } else {
+                cleanedFile.replace(RESOLUTION_TOKEN_REGEX, " ").trim()
+            }
+        }
+        baseSeries = baseSeries
+            .replace(SXE_ANY_REGEX, " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('-', '•')
+            .ifBlank { "MovizNow Series" }
+
+        val cleanEpTitle = catalogEpisodeTitle
+            ?.trim()
+            ?.takeIf { !isGenericEpisodeTitle(it) }
+            ?.let { stripUnnecessarySitesAndNoise(it, stripReleaseTech = false) }
+            ?.takeIf { !isGenericEpisodeTitle(it) }
+
+        return if (episodeNumber != null && episodeNumber > 0) {
+            formatSeriesEpisodePlaybackTitle(
+                seriesTitle = baseSeries,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                episodeTitle = cleanEpTitle,
+                quality = cleanQuality
+            )
+        } else {
+            val tag = seasonEpisodeTag.trim()
+            buildString {
+                append(baseSeries)
+                if (tag.isNotBlank() && !baseSeries.contains(tag, ignoreCase = true)) {
+                    append(" $tag")
+                }
+                if (cleanQuality.isNotBlank()) {
+                    append(" - $cleanQuality")
+                }
+            }
+        }
     }
 
     fun formatMoviePlaybackTitle(
@@ -58,7 +244,7 @@ object ContentFormatters {
         year: Int = 0,
         quality: String? = null
     ): String {
-        val cleanTitle = title.trim().ifBlank { "MovizNow Video" }
+        val cleanTitle = stripUnnecessarySitesAndNoise(title).ifBlank { "MovizNow Video" }
         val cleanQuality = resolvePlaybackQuality(quality)
         return buildString {
             append(cleanTitle)
@@ -78,10 +264,13 @@ object ContentFormatters {
         episodeTitle: String? = null,
         quality: String? = null
     ): String {
-        val cleanTitle = seriesTitle.trim().ifBlank { "MovizNow Series" }
+        val cleanTitle = stripUnnecessarySitesAndNoise(seriesTitle).ifBlank { "MovizNow Series" }
         val sPad = seasonNumber.coerceAtLeast(0).toString().padStart(2, '0')
         val ePad = episodeNumber.coerceAtLeast(0).toString().padStart(2, '0')
-        val cleanEpTitle = episodeTitle?.trim()?.takeIf { !isGenericEpisodeTitle(it) }
+        val cleanEpTitle = episodeTitle?.trim()
+            ?.takeIf { !isGenericEpisodeTitle(it) }
+            ?.let { stripUnnecessarySitesAndNoise(it) }
+            ?.takeIf { !isGenericEpisodeTitle(it) }
         val cleanQuality = resolvePlaybackQuality(quality)
         return buildString {
             append("$cleanTitle S${sPad}E${ePad}")
@@ -99,7 +288,7 @@ object ContentFormatters {
         seasonNumber: Int,
         quality: String? = null
     ): String {
-        val cleanTitle = seriesTitle.trim().ifBlank { "MovizNow Series" }
+        val cleanTitle = stripUnnecessarySitesAndNoise(seriesTitle).ifBlank { "MovizNow Series" }
         val sPad = seasonNumber.coerceAtLeast(0).toString().padStart(2, '0')
         val cleanQuality = resolvePlaybackQuality(quality)
         return buildString {
@@ -164,18 +353,19 @@ object ContentFormatters {
             cleaned = cleaned.substring(0, extMatch.range.first).trim()
         }
         cleaned = cleaned.replace(TRAILING_MOVIZNOW_REGEX, "").trim()
-        val sub = qualitySubtitle.trim()
+        cleaned = stripUnnecessarySitesAndNoise(cleaned, stripReleaseTech = false)
+        val sub = stripUnnecessarySitesAndNoise(qualitySubtitle, stripReleaseTech = false).trim()
         if (sub.isNotBlank() && cleaned.endsWith(" - $sub", ignoreCase = true)) {
             cleaned = cleaned.substring(0, cleaned.length - (" - $sub").length).trim()
         } else {
             cleaned = cleaned.replace(TRAILING_QUALITY_REGEX, "").trim()
         }
-        return cleaned.ifBlank { rawTitle.trim() }
+        return cleaned.ifBlank { stripUnnecessarySitesAndNoise(rawTitle).ifBlank { rawTitle.trim() } }
     }
 
     fun formatInAppDownloadNotificationTitle(rawTitle: String, qualitySubtitle: String = ""): String {
         val cleanTitle = formatInAppDownloadTitle(rawTitle, qualitySubtitle)
-        val cleanQuality = qualitySubtitle.trim()
+        val cleanQuality = stripUnnecessarySitesAndNoise(qualitySubtitle, stripReleaseTech = false).trim()
         return if (
             cleanQuality.isNotBlank() &&
             !cleanTitle.endsWith(" - $cleanQuality", ignoreCase = true) &&
@@ -212,29 +402,31 @@ object ContentFormatters {
         forceZip: Boolean = false,
         contactNumber: String? = null
     ): String {
-        val sanitizedBase = displayTitle
+        val rawNoTrailingDuplicate = displayTitle.trim().replace(Regex("""_\(\d+\)(?=\.[^.]+$)"""), "")
+        val baseExtMatch = MEDIA_EXTENSION_REGEX.find(rawNoTrailingDuplicate)
+        val preExtText = if (baseExtMatch != null) {
+            rawNoTrailingDuplicate.substring(0, baseExtMatch.range.first).trim().trim('.')
+        } else {
+            rawNoTrailingDuplicate
+        }
+
+        val withoutMoviz = preExtText.replace(TRAILING_MOVIZNOW_REGEX, "").trim()
+        val siteStrippedBase = stripUnnecessarySitesAndNoise(withoutMoviz, stripReleaseTech = false)
             .replace(ILLEGAL_FILENAME_CHARS_REGEX, " ")
             .replace(MULTI_WHITESPACE_REGEX, " ")
             .trim()
             .trim('.')
             .ifBlank { "MovizNow_Video" }
 
-        val baseExtMatch = MEDIA_EXTENSION_REGEX.find(sanitizedBase)
-        val rawWithoutExt = if (baseExtMatch != null) {
-            sanitizedBase.substring(0, baseExtMatch.range.first).trim().trim('.')
-        } else {
-            sanitizedBase
-        }.replace(TRAILING_MOVIZNOW_REGEX, "").trim()
-
         val cleanQuality = resolvePlaybackQuality(linkName)
         val baseWithQuality = if (
             cleanQuality.isNotBlank() &&
-            !rawWithoutExt.endsWith(" - $cleanQuality", ignoreCase = true) &&
-            !TRAILING_QUALITY_REGEX.containsMatchIn(rawWithoutExt)
+            !siteStrippedBase.endsWith(" - $cleanQuality", ignoreCase = true) &&
+            !TRAILING_QUALITY_REGEX.containsMatchIn(siteStrippedBase)
         ) {
-            "$rawWithoutExt - $cleanQuality"
+            "$siteStrippedBase - $cleanQuality"
         } else {
-            rawWithoutExt
+            siteStrippedBase
         }
 
         val resolvedContact = formatContactNumber(contactNumber)

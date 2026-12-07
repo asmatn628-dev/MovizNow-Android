@@ -405,10 +405,12 @@ class MainActivity : AppCompatActivity() {
 
                 // Active Streaming & Modal state — forward declared helper cleanup on route change
                 var activeZipViewerTask by remember { mutableStateOf<com.moviznow.app.data.download.DownloadTaskItem?>(null) }
+                var activeZipViewerSeriesTasks by remember { mutableStateOf<List<com.moviznow.app.data.download.DownloadTaskItem>>(emptyList()) }
 
                 fun navigateTo(route: String) {
                     if (route != "downloads") {
                         activeZipViewerTask = null
+                        activeZipViewerSeriesTasks = emptyList()
                     }
                     if (route == "home") {
                         isNavigatingBack = currentRoute != "home"
@@ -528,6 +530,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         activeZipViewerTask != null -> {
                             activeZipViewerTask = null
+                            activeZipViewerSeriesTasks = emptyList()
                         }
                         showPlaybackOptions -> {
                             showPlaybackOptions = false
@@ -999,31 +1002,25 @@ class MainActivity : AppCompatActivity() {
                     fallbackEpisodeTitle: String,
                     fallbackContentKey: String
                 ) {
-                    val cleanSeriesFallback = ContentFormatters.formatInAppDownloadTitle(
+                    val normalizedSeriesLookup = ContentFormatters.cleanSeriesBaseTitle(
                         zipTask.title,
                         zipTask.subtitle
-                    )
-                    val normalizedSeriesLookup = cleanSeriesFallback
-                        .replace(Regex("""(?i)\b(?:zip\s*pack|zip|complete)\b"""), " ")
-                        .replace(Regex("""(?i)\s*(?:-|•)?\s*(?:season\s*\d{1,2}|s\d{1,2})$"""), "")
-                        .replace(Regex("""\s+"""), " ")
-                        .trim()
+                    ).ifBlank {
+                        ContentFormatters.formatInAppDownloadTitle(zipTask.title, zipTask.subtitle)
+                    }
                     val catalogItem = zipTask.contentId.takeIf { it.isNotBlank() }?.let {
                         catalogRepo.getContent(it)
                     } ?: allContent.firstOrNull { item ->
                         item.type.equals("series", ignoreCase = true) &&
-                            item.title.trim().equals(normalizedSeriesLookup, ignoreCase = true)
+                            ContentFormatters.cleanSeriesBaseTitle(item.title).equals(normalizedSeriesLookup, ignoreCase = true)
                     }
-                    val cleanSubQuality = zipTask.subtitle
-                        .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
-                        .replace(Regex("""\s+"""), " ")
-                        .trim()
-                        .trim('-', '[', ']', '(', ')')
-                    val resolvedQuality = ContentFormatters.resolvePlaybackQuality(
-                        cleanSubQuality,
-                        catalogItem?.quality.orEmpty()
+                    val resolvedQuality = ContentFormatters.extractCleanZipQuality(
+                        qualityLabel = zipTask.subtitle,
+                        rawFileName = selectedEntry.fileName
                     ).ifBlank {
-                        cleanSubQuality.ifBlank { selectedEntry.extension }
+                        ContentFormatters.resolvePlaybackQuality(zipTask.subtitle, catalogItem?.quality.orEmpty())
+                    }.ifBlank {
+                        selectedEntry.extension.ifBlank { "Offline" }
                     }
 
                     val sourceEntries = allEntries.ifEmpty { listOf(selectedEntry) }
@@ -1086,7 +1083,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                     val seriesDisplayTitle = catalogItem?.title?.takeIf { it.isNotBlank() }
-                        ?: normalizedSeriesLookup.ifBlank { cleanSeriesFallback }
+                        ?: normalizedSeriesLookup
                     val resolvedPoster = catalogItem?.posterUrl?.takeIf { it.isNotBlank() }
                         ?: zipTask.posterUrl
                     val mergedSeriesContent = (catalogItem ?: com.moviznow.app.data.model.ContentItem(
@@ -1711,7 +1708,14 @@ class MainActivity : AppCompatActivity() {
                                         downloadManager = downloadManager,
                                         reopenZipTaskId = if (!showInAppPlayer) pendingReopenZipTaskId else null,
                                         onConsumedReopenZipTask = { pendingReopenZipTaskId = null },
-                                        onOpenZipViewer = { task -> activeZipViewerTask = task },
+                                        onOpenZipViewer = { task ->
+                                            activeZipViewerTask = task
+                                            activeZipViewerSeriesTasks = listOf(task)
+                                        },
+                                        onOpenSeriesViewer = { primaryTask, seriesTasks ->
+                                            activeZipViewerTask = primaryTask
+                                            activeZipViewerSeriesTasks = seriesTasks
+                                        },
                                         onPlayDownloadedFile = { filePath, fileTitle, resolvedContentKey, posterUrl ->
                                             launchDownloadedFilePlayback(filePath, fileTitle, resolvedContentKey, posterUrl)
                                         },
@@ -2490,12 +2494,16 @@ class MainActivity : AppCompatActivity() {
                         }
                     )
 
-                    // Persistent ZIP Pack Episodes & Seasons Overlay (mounted right beneath InAppPlayer so Back reveals it directly)
+                    // Persistent Series / ZIP Pack Episodes & Seasons Overlay (mounted right beneath InAppPlayer so Back reveals it directly)
                     activeZipViewerTask?.let { zipTask ->
                         ZipViewerModal(
                             task = zipTask,
+                            seriesTasks = activeZipViewerSeriesTasks.ifEmpty { listOf(zipTask) },
                             isForeground = !showInAppPlayer,
-                            onDismiss = { activeZipViewerTask = null },
+                            onDismiss = {
+                                activeZipViewerTask = null
+                                activeZipViewerSeriesTasks = emptyList()
+                            },
                             onPlayEpisode = { filePath, fileTitle, resolvedContentKey, posterUrl ->
                                 launchDownloadedFilePlayback(filePath, fileTitle, resolvedContentKey, posterUrl)
                             },

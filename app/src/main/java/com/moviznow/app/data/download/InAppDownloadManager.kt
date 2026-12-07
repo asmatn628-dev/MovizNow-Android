@@ -28,11 +28,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.moviznow.app.MainActivity
+import com.moviznow.app.MovizNowApp
 import com.moviznow.app.R
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.extractor.StreamExtractor
+import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.ZipPackManager
+import com.moviznow.app.data.util.ZipVideoEntry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -201,6 +204,25 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 else -> "${secs}s"
             }
         }
+
+        fun isSeriesEpisodeTask(task: DownloadTaskItem): Boolean {
+            if (task.isImage) return false
+            if (task.isMkvPack || task.contentKey.startsWith("pack_", ignoreCase = true)) return false
+            if (task.contentKey.startsWith("sample_", ignoreCase = true)) return false
+            if (task.contentKey.startsWith("ep_", ignoreCase = true)) return true
+            return ContentFormatters.extractSeasonEpisodePair("${task.title} ${task.fileName}") != null
+        }
+
+        fun isExtractedZipDirectoryTask(task: DownloadTaskItem): Boolean {
+            if (task.isImage || !task.isZipPack || task.filePath.isBlank()) return false
+            val f = File(task.filePath)
+            return f.exists() && f.isDirectory
+        }
+
+        fun resolveSeriesBaseTitleForTask(task: DownloadTaskItem): String {
+            return ContentFormatters.cleanSeriesBaseTitle(task.title, task.subtitle)
+                .ifBlank { ContentFormatters.formatInAppDownloadTitle(task.title, task.subtitle) }
+        }
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -231,6 +253,10 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
     private val _tasks = MutableStateFlow<List<DownloadTaskItem>>(emptyList())
     val tasks: StateFlow<List<DownloadTaskItem>> = _tasks.asStateFlow()
+
+    // In-memory auto-extraction progress indicator: taskId -> (percent 0..100, label)
+    private val _extractionStatus = MutableStateFlow<Map<String, Pair<Int, String>>>(emptyMap())
+    val extractionStatus: StateFlow<Map<String, Pair<Int, String>>> = _extractionStatus.asStateFlow()
 
     private val _threadsPerTask = MutableStateFlow(prefs.getInt(keyThreadsPerTask, 1).coerceIn(1, 8))
     val threadsPerTask: StateFlow<Int> = _threadsPerTask.asStateFlow()
@@ -467,21 +493,32 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
             }
             DownloadStatus.DOWNLOADING -> {
-                val sizePart = if (task.totalBytes > 0L) {
-                    "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+                val activeExtract = _extractionStatus.value[task.id]
+                if (activeExtract != null) {
+                    val (pct, extractLabel) = activeExtract
+                    builder
+                        .setContentTitle(displayTitle)
+                        .setContentText("$pct% • $extractLabel")
+                        .setProgress(100, pct.coerceIn(0, 100), pct <= 0)
+                        .setOngoing(true)
+                        .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
                 } else {
-                    formatBytes(task.downloadedBytes)
+                    val sizePart = if (task.totalBytes > 0L) {
+                        "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+                    } else {
+                        formatBytes(task.downloadedBytes)
+                    }
+                    val speedPart = if (task.speedBytesPerSec > 0L) " • ${formatSpeed(task.speedBytesPerSec)}" else ""
+                    val etaPart = if (task.etaSeconds > 0L) " • ${formatEta(task.etaSeconds)} left" else ""
+                    builder
+                        .setContentTitle(displayTitle)
+                        .setContentText("${task.progressPercent}% • $sizePart$speedPart$etaPart")
+                        .setSubText("${task.threadCount}x Turbo")
+                        .setProgress(100, task.progressPercent, task.totalBytes <= 0L)
+                        .setOngoing(true)
+                        .addAction(0, "Pause", actionPendingIntent(ACTION_PAUSE, 1))
+                        .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
                 }
-                val speedPart = if (task.speedBytesPerSec > 0L) " • ${formatSpeed(task.speedBytesPerSec)}" else ""
-                val etaPart = if (task.etaSeconds > 0L) " • ${formatEta(task.etaSeconds)} left" else ""
-                builder
-                    .setContentTitle(displayTitle)
-                    .setContentText("${task.progressPercent}% • $sizePart$speedPart$etaPart")
-                    .setSubText("${task.threadCount}x Turbo")
-                    .setProgress(100, task.progressPercent, task.totalBytes <= 0L)
-                    .setOngoing(true)
-                    .addAction(0, "Pause", actionPendingIntent(ACTION_PAUSE, 1))
-                    .addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
             }
             DownloadStatus.PAUSED -> {
                 val sizePart = if (task.totalBytes > 0L) {
@@ -758,6 +795,151 @@ class InAppDownloadManager private constructor(private val context: Context) {
         pumpQueue()
     }
 
+    private fun resolveCatalogSeriesAndEpisodeTitles(
+        contentId: String,
+        titleHint: String,
+        subtitleHint: String
+    ): Pair<ContentItem?, Map<Pair<Int, Int>, String>> {
+        return try {
+            val catalogRepo = (context.applicationContext as? MovizNowApp)?.catalogRepository
+                ?: return null to emptyMap()
+            val cleanedLookup = ContentFormatters.cleanSeriesBaseTitle(titleHint, subtitleHint)
+            val matched = contentId.trim().takeIf { it.isNotBlank() }?.let { cid ->
+                catalogRepo.getContent(cid)
+            } ?: catalogRepo.contentItems.value.firstOrNull { item ->
+                item.type.equals("series", ignoreCase = true) &&
+                    cleanedLookup.isNotBlank() &&
+                    ContentFormatters.cleanSeriesBaseTitle(item.title).equals(cleanedLookup, ignoreCase = true)
+            }
+            if (matched == null) return null to emptyMap()
+            val epTitles = mutableMapOf<Pair<Int, Int>, String>()
+            matched.seasons.forEach { season ->
+                season.episodes.forEach { ep ->
+                    val t = ep.title.trim()
+                    if (t.isNotBlank() && !ContentFormatters.isGenericEpisodeTitle(t)) {
+                        epTitles[season.seasonNumber to ep.episodeNumber] = t
+                    }
+                }
+            }
+            matched to epTitles
+        } catch (_: Exception) {
+            null to emptyMap()
+        }
+    }
+
+    private fun deletePublicUriQuietly(uriString: String?) {
+        val raw = uriString?.trim().orEmpty()
+        if (raw.isBlank() || raw.startsWith("file://", ignoreCase = true)) return
+        runCatching {
+            context.contentResolver.delete(Uri.parse(raw), null, null)
+        }
+    }
+
+    private fun sanitizeFolderSegment(raw: String, fallback: String = "MovizNow Series"): String {
+        return raw
+            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('.')
+            .ifBlank { fallback }
+    }
+
+    private fun autoRenameCompletedFileAndExport(
+        item: DownloadTaskItem,
+        file: File,
+        detectedZip: Boolean = false
+    ): DownloadTaskItem {
+        if (!file.exists() || !file.isFile) return item
+        val contactNumber = resolveSupportContactNumber()
+        val cleanTitle = ContentFormatters.formatInAppDownloadTitle(item.title, item.subtitle)
+        val cleanSub = ContentFormatters.stripUnnecessarySitesAndNoise(item.subtitle, stripReleaseTech = false)
+
+        val desiredFileName = if (item.isImage) {
+            ContentFormatters.buildImageDownloadFileName(
+                displayTitle = cleanTitle,
+                imageUrl = item.streamUrl,
+                isPoster = cleanSub.equals("Poster", ignoreCase = true)
+            )
+        } else {
+            val baseForName = if (isSeriesEpisodeTask(item) && !detectedZip) {
+                val pair = ContentFormatters.extractSeasonEpisodePair("${item.title} ${file.name}")
+                val (matchedContent, epTitles) = resolveCatalogSeriesAndEpisodeTitles(item.contentId, cleanTitle, cleanSub)
+                val seriesBase = matchedContent?.title?.let { ContentFormatters.cleanSeriesBaseTitle(it) }
+                    ?.ifBlank { ContentFormatters.cleanSeriesBaseTitle(cleanTitle, cleanSub) }
+                    ?: ContentFormatters.cleanSeriesBaseTitle(cleanTitle, cleanSub)
+                if (pair != null) {
+                    val (sNum, eNum) = pair
+                    val sPad = sNum.coerceAtLeast(0).toString().padStart(2, '0')
+                    val ePad = eNum.coerceAtLeast(0).toString().padStart(2, '0')
+                    ContentFormatters.formatZipEpisodeDisplayTitle(
+                        seriesTitle = seriesBase,
+                        seasonNumber = sNum,
+                        episodeNumber = eNum,
+                        seasonEpisodeTag = "S${sPad}E${ePad}",
+                        catalogEpisodeTitle = epTitles[sNum to eNum],
+                        qualityLabel = cleanSub,
+                        rawFileName = file.name
+                    )
+                } else {
+                    cleanTitle
+                }
+            } else {
+                cleanTitle
+            }
+            ContentFormatters.buildDownloadFileName(
+                displayTitle = baseForName,
+                streamUrl = file.name.ifBlank { item.streamUrl },
+                linkName = cleanSub,
+                forceMkvForVideo = true,
+                forceZip = detectedZip,
+                contactNumber = contactNumber
+            )
+        }
+
+        val currentWithoutDup = file.name.replace(Regex("""_\(\d+\)(?=\.[^.]+$)"""), "")
+        var finalFile = file
+        var didRename = false
+        if (currentWithoutDup != desiredFileName) {
+            val renamedTarget = resolveUniqueFile(getDownloadsDirectory(), desiredFileName)
+            val ok = runCatching { file.renameTo(renamedTarget) }.getOrDefault(false)
+            if (ok && renamedTarget.exists()) {
+                finalFile = renamedTarget
+                didRename = true
+            }
+        }
+
+        val resolvedTitle = ContentFormatters.formatInAppDownloadTitle(
+            finalFile.nameWithoutExtension.ifBlank { cleanTitle },
+            cleanSub
+        )
+        val mime = ContentFormatters.resolveDownloadMimeType(finalFile.name)
+        var updatedItem = item.copy(
+            title = resolvedTitle.ifBlank { cleanTitle },
+            subtitle = cleanSub,
+            isZipPack = item.isZipPack || detectedZip,
+            fileName = finalFile.name,
+            filePath = finalFile.absolutePath,
+            mimeType = mime
+        )
+
+        if (!detectedZip) {
+            val subFolder = resolvePublicDownloadsSubFolder(updatedItem)
+            val newUri = exportToPublicDownloadsIfPossible(
+                sourceFile = finalFile,
+                displayName = finalFile.name,
+                mimeType = mime,
+                downloadSubFolder = subFolder
+            )
+            if (newUri != null) {
+                if (didRename && !item.publicMediaUri.isNullOrBlank() && item.publicMediaUri != newUri.toString()) {
+                    deletePublicUriQuietly(item.publicMediaUri)
+                }
+                updatedItem = updatedItem.copy(publicMediaUri = newUri.toString())
+            }
+        }
+        return updatedItem
+    }
+
     private fun loadSavedTasks() {
         val raw = prefs.getString(KEY_TASKS_JSON, null)
         if (raw.isNullOrBlank()) return
@@ -767,9 +949,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
             val normalized = loaded.map { item ->
                 val f = File(item.filePath)
                 val cleanTitle = ContentFormatters.formatInAppDownloadTitle(item.title, item.subtitle)
-                if (item.status == DownloadStatus.COMPLETED && !f.exists()) {
+                val cleanSub = ContentFormatters.stripUnnecessarySitesAndNoise(item.subtitle, stripReleaseTech = false)
+                val hasStorageData = f.exists() || (item.isZipPack && ZipPackManager.hasExtractedEpisodes(context, item.id))
+                if (item.status == DownloadStatus.COMPLETED && !hasStorageData) {
                     item.copy(
                         title = cleanTitle,
+                        subtitle = cleanSub,
                         status = DownloadStatus.FAILED,
                         errorMessage = "File was removed from storage"
                     )
@@ -777,6 +962,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     val effectiveThreads = if (item.parts.size <= 1) _threadsPerTask.value else item.threadCount
                     item.copy(
                         title = cleanTitle,
+                        subtitle = cleanSub,
                         status = DownloadStatus.PAUSED,
                         threadCount = effectiveThreads,
                         speedBytesPerSec = 0L,
@@ -793,6 +979,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     }
                     item.copy(
                         title = cleanTitle,
+                        subtitle = cleanSub,
                         threadCount = effectiveThreads,
                         speedBytesPerSec = 0L,
                         etaSeconds = -1L
@@ -809,8 +996,140 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     }
                 }
             }
+            scope.launch(Dispatchers.IO) {
+                delay(1200L)
+                normalizeAndRenameSavedDownloadsIfNeeded()
+            }
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+    }
+
+    private suspend fun normalizeAndRenameSavedDownloadsIfNeeded() {
+        val snapshot = synchronized(tasksLock) { _tasks.value }
+        for (item in snapshot) {
+            if (item.status != DownloadStatus.COMPLETED) continue
+            runCatching {
+                val f = File(item.filePath)
+                if (!item.isImage && f.exists() && f.isFile && (item.isZip || ZipPackManager.isZipFile(f))) {
+                    // Saved ZIP pack: auto-extract all episodes with MovizNow titles, export cleanly to Series folder, and delete .zip!
+                    val renamedZipTask = autoRenameCompletedFileAndExport(item, f, detectedZip = true)
+                    val renamedZipFile = File(renamedZipTask.filePath)
+                    val (matchedContent, epTitles) = resolveCatalogSeriesAndEpisodeTitles(
+                        renamedZipTask.contentId,
+                        renamedZipTask.title,
+                        renamedZipTask.subtitle
+                    )
+                    val seriesDisplay = matchedContent?.title?.let { ContentFormatters.cleanSeriesBaseTitle(it) }
+                        ?.ifBlank { ContentFormatters.cleanSeriesBaseTitle(renamedZipTask.title, renamedZipTask.subtitle) }
+                        ?: ContentFormatters.cleanSeriesBaseTitle(renamedZipTask.title, renamedZipTask.subtitle)
+                    val cleanQuality = ContentFormatters.extractCleanZipQuality(
+                        qualityLabel = renamedZipTask.subtitle,
+                        rawFileName = renamedZipFile.name,
+                        fallbackQuality = matchedContent?.quality.orEmpty()
+                    )
+                    val batchRes = ZipPackManager.extractAllEntriesFromZip(
+                        context = context,
+                        zipFile = renamedZipFile,
+                        taskId = item.id,
+                        fallbackTitle = "${renamedZipTask.title} ${renamedZipTask.subtitle}",
+                        seriesTitle = seriesDisplay,
+                        qualityLabel = cleanQuality,
+                        catalogEpisodeTitles = epTitles
+                    )
+                    if (batchRes.successCount > 0 && batchRes.extractedFiles.any { it.exists() && it.length() > 0L }) {
+                        deletePublicUriQuietly(item.publicMediaUri)
+                        runCatching { if (renamedZipFile.exists()) renamedZipFile.delete() }
+                        ZipPackManager.clearInspectCacheForTask(item.id)
+                        val extractedDir = ZipPackManager.getExtractedDir(context, item.id)
+                        val totalExtractedBytes = ZipPackManager.getExtractedBytesForTask(context, item.id)
+                        val safeSeriesFolder = sanitizeFolderSegment(seriesDisplay)
+                        updateTask(item.id, persist = true, notify = false) { prev ->
+                            prev.copy(
+                                contentId = matchedContent?.id?.takeIf { it.isNotBlank() } ?: prev.contentId,
+                                title = seriesDisplay.ifBlank { prev.title },
+                                subtitle = cleanQuality.ifBlank { prev.subtitle },
+                                isZipPack = true,
+                                fileName = safeSeriesFolder,
+                                filePath = extractedDir.absolutePath,
+                                mimeType = "inode/directory",
+                                publicMediaUri = null,
+                                downloadedBytes = totalExtractedBytes,
+                                totalBytes = totalExtractedBytes
+                            )
+                        }
+                    } else {
+                        val uri = exportToPublicDownloadsIfPossible(
+                            sourceFile = renamedZipFile,
+                            displayName = renamedZipFile.name,
+                            mimeType = "application/zip",
+                            downloadSubFolder = "MovizNow/MovizNow ZIP"
+                        )
+                        updateTask(item.id, persist = true, notify = false) { prev ->
+                            renamedZipTask.copy(publicMediaUri = uri?.toString() ?: prev.publicMediaUri)
+                        }
+                    }
+                } else if (!item.isImage && item.isZipPack && (f.isDirectory || ZipPackManager.hasExtractedEpisodes(context, item.id))) {
+                    // Already auto-extracted directory task: ensure manifest/export uses clean titles & flat series folder (no Season subfolder)
+                    val extractedDir = ZipPackManager.getExtractedDir(context, item.id)
+                    val (matchedContent, epTitles) = resolveCatalogSeriesAndEpisodeTitles(
+                        item.contentId,
+                        item.title,
+                        item.subtitle
+                    )
+                    val seriesDisplay = matchedContent?.title?.let { ContentFormatters.cleanSeriesBaseTitle(it) }
+                        ?.ifBlank { ContentFormatters.cleanSeriesBaseTitle(item.title, item.subtitle) }
+                        ?: ContentFormatters.cleanSeriesBaseTitle(item.title, item.subtitle)
+                    val cleanQuality = ContentFormatters.extractCleanZipQuality(
+                        qualityLabel = item.subtitle,
+                        fallbackQuality = matchedContent?.quality.orEmpty()
+                    )
+                    val inspectRes = ZipPackManager.inspectExtractedDirectorySync(
+                        context = context,
+                        taskId = item.id,
+                        fallbackTitle = item.title,
+                        seriesTitle = seriesDisplay,
+                        qualityLabel = cleanQuality,
+                        catalogEpisodeTitles = epTitles
+                    )
+                    inspectRes.videoEntries.forEach { entry ->
+                        val epFile = entry.extractedFile ?: return@forEach
+                        exportExtractedEpisodeToPublicDownloads(
+                            sourceFile = epFile,
+                            seriesTitle = seriesDisplay,
+                            seasonEpisodeTag = entry.seasonEpisodeTag,
+                            qualityLabel = cleanQuality,
+                            originalEntryFileName = entry.fileName,
+                            preferredExportFileName = entry.cleanFileName.ifBlank { epFile.name }
+                        )
+                    }
+                    val totalBytes = ZipPackManager.getExtractedBytesForTask(context, item.id)
+                    val safeSeriesFolder = sanitizeFolderSegment(seriesDisplay)
+                    if (item.filePath != extractedDir.absolutePath ||
+                        item.title != seriesDisplay ||
+                        item.fileName != safeSeriesFolder ||
+                        totalBytes != item.totalBytes
+                    ) {
+                        updateTask(item.id, persist = true, notify = false) { prev ->
+                            prev.copy(
+                                contentId = matchedContent?.id?.takeIf { it.isNotBlank() } ?: prev.contentId,
+                                title = seriesDisplay.ifBlank { prev.title },
+                                subtitle = cleanQuality.ifBlank { prev.subtitle },
+                                fileName = safeSeriesFolder,
+                                filePath = extractedDir.absolutePath,
+                                mimeType = "inode/directory",
+                                downloadedBytes = totalBytes,
+                                totalBytes = totalBytes
+                            )
+                        }
+                    }
+                } else if (f.exists() && f.isFile) {
+                    val renamed = autoRenameCompletedFileAndExport(item, f, detectedZip = false)
+                    if (renamed != item) {
+                        updateTask(item.id, persist = true, notify = false) { renamed }
+                    }
+                }
+            }
         }
     }
 
@@ -914,22 +1233,23 @@ class InAppDownloadManager private constructor(private val context: Context) {
             .distinct()
 
         val contactNumber = resolveSupportContactNumber()
-        val inAppTitle = ContentFormatters.formatInAppDownloadTitle(title, subtitle)
+        val cleanSubtitle = ContentFormatters.stripUnnecessarySitesAndNoise(subtitle, stripReleaseTech = false)
+        val inAppTitle = ContentFormatters.formatInAppDownloadTitle(title, cleanSubtitle)
         val effectiveIsZip = isZip ||
             cleanUrl.substringBefore('?').endsWith(".zip", ignoreCase = true) ||
-            subtitle.contains("zip", ignoreCase = true)
+            cleanSubtitle.contains("zip", ignoreCase = true)
         val rawFileName = ContentFormatters.buildDownloadFileName(
             displayTitle = title,
             streamUrl = cleanUrl,
-            linkName = subtitle,
+            linkName = cleanSubtitle,
             forceZip = effectiveIsZip,
             contactNumber = contactNumber
         )
         val existing = _tasks.value.firstOrNull {
             it.streamUrl == cleanUrl ||
-                (cleanSourceUrl.isNotBlank() && it.sourceUrl == cleanSourceUrl && it.subtitle == subtitle && it.status != DownloadStatus.COMPLETED) ||
+                (cleanSourceUrl.isNotBlank() && it.sourceUrl == cleanSourceUrl && it.subtitle == cleanSubtitle && it.status != DownloadStatus.COMPLETED) ||
                 ((it.title == inAppTitle || it.title == title || it.fileName == rawFileName) &&
-                    it.subtitle == subtitle &&
+                    it.subtitle == cleanSubtitle &&
                     it.status != DownloadStatus.COMPLETED)
         }
         if (existing != null) {
@@ -960,7 +1280,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             contentId = contentId,
             contentKey = contentKey.trim(),
             title = inAppTitle,
-            subtitle = subtitle,
+            subtitle = cleanSubtitle,
             posterUrl = posterUrl,
             streamUrl = cleanUrl,
             sourceUrl = cleanSourceUrl,
@@ -1194,7 +1514,9 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
     fun removeDownload(id: String, deleteFile: Boolean = true) {
         pauseFlags[id]?.set(true)
+        networkRetryTaskIds.remove(id)
         activeJobs.remove(id)?.cancel()
+        _extractionStatus.value = _extractionStatus.value - id
         val (target, remaining) = synchronized(tasksLock) {
             val current = _tasks.value
             val found = current.firstOrNull { it.id == id }
@@ -1206,8 +1528,11 @@ class InAppDownloadManager private constructor(private val context: Context) {
         if (deleteFile && target != null) {
             runCatching {
                 val f = File(target.filePath)
-                if (f.exists()) f.delete()
+                if (f.exists()) {
+                    if (f.isDirectory) f.deleteRecursively() else f.delete()
+                }
             }
+            deletePublicUriQuietly(target.publicMediaUri)
             runCatching {
                 ZipPackManager.deleteExtractedForTask(context, id)
             }
@@ -1215,6 +1540,24 @@ class InAppDownloadManager private constructor(private val context: Context) {
         persistTasks(remaining)
         reconcileNotifications(force = true)
         pumpQueue()
+    }
+
+    fun deleteSingleExtractedEpisode(taskId: String, entry: ZipVideoEntry): Boolean {
+        val deleted = ZipPackManager.deleteSingleExtractedEntry(context, taskId, entry)
+        val hasMore = ZipPackManager.hasExtractedEpisodes(context, taskId)
+        if (!hasMore) {
+            removeDownload(taskId, deleteFile = true)
+        } else {
+            val newBytes = ZipPackManager.getExtractedBytesForTask(context, taskId)
+            updateTask(taskId, persist = true, notify = false) { prev ->
+                prev.copy(
+                    downloadedBytes = newBytes,
+                    totalBytes = newBytes,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+        }
+        return deleted
     }
 
     fun clearCompleted(deleteFiles: Boolean = false) {
@@ -1229,8 +1572,11 @@ class InAppDownloadManager private constructor(private val context: Context) {
             completed.forEach { task ->
                 runCatching {
                     val f = File(task.filePath)
-                    if (f.exists()) f.delete()
+                    if (f.exists()) {
+                        if (f.isDirectory) f.deleteRecursively() else f.delete()
+                    }
                 }
+                deletePublicUriQuietly(task.publicMediaUri)
                 runCatching {
                     ZipPackManager.deleteExtractedForTask(context, task.id)
                 }
@@ -1986,31 +2332,131 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     return@coroutineScope
                 }
 
-                // Step 5: Completed! Export to public Downloads collection so it is also visible in device Files app
-                val finalSize = targetFile.length().coerceAtLeast(totalDownloadedAtomic.get())
-                val downloadSubFolder = resolvePublicDownloadsSubFolder(currentTask)
-                val exportedUri = exportToPublicDownloadsIfPossible(
-                    sourceFile = targetFile,
-                    displayName = currentTask.fileName,
-                    mimeType = currentTask.mimeType,
-                    downloadSubFolder = downloadSubFolder
-                )
+                // Step 5: Completed! Auto-rename with MovizNow clean scheme, auto-extract ZIP (and delete .zip), and export to public Downloads folder
                 val finalParts = partRanges.mapIndexed { idx, p ->
                     p.copy(currentByte = if (p.endByte >= 0L) p.endByte + 1 else partCurrentPositions[idx])
                 }
+                val detectedZip = !currentTask.isImage && (currentTask.isZip || ZipPackManager.isZipFile(targetFile))
+                val renamedTask = autoRenameCompletedFileAndExport(currentTask, targetFile, detectedZip = detectedZip)
+                val renamedFile = File(renamedTask.filePath)
 
-                updateTask(taskId, persist = true, forceNotification = true) {
-                    it.copy(
-                        status = DownloadStatus.COMPLETED,
-                        downloadedBytes = finalSize,
-                        totalBytes = finalSize,
-                        speedBytesPerSec = 0L,
-                        etaSeconds = 0L,
-                        publicMediaUri = exportedUri?.toString(),
-                        parts = finalParts,
-                        errorMessage = null,
-                        updatedAt = System.currentTimeMillis()
+                if (detectedZip && renamedFile.exists() && renamedFile.isFile) {
+                    val (matchedContent, epTitles) = resolveCatalogSeriesAndEpisodeTitles(
+                        renamedTask.contentId,
+                        renamedTask.title,
+                        renamedTask.subtitle
                     )
+                    val seriesDisplay = matchedContent?.title?.let { ContentFormatters.cleanSeriesBaseTitle(it) }
+                        ?.ifBlank { ContentFormatters.cleanSeriesBaseTitle(renamedTask.title, renamedTask.subtitle) }
+                        ?: ContentFormatters.cleanSeriesBaseTitle(renamedTask.title, renamedTask.subtitle)
+                    val cleanQuality = ContentFormatters.extractCleanZipQuality(
+                        qualityLabel = renamedTask.subtitle,
+                        rawFileName = renamedFile.name,
+                        fallbackQuality = matchedContent?.quality.orEmpty()
+                    )
+
+                    _extractionStatus.value = _extractionStatus.value + (taskId to (0 to "Extracting episodes…"))
+                    updateTask(taskId, persist = false, forceNotification = true) {
+                        renamedTask.copy(
+                            status = DownloadStatus.DOWNLOADING,
+                            speedBytesPerSec = 0L,
+                            etaSeconds = -1L,
+                            parts = finalParts,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    }
+                    var lastExtractNotifyAt = 0L
+                    val extractRes = try {
+                        ZipPackManager.extractAllEntriesFromZip(
+                            context = context,
+                            zipFile = renamedFile,
+                            taskId = taskId,
+                            fallbackTitle = "${renamedTask.title} ${renamedTask.subtitle}",
+                            seriesTitle = seriesDisplay,
+                            qualityLabel = cleanQuality,
+                            catalogEpisodeTitles = epTitles,
+                            onEntryProgress = { idx, total, pct, tag ->
+                                val label = "Extracting $tag ($idx/$total)…"
+                                _extractionStatus.value = _extractionStatus.value + (taskId to (pct to label))
+                                val now = System.currentTimeMillis()
+                                if (now - lastExtractNotifyAt >= 900L) {
+                                    lastExtractNotifyAt = now
+                                    _tasks.value.firstOrNull { it.id == taskId }?.let { t ->
+                                        syncTaskNotification(t, force = true)
+                                    }
+                                }
+                            }
+                        )
+                    } finally {
+                        _extractionStatus.value = _extractionStatus.value - taskId
+                    }
+
+                    if (extractRes.successCount > 0 && extractRes.extractedFiles.any { it.exists() && it.length() > 0L }) {
+                        // Delete the source .zip file now that all episodes are extracted and exported cleanly
+                        deletePublicUriQuietly(renamedTask.publicMediaUri)
+                        runCatching { if (renamedFile.exists()) renamedFile.delete() }
+                        ZipPackManager.clearInspectCacheForTask(taskId)
+                        val extractedDir = ZipPackManager.getExtractedDir(context, taskId)
+                        val totalExtractedBytes = ZipPackManager.getExtractedBytesForTask(context, taskId)
+                        val safeSeriesFolder = sanitizeFolderSegment(seriesDisplay)
+
+                        updateTask(taskId, persist = true, forceNotification = true) {
+                            renamedTask.copy(
+                                contentId = matchedContent?.id?.takeIf { c -> c.isNotBlank() } ?: it.contentId,
+                                title = seriesDisplay.ifBlank { renamedTask.title },
+                                subtitle = cleanQuality.ifBlank { renamedTask.subtitle },
+                                isZipPack = true,
+                                fileName = safeSeriesFolder,
+                                filePath = extractedDir.absolutePath,
+                                mimeType = "inode/directory",
+                                publicMediaUri = null,
+                                status = DownloadStatus.COMPLETED,
+                                downloadedBytes = totalExtractedBytes,
+                                totalBytes = totalExtractedBytes,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = 0L,
+                                parts = finalParts,
+                                errorMessage = null,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        }
+                    } else {
+                        // Fallback: archive had no video entries — keep ZIP file and export to MovizNow ZIP folder
+                        val finalSize = renamedFile.length().coerceAtLeast(totalDownloadedAtomic.get())
+                        val exportedZipUri = exportToPublicDownloadsIfPossible(
+                            sourceFile = renamedFile,
+                            displayName = renamedFile.name,
+                            mimeType = "application/zip",
+                            downloadSubFolder = "MovizNow/MovizNow ZIP"
+                        )
+                        updateTask(taskId, persist = true, forceNotification = true) {
+                            renamedTask.copy(
+                                status = DownloadStatus.COMPLETED,
+                                downloadedBytes = finalSize,
+                                totalBytes = finalSize,
+                                speedBytesPerSec = 0L,
+                                etaSeconds = 0L,
+                                publicMediaUri = exportedZipUri?.toString(),
+                                parts = finalParts,
+                                errorMessage = null,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                } else {
+                    val finalSize = renamedFile.length().coerceAtLeast(totalDownloadedAtomic.get())
+                    updateTask(taskId, persist = true, forceNotification = true) {
+                        renamedTask.copy(
+                            status = DownloadStatus.COMPLETED,
+                            downloadedBytes = finalSize,
+                            totalBytes = finalSize,
+                            speedBytesPerSec = 0L,
+                            etaSeconds = 0L,
+                            parts = finalParts,
+                            errorMessage = null,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    }
                 }
                 completedSuccessfully = true
             } catch (ce: CancellationException) {
@@ -2181,69 +2627,54 @@ class InAppDownloadManager private constructor(private val context: Context) {
         seriesTitle: String,
         seasonEpisodeTag: String,
         qualityLabel: String = "",
-        originalEntryFileName: String = ""
+        originalEntryFileName: String = "",
+        preferredExportFileName: String = ""
     ): Uri? {
         if (!sourceFile.exists() || !sourceFile.isFile || sourceFile.length() <= 0L) return null
-        val rawCleanQuality = qualityLabel
-            .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-            .trim('-', '[', ']', '(', ')')
-        val detectedEntryQuality = if (rawCleanQuality.isBlank()) {
-            Regex("""(?i)\b(2160p|1440p|1080p|720p|540p|480p|360p|240p|4K|8K|UHD|FHD|HD)\b""")
-                .find(originalEntryFileName)?.groupValues?.getOrNull(1).orEmpty()
-        } else ""
-        val effectiveQuality = rawCleanQuality.ifBlank { detectedEntryQuality }
-
-        var cleanSeries = ContentFormatters.formatInAppDownloadTitle(seriesTitle, qualityLabel)
-            .replace(Regex("""(?i)\b(?:zip\s*pack|zip|complete)\b"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-        if (seasonEpisodeTag.isNotBlank()) {
-            cleanSeries = cleanSeries
-                .replace(Regex("""(?i)\s*(?:-|•)?\s*(?:season\s*\d{1,2}|s\d{1,2})$"""), "")
-                .trim()
-        }
-        val episodeTitle = when {
-            seasonEpisodeTag.isBlank() -> cleanSeries.ifBlank { "MovizNow Episode" }
-            cleanSeries.isBlank() -> seasonEpisodeTag
-            cleanSeries.contains(seasonEpisodeTag, ignoreCase = true) -> cleanSeries
-            else -> "$cleanSeries $seasonEpisodeTag"
-        }
-        val contactNumber = resolveSupportContactNumber()
-        val exportedFileName = ContentFormatters.buildDownloadFileName(
-            displayTitle = episodeTitle,
-            streamUrl = originalEntryFileName.ifBlank { sourceFile.name },
-            linkName = effectiveQuality,
-            forceMkvForVideo = true,
-            forceZip = false,
-            contactNumber = contactNumber
+        val effectiveQuality = ContentFormatters.extractCleanZipQuality(
+            qualityLabel = qualityLabel,
+            rawFileName = originalEntryFileName.ifBlank { sourceFile.name }
         )
+
+        val cleanSeries = ContentFormatters.cleanSeriesBaseTitle(seriesTitle, qualityLabel)
+            .ifBlank { ContentFormatters.formatInAppDownloadTitle(seriesTitle, qualityLabel) }
+        val contactNumber = resolveSupportContactNumber()
+        val exportedFileName = if (preferredExportFileName.isNotBlank()) {
+            ContentFormatters.buildDownloadFileName(
+                displayTitle = preferredExportFileName,
+                streamUrl = originalEntryFileName.ifBlank { sourceFile.name },
+                linkName = effectiveQuality,
+                forceMkvForVideo = true,
+                forceZip = false,
+                contactNumber = contactNumber
+            )
+        } else {
+            val episodeTitle = ContentFormatters.formatZipEpisodeDisplayTitle(
+                seriesTitle = cleanSeries,
+                seasonNumber = ContentFormatters.extractSeasonEpisodePair("$seasonEpisodeTag $originalEntryFileName")?.first ?: 1,
+                episodeNumber = ContentFormatters.extractSeasonEpisodePair("$seasonEpisodeTag $originalEntryFileName")?.second,
+                seasonEpisodeTag = seasonEpisodeTag,
+                qualityLabel = effectiveQuality,
+                rawFileName = originalEntryFileName.ifBlank { sourceFile.name }
+            )
+            ContentFormatters.buildDownloadFileName(
+                displayTitle = episodeTitle,
+                streamUrl = originalEntryFileName.ifBlank { sourceFile.name },
+                linkName = effectiveQuality,
+                forceMkvForVideo = true,
+                forceZip = false,
+                contactNumber = contactNumber
+            )
+        }
         val mimeType = ContentFormatters.resolveDownloadMimeType(exportedFileName)
-        val safeSeriesFolder = cleanSeries
-            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-            .trim('.')
-            .ifBlank { "MovizNow Series" }
-        val seasonNum = Regex("""(?i)\bS(\d{1,2})\b""")
-            .find(seasonEpisodeTag)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.toIntOrNull()
-            ?: Regex("""(?i)\b(?:season|s)\s*(\d{1,2})\b""")
-                .find("$seriesTitle $originalEntryFileName")
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.toIntOrNull()
-            ?: 1
-        val seasonFolder = if (seasonNum <= 0) "Specials" else "Season $seasonNum"
-        val seriesSeasonSubFolder = "MovizNow/MovizNow Series/$safeSeriesFolder/$seasonFolder"
+        val safeSeriesFolder = sanitizeFolderSegment(cleanSeries)
+        // Save all seasons directly inside the same Series folder (no Season 1 / Season N subfolders)
+        val seriesSubFolder = "MovizNow/MovizNow Series/$safeSeriesFolder"
         return exportToPublicDownloadsIfPossible(
             sourceFile = sourceFile,
             displayName = exportedFileName,
             mimeType = mimeType,
-            downloadSubFolder = seriesSeasonSubFolder
+            downloadSubFolder = seriesSubFolder
         )
     }
 
@@ -2256,6 +2687,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val isMkvSeasonPack = task.isMkvPack ||
             task.contentKey.startsWith("pack_", ignoreCase = true)
         if (isMkvSeasonPack) return "MovizNow/MovizNow MKV"
+
+        if (isSeriesEpisodeTask(task)) {
+            val seriesBase = resolveSeriesBaseTitleForTask(task)
+            val safeSeriesFolder = sanitizeFolderSegment(seriesBase)
+            return "MovizNow/MovizNow Series/$safeSeriesFolder"
+        }
 
         return "MovizNow/MovizNow Movies"
     }

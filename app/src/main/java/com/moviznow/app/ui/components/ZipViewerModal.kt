@@ -35,6 +35,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.moviznow.app.MovizNowApp
+import com.moviznow.app.data.download.DownloadStatus
 import com.moviznow.app.data.download.DownloadTaskItem
 import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.util.ContentFormatters
@@ -48,11 +50,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ZipViewerModal(
     task: DownloadTaskItem,
+    seriesTasks: List<DownloadTaskItem> = listOf(task),
     isForeground: Boolean = true,
     onDismiss: () -> Unit,
     onPlayEpisode: (filePath: String, title: String, contentKey: String, posterUrl: String) -> Unit,
@@ -78,16 +82,54 @@ fun ZipViewerModal(
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenWidthDp > configuration.screenHeightDp
 
-    val zipFile = remember(task.filePath) { File(task.filePath) }
-    val packTitle = remember(task.title, task.subtitle) {
-        ContentFormatters.formatInAppDownloadTitle(task.title, task.subtitle)
+    val downloadManager = remember { InAppDownloadManager.getInstance(context) }
+    val allTasksState by downloadManager.tasks.collectAsState()
+
+    // Keep live versions of all tasks belonging to this viewer so deletions/renames reflect immediately
+    val watchedTaskIds = remember(task.id, seriesTasks) {
+        (listOf(task.id) + seriesTasks.map { it.id }).toSet()
+    }
+    val liveSeriesTasks = remember(allTasksState, watchedTaskIds, task, seriesTasks) {
+        val live = allTasksState.filter { it.id in watchedTaskIds && it.status == DownloadStatus.COMPLETED }
+        if (live.isNotEmpty()) live else seriesTasks.ifEmpty { listOf(task) }
+    }
+    val primaryTask = liveSeriesTasks.firstOrNull { it.id == task.id } ?: liveSeriesTasks.firstOrNull() ?: task
+
+    val catalogLookup = remember(primaryTask.contentId, primaryTask.title, primaryTask.subtitle) {
+        val cleanHint = ContentFormatters.cleanSeriesBaseTitle(primaryTask.title, primaryTask.subtitle)
+        val repo = (context.applicationContext as? MovizNowApp)?.catalogRepository
+        val matched = primaryTask.contentId.trim().takeIf { it.isNotBlank() }?.let { cid ->
+            repo?.getContent(cid)
+        } ?: repo?.contentItems?.value?.firstOrNull { item ->
+            item.type.equals("series", ignoreCase = true) &&
+                cleanHint.isNotBlank() &&
+                ContentFormatters.cleanSeriesBaseTitle(item.title).equals(cleanHint, ignoreCase = true)
+        }
+        val epMap = mutableMapOf<Pair<Int, Int>, String>()
+        matched?.seasons?.forEach { s ->
+            s.episodes.forEach { ep ->
+                val t = ep.title.trim()
+                if (t.isNotBlank() && !ContentFormatters.isGenericEpisodeTitle(t)) {
+                    epMap[s.seasonNumber to ep.episodeNumber] = t
+                }
+            }
+        }
+        matched to epMap
+    }
+    val matchedCatalogContent = catalogLookup.first
+    val catalogEpisodeTitles = catalogLookup.second
+
+    val packTitle = remember(primaryTask.title, primaryTask.subtitle, matchedCatalogContent) {
+        matchedCatalogContent?.title?.let { ContentFormatters.cleanSeriesBaseTitle(it) }
+            ?.ifBlank { ContentFormatters.cleanSeriesBaseTitle(primaryTask.title, primaryTask.subtitle) }
+            ?: ContentFormatters.cleanSeriesBaseTitle(primaryTask.title, primaryTask.subtitle)
+                .ifBlank { ContentFormatters.formatInAppDownloadTitle(primaryTask.title, primaryTask.subtitle) }
     }
 
-    val initialCachedInspect = remember(task.id, task.filePath) {
-        ZipPackManager.getCachedInspectResult(context, zipFile, task.id)
-    }
-    var isLoading by remember(task.id, task.filePath) { mutableStateOf(initialCachedInspect == null) }
-    var inspectResult by remember(task.id, task.filePath) { mutableStateOf(initialCachedInspect) }
+    var isLoading by remember(task.id) { mutableStateOf(true) }
+    var inspectResult by remember(task.id) { mutableStateOf<ZipInspectResult?>(null) }
+    val entryOwnerMap = remember(task.id) { mutableStateMapOf<String, DownloadTaskItem>() }
+    var hasUnextractedSourceZip by remember(task.id) { mutableStateOf(false) }
     var selectedSeasonNumber by remember(task.id) { mutableStateOf<Int?>(null) } // null = All Seasons
     var searchQuery by remember(task.id) { mutableStateOf("") }
 
@@ -97,41 +139,146 @@ fun ZipViewerModal(
     var extractJob by remember { mutableStateOf<Job?>(null) }
     var isBatchExtracting by remember { mutableStateOf(false) }
     var batchProgressLabel by remember { mutableStateOf("") }
-    var extractedCacheBytes by remember(task.id) {
-        mutableLongStateOf(ZipPackManager.getExtractedBytesForTask(context, task.id))
-    }
+    var extractedCacheBytes by remember(task.id) { mutableLongStateOf(0L) }
+    var entryPendingDelete by remember { mutableStateOf<ZipVideoEntry?>(null) }
 
     val progressRev by PlaybackProgressStore.progressRevision.collectAsState()
 
-    fun refreshInspectExtractedStateInPlace() {
-        val cur = inspectResult ?: return
-        inspectResult = ZipPackManager.refreshInspectExtractedFiles(context, task.id, cur)
-        extractedCacheBytes = ZipPackManager.getExtractedBytesForTask(context, task.id)
+    fun ownerKeyFor(entry: ZipVideoEntry): String = "${entry.entryName}|${entry.cleanFileName}|${entry.fileName}"
+
+    suspend fun loadCombinedSeriesInspect() {
+        val mergedEntries = mutableListOf<ZipVideoEntry>()
+        val newOwnerMap = mutableMapOf<String, DownloadTaskItem>()
+        var anySourceZip = false
+        var totalZipCacheBytes = 0L
+
+        for (item in liveSeriesTasks) {
+            val f = File(item.filePath)
+            val isRealZipFile = f.exists() && f.isFile && ZipPackManager.isZipFile(f)
+            val isExtractedDir = item.isZipPack && (f.isDirectory || ZipPackManager.hasExtractedEpisodes(context, item.id))
+
+            if (isRealZipFile) {
+                anySourceZip = true
+                totalZipCacheBytes += ZipPackManager.getExtractedBytesForTask(context, item.id)
+                val res = ZipPackManager.inspectZip(
+                    context = context,
+                    zipFile = f,
+                    taskId = item.id,
+                    fallbackTitle = "${item.title} ${item.subtitle} ${item.fileName}",
+                    seriesTitle = packTitle,
+                    qualityLabel = item.subtitle,
+                    catalogEpisodeTitles = catalogEpisodeTitles
+                )
+                if (res.isValidZip) {
+                    res.videoEntries.forEach { ep ->
+                        mergedEntries.add(ep)
+                        newOwnerMap["${ep.entryName}|${ep.cleanFileName}|${ep.fileName}"] = item
+                    }
+                }
+            } else if (isExtractedDir) {
+                val res = ZipPackManager.inspectExtractedDirectorySync(
+                    context = context,
+                    taskId = item.id,
+                    fallbackTitle = "${item.title} ${item.subtitle}",
+                    seriesTitle = packTitle,
+                    qualityLabel = item.subtitle,
+                    catalogEpisodeTitles = catalogEpisodeTitles
+                )
+                if (res.isValidZip) {
+                    res.videoEntries.forEach { ep ->
+                        mergedEntries.add(ep)
+                        newOwnerMap["${ep.entryName}|${ep.cleanFileName}|${ep.fileName}"] = item
+                    }
+                }
+            } else if (f.exists() && f.isFile && f.length() > 0L) {
+                val pair = ContentFormatters.extractSeasonEpisodePair("${item.title} ${f.name}")
+                val sNum = pair?.first ?: 1
+                val eNum = pair?.second
+                val sPad = sNum.coerceAtLeast(0).toString().padStart(2, '0')
+                val tag = if (eNum != null) "S${sPad}E${eNum.coerceAtLeast(0).toString().padStart(2, '0')}" else "S$sPad"
+                val catEpTitle = eNum?.let { catalogEpisodeTitles[sNum to it] }
+                val epQuality = ContentFormatters.extractCleanZipQuality(
+                    qualityLabel = item.subtitle,
+                    rawFileName = f.name,
+                    fallbackQuality = matchedCatalogContent?.quality.orEmpty()
+                )
+                val cleanDisplay = ContentFormatters.formatZipEpisodeDisplayTitle(
+                    seriesTitle = packTitle,
+                    seasonNumber = sNum,
+                    episodeNumber = eNum,
+                    seasonEpisodeTag = tag,
+                    catalogEpisodeTitle = catEpTitle,
+                    qualityLabel = epQuality,
+                    rawFileName = f.name
+                )
+                val epEntry = ZipVideoEntry(
+                    entryName = "task_${item.id}",
+                    fileName = f.name,
+                    folderPath = "",
+                    displayTitle = cleanDisplay,
+                    seasonNumber = sNum,
+                    episodeNumber = eNum,
+                    seasonEpisodeTag = tag,
+                    compressedSize = f.length(),
+                    uncompressedSize = f.length(),
+                    extension = f.extension.uppercase(Locale.ROOT).ifBlank { "MKV" },
+                    matchingSubtitleEntry = null,
+                    extractedFile = f,
+                    cleanFileName = f.name
+                )
+                mergedEntries.add(epEntry)
+                newOwnerMap["${epEntry.entryName}|${epEntry.cleanFileName}|${epEntry.fileName}"] = item
+            }
+        }
+
+        val sorted = mergedEntries.sortedWith(
+            compareBy<ZipVideoEntry>(
+                { it.seasonNumber },
+                { it.episodeNumber ?: Int.MAX_VALUE },
+                { it.displayTitle.lowercase(Locale.ROOT) }
+            )
+        )
+        val seasons = sorted
+            .groupBy { it.seasonNumber }
+            .toSortedMap()
+            .map { (sNum, eps) ->
+                val label = if (sNum <= 0) "Specials / Bonus" else "Season $sNum"
+                ZipSeasonGroup(seasonNumber = sNum, label = label, episodes = eps)
+            }
+
+        entryOwnerMap.clear()
+        entryOwnerMap.putAll(newOwnerMap)
+        hasUnextractedSourceZip = anySourceZip
+        extractedCacheBytes = if (anySourceZip) totalZipCacheBytes else 0L
+        inspectResult = ZipInspectResult(
+            zipFile = File(primaryTask.filePath),
+            totalEntriesCount = sorted.size,
+            videoEntries = sorted,
+            seasons = seasons,
+            hasMultipleSeasons = seasons.size > 1,
+            isValidZip = sorted.isNotEmpty(),
+            errorMessage = if (sorted.isEmpty()) "No downloaded episodes found on storage." else null
+        )
+        if (selectedSeasonNumber != null && seasons.none { it.seasonNumber == selectedSeasonNumber }) {
+            selectedSeasonNumber = null
+        }
     }
 
-    LaunchedEffect(task.id, task.filePath) {
-        if (inspectResult == null) {
-            isLoading = true
-            val res = ZipPackManager.inspectZip(
-                context = context,
-                zipFile = zipFile,
-                taskId = task.id,
-                fallbackTitle = "${task.title} ${task.subtitle} ${task.fileName}"
-            )
-            inspectResult = res
-            extractedCacheBytes = ZipPackManager.getExtractedBytesForTask(context, task.id)
-            if (selectedSeasonNumber != null && res.seasons.none { it.seasonNumber == selectedSeasonNumber }) {
-                selectedSeasonNumber = null
-            }
-            isLoading = false
-        } else {
-            refreshInspectExtractedStateInPlace()
+    fun refreshInspectExtractedStateInPlace() {
+        scope.launch {
+            loadCombinedSeriesInspect()
         }
+    }
+
+    LaunchedEffect(liveSeriesTasks, primaryTask.id, primaryTask.filePath) {
+        isLoading = inspectResult == null
+        loadCombinedSeriesInspect()
+        isLoading = false
     }
 
     LaunchedEffect(isForeground) {
         if (isForeground && inspectResult != null) {
-            refreshInspectExtractedStateInPlace()
+            loadCombinedSeriesInspect()
         }
     }
 
@@ -141,8 +288,14 @@ fun ZipViewerModal(
         }
     }
 
+    fun ownerTaskFor(entry: ZipVideoEntry): DownloadTaskItem {
+        return entryOwnerMap[ownerKeyFor(entry)] ?: primaryTask
+    }
+
     fun resolveEpisodeContentKey(entry: ZipVideoEntry): String {
-        val effContentId = task.contentId.trim().ifBlank { "zippack_${task.id}" }
+        val owner = ownerTaskFor(entry)
+        val effContentId = matchedCatalogContent?.id?.takeIf { it.isNotBlank() }
+            ?: owner.contentId.trim().ifBlank { "zippack_${owner.id}" }
         if (entry.episodeNumber != null) {
             return PlaybackProgressStore.episodeKey(
                 contentId = effContentId,
@@ -151,30 +304,32 @@ fun ZipViewerModal(
             )
         }
         val hash = entry.entryName.hashCode().toUInt().toString(16)
-        return "zip_${task.id}_$hash"
+        return "zip_${owner.id}_$hash"
     }
 
     fun buildPlaybackTitleForEntry(entry: ZipVideoEntry): String {
-        return buildString {
-            append(packTitle)
-            if (entry.seasonEpisodeTag.isNotBlank() &&
-                !packTitle.contains(entry.seasonEpisodeTag, ignoreCase = true)
-            ) {
-                append(" ${entry.seasonEpisodeTag}")
-            }
-            if (task.subtitle.isNotBlank()) {
-                append(" - ${task.subtitle}")
-            }
-        }
+        if (entry.displayTitle.isNotBlank()) return entry.displayTitle
+        val owner = ownerTaskFor(entry)
+        return ContentFormatters.formatZipEpisodeDisplayTitle(
+            seriesTitle = packTitle,
+            seasonNumber = entry.seasonNumber,
+            episodeNumber = entry.episodeNumber,
+            seasonEpisodeTag = entry.seasonEpisodeTag,
+            catalogEpisodeTitle = entry.episodeNumber?.let { catalogEpisodeTitles[entry.seasonNumber to it] },
+            qualityLabel = owner.subtitle,
+            rawFileName = entry.fileName
+        )
     }
 
     fun dispatchEntryPlayback(entry: ZipVideoEntry, outFile: File, action: ZipEntryAction) {
+        val cleanShareName = entry.cleanFileName.ifBlank { outFile.name }
+        val owner = ownerTaskFor(entry)
         when (action) {
             ZipEntryAction.OPEN_EXTERNAL -> {
-                openExtractedEpisodeExternally(context, outFile, entry.fileName)
+                openExtractedEpisodeExternally(context, outFile, cleanShareName)
             }
             ZipEntryAction.SHARE_FILE -> {
-                shareExtractedEpisode(context, outFile, entry.fileName)
+                shareExtractedEpisode(context, outFile, cleanShareName)
             }
             ZipEntryAction.PLAY_IN_APP -> {
                 val key = resolveEpisodeContentKey(entry)
@@ -182,7 +337,7 @@ fun ZipViewerModal(
                 if (onPlayZipEpisode != null) {
                     // Keep ZipViewerModal mounted directly beneath InAppPlayer so Back returns straight to it
                     onPlayZipEpisode(
-                        task,
+                        owner,
                         entry,
                         inspectResult?.videoEntries.orEmpty(),
                         outFile,
@@ -191,29 +346,40 @@ fun ZipViewerModal(
                     )
                 } else {
                     onDismiss()
-                    onPlayEpisode(outFile.absolutePath, playTitle, key, task.posterUrl)
+                    onPlayEpisode(outFile.absolutePath, playTitle, key, owner.posterUrl)
                 }
             }
         }
     }
 
     fun launchEntryAction(entry: ZipVideoEntry, action: ZipEntryAction) {
-        // Fast path: if already extracted on storage, skip extraction UI completely!
-        val alreadyExtracted = entry.extractedFile?.takeIf { it.exists() && it.length() > 0L }
-            ?: ZipPackManager.getExistingExtractedFile(context, task.id, entry)
-        if (alreadyExtracted != null) {
-            if (entry.extractedFile == null) {
-                refreshInspectExtractedStateInPlace()
+        val owner = ownerTaskFor(entry)
+        val ownerZipFile = File(owner.filePath)
+        // Fast path: if already extracted or direct episode file on storage, skip extraction UI completely!
+        val alreadyExtracted = entry.extractedFile?.takeIf { it.exists() && it.isFile && it.length() > 0L }
+            ?: if (ownerZipFile.isFile && ZipPackManager.isZipFile(ownerZipFile)) {
+                ZipPackManager.getExistingExtractedFile(context, owner.id, entry)
+            } else {
+                ownerZipFile.takeIf { it.exists() && it.isFile && it.length() > 0L }
             }
-            ZipPackManager.ensureSubtitleAndExportAsync(
-                context = context,
-                zipFile = zipFile,
-                entry = entry,
-                extractedFile = alreadyExtracted,
-                seriesTitle = packTitle,
-                qualityLabel = task.subtitle
-            )
+        if (alreadyExtracted != null) {
+            if (owner.isZipPack && ownerZipFile.exists() && ownerZipFile.isFile) {
+                ZipPackManager.ensureSubtitleAndExportAsync(
+                    context = context,
+                    zipFile = ownerZipFile,
+                    entry = entry,
+                    extractedFile = alreadyExtracted,
+                    seriesTitle = packTitle,
+                    qualityLabel = owner.subtitle
+                )
+            }
             dispatchEntryPlayback(entry, alreadyExtracted, action)
+            return
+        }
+
+        if (!ownerZipFile.exists() || !ownerZipFile.isFile || !ZipPackManager.isZipFile(ownerZipFile)) {
+            Toast.makeText(context, "Episode file not found on storage", Toast.LENGTH_SHORT).show()
+            refreshInspectExtractedStateInPlace()
             return
         }
 
@@ -222,17 +388,17 @@ fun ZipViewerModal(
             return
         }
         extractJob = scope.launch {
-            activeExtractEntryName = entry.entryName
+            activeExtractEntryName = ownerKeyFor(entry)
             extractProgressBytes = 0L
             extractTotalBytes = entry.uncompressedSize
             try {
                 val outFile = ZipPackManager.extractVideoEntry(
                     context = context,
-                    zipFile = zipFile,
-                    taskId = task.id,
+                    zipFile = ownerZipFile,
+                    taskId = owner.id,
                     entry = entry,
                     seriesTitle = packTitle,
-                    qualityLabel = task.subtitle,
+                    qualityLabel = owner.subtitle,
                     onProgress = { copied, total ->
                         extractProgressBytes = copied
                         extractTotalBytes = total
@@ -241,7 +407,7 @@ fun ZipViewerModal(
                 activeExtractEntryName = null
                 isBatchExtracting = false
                 batchProgressLabel = ""
-                refreshInspectExtractedStateInPlace()
+                loadCombinedSeriesInspect()
                 dispatchEntryPlayback(entry, outFile, action)
             } catch (_: CancellationException) {
                 activeExtractEntryName = null
@@ -259,8 +425,9 @@ fun ZipViewerModal(
     fun startExtractAll(entries: List<ZipVideoEntry>) {
         if (extractJob?.isActive == true || entries.isEmpty()) return
         val pending = entries.filter { entry ->
+            val owner = ownerTaskFor(entry)
             val f = entry.extractedFile?.takeIf { it.exists() && it.length() > 0L }
-                ?: ZipPackManager.getExistingExtractedFile(context, task.id, entry)
+                ?: ZipPackManager.getExistingExtractedFile(context, owner.id, entry)
             f == null
         }
         if (pending.isEmpty()) {
@@ -272,23 +439,26 @@ fun ZipViewerModal(
             isBatchExtracting = true
             try {
                 pending.forEachIndexed { idx, entry ->
+                    val owner = ownerTaskFor(entry)
+                    val ownerZipFile = File(owner.filePath)
+                    if (!ownerZipFile.exists() || !ownerZipFile.isFile) return@forEachIndexed
                     batchProgressLabel = "Unzipping ${idx + 1}/${pending.size}: ${entry.seasonEpisodeTag}"
-                    activeExtractEntryName = entry.entryName
+                    activeExtractEntryName = ownerKeyFor(entry)
                     extractProgressBytes = 0L
                     extractTotalBytes = entry.uncompressedSize
                     ZipPackManager.extractVideoEntry(
                         context = context,
-                        zipFile = zipFile,
-                        taskId = task.id,
+                        zipFile = ownerZipFile,
+                        taskId = owner.id,
                         entry = entry,
                         seriesTitle = packTitle,
-                        qualityLabel = task.subtitle,
+                        qualityLabel = owner.subtitle,
                         onProgress = { copied, total ->
                             extractProgressBytes = copied
                             extractTotalBytes = total
                         }
                     )
-                    refreshInspectExtractedStateInPlace()
+                    loadCombinedSeriesInspect()
                 }
                 Toast.makeText(context, "Extracted ${pending.size} episode(s)", Toast.LENGTH_SHORT).show()
             } catch (_: CancellationException) {
@@ -299,7 +469,7 @@ fun ZipViewerModal(
                 activeExtractEntryName = null
                 isBatchExtracting = false
                 batchProgressLabel = ""
-                refreshInspectExtractedStateInPlace()
+                loadCombinedSeriesInspect()
             }
         }
     }
@@ -378,8 +548,8 @@ fun ZipViewerModal(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.FolderZip,
-                                contentDescription = "ZIP Archive",
+                                imageVector = if (hasUnextractedSourceZip) Icons.Default.FolderZip else Icons.Default.VideoLibrary,
+                                contentDescription = "Series Episodes",
                                 tint = emeraldAccent,
                                 modifier = Modifier.size(23.dp)
                             )
@@ -396,15 +566,20 @@ fun ZipViewerModal(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             val res = inspectResult
+                            val totalBytesOnDisk = remember(liveSeriesTasks, res) {
+                                res?.videoEntries?.sumOf { ep ->
+                                    ep.extractedFile?.takeIf { it.exists() }?.length() ?: ep.uncompressedSize
+                                } ?: liveSeriesTasks.sumOf { it.totalBytes.coerceAtLeast(it.downloadedBytes) }
+                            }
                             val summaryLine = when {
-                                isLoading -> "Scanning episodes & seasons…"
-                                res == null || !res.isValidZip -> "ZIP Archive"
+                                isLoading -> "Loading episodes & seasons…"
+                                res == null || !res.isValidZip -> "Series Episodes"
                                 res.videoEntries.isEmpty() -> "No video episodes detected"
                                 res.seasons.size > 1 ->
-                                    "${res.seasons.size} Seasons • ${res.videoEntries.size} Episodes • ${InAppDownloadManager.formatBytes(zipFile.length())}"
+                                    "${res.seasons.size} Seasons • ${res.videoEntries.size} Episodes • ${InAppDownloadManager.formatBytes(totalBytesOnDisk)}"
                                 else -> {
                                     val sLabel = res.seasons.firstOrNull()?.label ?: "Season 1"
-                                    "$sLabel • ${res.videoEntries.size} Episode${if (res.videoEntries.size == 1) "" else "s"} • ${InAppDownloadManager.formatBytes(zipFile.length())}"
+                                    "$sLabel • ${res.videoEntries.size} Episode${if (res.videoEntries.size == 1) "" else "s"} • ${InAppDownloadManager.formatBytes(totalBytesOnDisk)}"
                                 }
                             }
                             Text(
@@ -484,20 +659,23 @@ fun ZipViewerModal(
                                 modifier = Modifier.size(34.dp)
                             )
                             Text(
-                                text = currentResult?.errorMessage ?: "Unable to inspect ZIP file.",
+                                text = currentResult?.errorMessage ?: "Unable to load episodes.",
                                 fontSize = 13.sp,
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    openZipArchiveExternally(context, zipFile, task.mimeType)
-                                },
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Open ZIP Externally", fontWeight = FontWeight.Bold)
+                            val primaryFile = File(primaryTask.filePath)
+                            if (primaryFile.exists() && primaryFile.isFile) {
+                                OutlinedButton(
+                                    onClick = {
+                                        openZipArchiveExternally(context, primaryFile, primaryTask.mimeType)
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Open Externally", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -616,10 +794,10 @@ fun ZipViewerModal(
                         )
                     }
 
-                    // Quick Actions Bar
+                    // Quick Actions Bar (only shown if there is an unextracted source ZIP)
                     val unextractedCount = flatVisibleEntries.count { it.extractedFile == null || !it.extractedFile.exists() }
-                    val showClearCache = extractedCacheBytes > 0L && !isBatchExtracting && activeExtractEntryName == null
-                    if (isBatchExtracting || unextractedCount > 0 || showClearCache) {
+                    val showClearCache = hasUnextractedSourceZip && extractedCacheBytes > 0L && !isBatchExtracting && activeExtractEntryName == null
+                    if (isBatchExtracting || (hasUnextractedSourceZip && unextractedCount > 0) || showClearCache) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -641,7 +819,7 @@ fun ZipViewerModal(
                                         softWrap = false
                                     )
                                 }
-                            } else if (unextractedCount > 0) {
+                            } else if (hasUnextractedSourceZip && unextractedCount > 0) {
                                 OutlinedButton(
                                     onClick = { startExtractAll(flatVisibleEntries) },
                                     shape = RoundedCornerShape(10.dp),
@@ -671,10 +849,12 @@ fun ZipViewerModal(
                                         .clip(CircleShape)
                                         .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
                                         .clickable {
-                                            ZipPackManager.deleteExtractedForTask(context, task.id)
+                                            liveSeriesTasks.forEach { t ->
+                                                ZipPackManager.deleteExtractedForTask(context, t.id)
+                                            }
                                             extractedCacheBytes = 0L
                                             refreshInspectExtractedStateInPlace()
-                                            Toast.makeText(context, "Cleared extracted episode cache (ZIP preserved)", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Cleared extracted episode cache", Toast.LENGTH_SHORT).show()
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -763,15 +943,17 @@ fun ZipViewerModal(
 
                             items(
                                 items = seasonGroup.episodes,
-                                key = { it.entryName }
+                                key = { ownerKeyFor(it) }
                             ) { entry ->
-                                val epContentKey = remember(entry.entryName, task.contentId, task.id) {
+                                val owner = ownerTaskFor(entry)
+                                val entryScopeKey = ownerKeyFor(entry)
+                                val epContentKey = remember(entryScopeKey, matchedCatalogContent?.id, owner.contentId, owner.id) {
                                     resolveEpisodeContentKey(entry)
                                 }
                                 val savedProg = remember(epContentKey, progressRev) {
                                     PlaybackProgressStore.getProgress(context, epContentKey)
                                 }
-                                val isExtractingThis = activeExtractEntryName == entry.entryName
+                                val isExtractingThis = activeExtractEntryName == entryScopeKey
                                 val isExtracted = entry.extractedFile != null && entry.extractedFile.exists()
 
                                 Surface(
@@ -911,7 +1093,7 @@ fun ZipViewerModal(
                                                 }
                                             }
 
-                                            // Round action buttons after labels (Share + External Player / Cancel)
+                                            // Round action buttons after labels (Share + External Player + Delete / Cancel)
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
@@ -967,6 +1149,25 @@ fun ZipViewerModal(
                                                             modifier = Modifier.size(14.dp)
                                                         )
                                                     }
+                                                    if (isExtracted) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(26.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                                                                .clickable(enabled = activeExtractEntryName == null) {
+                                                                    entryPendingDelete = entry
+                                                                },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.DeleteOutline,
+                                                                contentDescription = "Delete Episode",
+                                                                tint = Color(0xFFEF4444),
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1012,6 +1213,43 @@ fun ZipViewerModal(
                 }
             }
         }
+    }
+
+    val pendingEp = entryPendingDelete
+    if (pendingEp != null) {
+        AlertDialog(
+            onDismissRequest = { entryPendingDelete = null },
+            title = { Text("Delete Episode?", fontWeight = FontWeight.Black) },
+            text = { Text(pendingEp.displayTitle) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val owner = ownerTaskFor(pendingEp)
+                        entryPendingDelete = null
+                        if (!owner.isZipPack) {
+                            downloadManager.removeDownload(owner.id, deleteFile = true)
+                        } else {
+                            downloadManager.deleteSingleExtractedEpisode(owner.id, pendingEp)
+                        }
+                        scope.launch {
+                            loadCombinedSeriesInspect()
+                            if (inspectResult?.videoEntries.isNullOrEmpty()) {
+                                onDismiss()
+                            }
+                        }
+                        Toast.makeText(context, "Episode deleted", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                ) {
+                    Text("Delete", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { entryPendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -1083,7 +1321,7 @@ private fun openExtractedEpisodeExternally(context: Context, file: File, display
                 file
             )
         }
-        val specificMime = ContentFormatters.resolveDownloadMimeType(file.name)
+        val specificMime = ContentFormatters.resolveDownloadMimeType(safeDisplayName.ifBlank { file.name })
         val pm = context.packageManager
         val specificIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, specificMime)
