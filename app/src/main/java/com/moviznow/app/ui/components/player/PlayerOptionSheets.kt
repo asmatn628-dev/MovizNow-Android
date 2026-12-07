@@ -553,13 +553,31 @@ fun PlayerPopupOverlay(
                                     item {
                                         SectionHeaderLabel("AVAILABLE QUALITIES (PROGRESS SAVED)")
                                     }
-                                    items(qualityOptions, key = { "${it.id}_${it.rawUrl}" }) { opt ->
+                                    items(qualityOptions, key = { "${it.id}_${it.rawUrl}_${it.zipEntryName}" }) { opt ->
                                         val isChosen = opt.id == selectedLinkId ||
-                                            opt.resolvedUrl == activeUrl ||
+                                            (!opt.resolvedUrl.isNullOrBlank() && opt.resolvedUrl == activeUrl) ||
                                             opt.candidates.any { it.url == activeUrl }
+                                        val effectiveSubtitle = if (opt.isDownloaded) {
+                                            buildString {
+                                                if (opt.sizeText.isNotBlank()) {
+                                                    append(opt.sizeText)
+                                                    append(" • ")
+                                                }
+                                                append(
+                                                    if (opt.resolvedUrl.isNullOrBlank() && opt.zipFilePath.isNotBlank()) {
+                                                        "Offline ZIP pack"
+                                                    } else {
+                                                        "Offline file"
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            opt.sizeText
+                                        }
                                         OptionChoiceRow(
                                             title = opt.qualityName.ifBlank { opt.label },
-                                            subtitle = opt.sizeText,
+                                            subtitle = effectiveSubtitle,
+                                            badgeText = if (opt.isDownloaded) "DOWNLOADED" else null,
                                             selected = isChosen,
                                             onClick = { onSelectQualityOption(opt) }
                                         )
@@ -1094,6 +1112,7 @@ private fun ShortcutKeyRow(
 private fun OptionChoiceRow(
     title: String,
     subtitle: String,
+    badgeText: String? = null,
     selected: Boolean,
     onClick: () -> Unit
 ) {
@@ -1123,14 +1142,37 @@ private fun OptionChoiceRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = if (selected) Emerald500 else Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = if (selected) Emerald500 else Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Surface(
+                        color = Emerald500.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(0.75.dp, Emerald500.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = Color(0xFF6EE7B7),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        )
+                    }
+                }
+            }
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,

@@ -28,6 +28,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,6 +109,7 @@ import androidx.media3.ui.compose.ContentFrame
 import coil.compose.AsyncImage
 import com.google.android.gms.cast.framework.CastContext
 import com.moviznow.app.R
+import com.moviznow.app.data.download.DownloadedMediaMatcher
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.CandidateLink
@@ -357,6 +359,7 @@ fun InAppPlayer(
     title: String = "",
     streamUrl: String = "",
     session: InAppPlaybackSession? = null,
+    onMarkEpisodeWatched: (String) -> Unit = {},
     onClose: () -> Unit
 ) {
     val resolvedIncomingUrl = session?.streamUrl?.ifBlank { streamUrl } ?: streamUrl
@@ -380,13 +383,18 @@ fun InAppPlayer(
     AnimatedVisibility(
         visible = visible && resolvedIncomingUrl.isNotBlank(),
         enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)),
-        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
+        exit = if (activeSession?.zipFilePath?.isNotBlank() == true) {
+            ExitTransition.None
+        } else {
+            fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180))
+        },
         modifier = Modifier.fillMaxSize()
     ) {
         InAppPlayerContent(
             initialUrl = initialUrl,
             initialTitle = initialTitle,
             session = activeSession,
+            onMarkEpisodeWatched = onMarkEpisodeWatched,
             onRequestClose = onClose
         )
     }
@@ -398,6 +406,7 @@ private fun InAppPlayerContent(
     initialUrl: String,
     initialTitle: String,
     session: InAppPlaybackSession?,
+    onMarkEpisodeWatched: (String) -> Unit,
     onRequestClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -700,8 +709,64 @@ private fun InAppPlayerContent(
         }
     }
 
-    // Series episode helpers & next episode lookup
+    // Series episode helpers, S#E# badge, auto-watched detection, & next episode lookup
     val isFullSeasonMkv = session?.isFullSeasonMkv == true
+    val latestOnMarkEpisodeWatched by rememberUpdatedState(onMarkEpisodeWatched)
+    var markedWatchedKeys by remember { mutableStateOf(emptySet<String>()) }
+
+    val currentEpisodeBadge = remember(currentSeasonNumber, currentEpisode, currentTitle, currentUrl, isFullSeasonMkv) {
+        if (isFullSeasonMkv) return@remember ""
+        val sNum = currentSeasonNumber
+        val epNum = currentEpisode?.episodeNumber
+        if (sNum != null && epNum != null && epNum > 0) {
+            val sPad = sNum.coerceAtLeast(0).toString().padStart(2, '0')
+            val ePad = epNum.coerceAtLeast(0).toString().padStart(2, '0')
+            "S${sPad}E${ePad}"
+        } else {
+            val m = Regex("""(?i)\bS(\d{1,2})\s*[._-]?\s*E(\d{1,3})\b""").find("$currentTitle $currentUrl")
+            if (m != null) {
+                val s = (m.groupValues[1].toIntOrNull() ?: 1).toString().padStart(2, '0')
+                val e = (m.groupValues[2].toIntOrNull() ?: 1).toString().padStart(2, '0')
+                "S${s}E${e}"
+            } else ""
+        }
+    }
+
+    fun resolveCurrentEpisodeWatchKey(): String? {
+        if (isFullSeasonMkv) return null
+        val sNum = currentSeasonNumber
+        val eNum = currentEpisode?.episodeNumber
+        val cid = session?.content?.id?.trim()
+        if (!cid.isNullOrBlank() && !cid.startsWith("zippack_") && sNum != null && eNum != null && eNum > 0) {
+            return "${cid}_s${sNum}_e${eNum}"
+        }
+        val epKeyMatch = Regex("""^ep_(.+)_s(\d+)_e(\d+)$""").find(currentContentKey.trim())
+        if (epKeyMatch != null) {
+            val kCid = epKeyMatch.groupValues[1]
+            val kS = epKeyMatch.groupValues[2].toIntOrNull()
+            val kE = epKeyMatch.groupValues[3].toIntOrNull()
+            if (!kCid.startsWith("zippack_") && kS != null && kE != null && kE > 0) {
+                return "${kCid}_s${kS}_e${kE}"
+            }
+        }
+        return null
+    }
+
+    fun maybeMarkCurrentEpisodeWatched(posMs: Long, durMs: Long, isEnded: Boolean) {
+        val watchKey = resolveCurrentEpisodeWatchKey() ?: return
+        if (watchKey in markedWatchedKeys) return
+        val reachedEnd = isEnded || (
+            durMs > 60_000L && (
+                posMs >= durMs - 12_000L ||
+                    posMs.toDouble() / durMs.toDouble() >= 0.97
+                )
+            )
+        if (reachedEnd) {
+            markedWatchedKeys = markedWatchedKeys + watchKey
+            latestOnMarkEpisodeWatched(watchKey)
+        }
+    }
+
     val hasSeriesEpisodes = remember(session?.content, isFullSeasonMkv) {
         val c = session?.content
         !isFullSeasonMkv && c != null && c.type.equals("series", ignoreCase = true) && c.seasons.isNotEmpty()
@@ -759,6 +824,7 @@ private fun InAppPlayerContent(
                 val prevDur = (activePlayer?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
                 if (prevPos > 0L) {
                     PlaybackProgressStore.saveProgress(context, currentContentKey, prevPos, prevDur)
+                    maybeMarkCurrentEpisodeWatched(prevPos, prevDur, isEnded = false)
                 }
             }
 
@@ -790,6 +856,67 @@ private fun InAppPlayerContent(
                 )
             }
 
+            fun applyZipEpisodeFile(outFile: File) {
+                val fileUri = Uri.fromFile(outFile).toString()
+                val savedEpProg = if (isAutoNext) {
+                    null
+                } else {
+                    PlaybackProgressStore.getProgress(context, newContentKey)
+                }
+                val resumeMs = savedEpProg?.positionMs ?: 0L
+                pendingSeekMs = resumeMs
+                seekVerifyTargetMs = -1L
+                failedServerUrls = emptySet()
+                autoSwitchRecoveryActive = false
+                resumedBannerMs = if (!isAutoNext && resumeMs > 3_000L) resumeMs else null
+                currentPositionMs = 0L
+                durationMs = savedEpProg?.durationMs ?: 0L
+                bufferedPositionMs = 0L
+                isSubtitlesManuallyOff = false
+                errorMessage = null
+
+                currentContentKey = newContentKey
+                currentSeasonNumber = targetSeason.seasonNumber
+                currentEpisode = targetEpisode
+                currentTitle = newTitle
+                currentQualityBadge = resolvedQuality
+                currentSelectedLinkId = targetEpisode.links.firstOrNull()?.id.orEmpty()
+                currentCandidates = emptyList()
+                qualityOptionsState = listOf(
+                    PlayerQualityOption(
+                        id = currentSelectedLinkId.ifBlank { "zip_local" },
+                        label = resolvedQuality,
+                        qualityName = resolvedQuality,
+                        sizeText = InAppDownloadManager.formatBytes(matchedZipEntry.uncompressedSize),
+                        rawUrl = fileUri,
+                        resolvedUrl = fileUri,
+                        isDownloaded = true,
+                        zipTaskId = session.zipTaskId,
+                        zipFilePath = zipFilePath,
+                        zipEntryName = matchedZipEntry.entryName,
+                        zipQualityLabel = session.zipQualityLabel,
+                        zipSeriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title }
+                    )
+                )
+                activePopup = PlayerPopupMode.NONE
+                currentUrl = fileUri
+            }
+
+            val alreadyExtracted = matchedZipEntry.extractedFile?.takeIf { it.exists() && it.length() > 0L }
+                ?: ZipPackManager.getExistingExtractedFile(context, session.zipTaskId, matchedZipEntry)
+            if (alreadyExtracted != null) {
+                ZipPackManager.ensureSubtitleAndExportAsync(
+                    context = context,
+                    zipFile = File(zipFilePath),
+                    entry = matchedZipEntry,
+                    extractedFile = alreadyExtracted,
+                    seriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title },
+                    qualityLabel = session.zipQualityLabel
+                )
+                applyZipEpisodeFile(alreadyExtracted)
+                return
+            }
+
             scope.launch {
                 isSwitchingEpisode = true
                 activePopup = PlayerPopupMode.NONE
@@ -802,42 +929,7 @@ private fun InAppPlayerContent(
                         seriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title },
                         qualityLabel = session.zipQualityLabel
                     )
-                    val fileUri = Uri.fromFile(outFile).toString()
-                    val savedEpProg = if (isAutoNext) {
-                        null
-                    } else {
-                        PlaybackProgressStore.getProgress(context, newContentKey)
-                    }
-                    val resumeMs = savedEpProg?.positionMs ?: 0L
-                    pendingSeekMs = resumeMs
-                    seekVerifyTargetMs = -1L
-                    failedServerUrls = emptySet()
-                    autoSwitchRecoveryActive = false
-                    resumedBannerMs = if (!isAutoNext && resumeMs > 3_000L) resumeMs else null
-                    currentPositionMs = 0L
-                    durationMs = savedEpProg?.durationMs ?: 0L
-                    bufferedPositionMs = 0L
-                    isSubtitlesManuallyOff = false
-                    errorMessage = null
-
-                    currentContentKey = newContentKey
-                    currentSeasonNumber = targetSeason.seasonNumber
-                    currentEpisode = targetEpisode
-                    currentTitle = newTitle
-                    currentQualityBadge = resolvedQuality
-                    currentSelectedLinkId = targetEpisode.links.firstOrNull()?.id.orEmpty()
-                    currentCandidates = emptyList()
-                    qualityOptionsState = listOf(
-                        PlayerQualityOption(
-                            id = currentSelectedLinkId.ifBlank { "zip_local" },
-                            label = resolvedQuality,
-                            qualityName = resolvedQuality,
-                            sizeText = InAppDownloadManager.formatBytes(matchedZipEntry.uncompressedSize),
-                            rawUrl = fileUri,
-                            resolvedUrl = fileUri
-                        )
-                    )
-                    currentUrl = fileUri
+                    applyZipEpisodeFile(outFile)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
@@ -851,7 +943,6 @@ private fun InAppPlayerContent(
 
         val validEpLinks = targetEpisode.links
             .filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
-        if (validEpLinks.isEmpty()) return
 
         // Save progress of the episode we are leaving (unless auto-next already recorded completion)
         if (!isAutoNext) {
@@ -859,6 +950,7 @@ private fun InAppPlayerContent(
             val prevDur = (activePlayer?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
             if (prevPos > 0L) {
                 PlaybackProgressStore.saveProgress(context, currentContentKey, prevPos, prevDur)
+                maybeMarkCurrentEpisodeWatched(prevPos, prevDur, isEnded = false)
             }
         }
 
@@ -867,18 +959,15 @@ private fun InAppPlayerContent(
             contentId = contentItem.id,
             links = validEpLinks,
             defaultContentQuality = contentItem.quality
-        ) ?: validEpLinks.first()
+        ) ?: validEpLinks.firstOrNull()
 
-        val rawUrl = chosenLink.url.trim()
-        val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, contentItem.quality)
-            .ifBlank { chosenLink.name.ifBlank { "Standard" } }
-        val newTitle = ContentFormatters.formatSeriesEpisodePlaybackTitle(
-            seriesTitle = contentItem.title,
-            seasonNumber = targetSeason.seasonNumber,
-            episodeNumber = targetEpisode.episodeNumber,
-            episodeTitle = targetEpisode.title,
-            quality = resolvedQuality
-        )
+        val rawUrl = chosenLink?.url?.trim().orEmpty()
+        val onlineQuality = if (chosenLink != null) {
+            ContentFormatters.resolvePlaybackQuality(chosenLink.name, contentItem.quality)
+                .ifBlank { chosenLink.name.ifBlank { "Standard" } }
+        } else {
+            contentItem.quality.ifBlank { "Standard" }
+        }
         val newContentKey = PlaybackProgressStore.episodeKey(
             contentItem.id,
             targetSeason.seasonNumber,
@@ -891,17 +980,14 @@ private fun InAppPlayerContent(
             seasonNumber = targetSeason.seasonNumber,
             episodeNumber = targetEpisode.episodeNumber
         )
-        PlaybackProgressStore.savePreferredQuality(
-            context = context,
-            contentId = contentItem.id,
-            qualityName = resolvedQuality,
-            linkId = chosenLink.id
-        )
 
         fun applyEpisodeStream(
             chosenUrl: String,
+            effectiveQuality: String,
+            effectiveLinkId: String,
             sortedCandidates: List<CandidateLink>,
-            activeResult: com.moviznow.app.data.model.ExtractionResult?
+            activeResult: com.moviznow.app.data.model.ExtractionResult?,
+            localSources: List<com.moviznow.app.data.download.LocalMediaSource>
         ) {
             val savedEpProg = if (isAutoNext) {
                 null
@@ -920,16 +1006,24 @@ private fun InAppPlayerContent(
             isSubtitlesManuallyOff = false
             errorMessage = null
 
+            val epTitle = ContentFormatters.formatSeriesEpisodePlaybackTitle(
+                seriesTitle = contentItem.title,
+                seasonNumber = targetSeason.seasonNumber,
+                episodeNumber = targetEpisode.episodeNumber,
+                episodeTitle = targetEpisode.title,
+                quality = effectiveQuality
+            )
             currentContentKey = newContentKey
             currentSeasonNumber = targetSeason.seasonNumber
             currentEpisode = targetEpisode
-            currentTitle = newTitle
-            currentQualityBadge = resolvedQuality
-            currentSelectedLinkId = chosenLink.id
+            currentTitle = epTitle
+            currentQualityBadge = effectiveQuality
+            currentSelectedLinkId = effectiveLinkId
             currentCandidates = sortedCandidates
-            qualityOptionsState = validEpLinks.map { lk ->
+
+            val onlineOpts = validEpLinks.map { lk ->
                 val lkRaw = lk.url.trim()
-                val cached = if (lk.id == chosenLink.id && activeResult != null) activeResult
+                val cached = if (lk.id == chosenLink?.id && activeResult != null) activeResult
                 else StreamExtractor.getCachedExtraction(lkRaw)
                 val qn = ContentFormatters.resolvePlaybackQuality(lk.name, contentItem.quality)
                     .ifBlank { lk.name.ifBlank { "Standard" } }
@@ -940,32 +1034,91 @@ private fun InAppPlayerContent(
                     qualityName = qn,
                     sizeText = sz,
                     rawUrl = lkRaw,
-                    resolvedUrl = if (lk.id == chosenLink.id) chosenUrl else cached?.directUrl,
-                    candidates = if (lk.id == chosenLink.id) sortedCandidates else cached?.candidates.orEmpty()
+                    resolvedUrl = if (lk.id == effectiveLinkId) chosenUrl else cached?.directUrl,
+                    candidates = if (lk.id == effectiveLinkId) sortedCandidates else cached?.candidates.orEmpty()
                 )
             }
+            qualityOptionsState = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(onlineOpts, localSources)
             activePopup = PlayerPopupMode.NONE
             currentUrl = chosenUrl
         }
 
-        val cached = StreamExtractor.getCachedExtraction(rawUrl)
-        if (cached != null) {
-            applyEpisodeStream(
-                chosenUrl = StreamExtractor.pickBestStreamUrl(cached, rawUrl),
-                sortedCandidates = StreamExtractor.sortStreamCandidates(cached.candidates),
-                activeResult = cached
-            )
-            return
-        }
-
         scope.launch {
+            val localSources = DownloadedMediaMatcher.findLocalSourcesForEpisode(
+                context = context,
+                content = contentItem,
+                seasonNumber = targetSeason.seasonNumber,
+                episode = targetEpisode
+            )
+            val bestLocal = DownloadedMediaMatcher.pickBestDownloadedSource(
+                sources = localSources,
+                context = context,
+                contentId = contentItem.id
+            )
+            if (bestLocal?.fileUri != null) {
+                val mergedTmp = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
+                    onlineOptions = validEpLinks.map { lk ->
+                        val lkRaw = lk.url.trim()
+                        val qn = ContentFormatters.resolvePlaybackQuality(lk.name, contentItem.quality)
+                            .ifBlank { lk.name.ifBlank { "Standard" } }
+                        PlayerQualityOption(id = lk.id, label = lk.name.ifBlank { qn }, qualityName = qn, rawUrl = lkRaw)
+                    },
+                    localSources = localSources
+                )
+                val matchedOpt = mergedTmp.firstOrNull {
+                    it.resolvedUrl == bestLocal.fileUri ||
+                        (it.isDownloaded && it.qualityName.equals(bestLocal.qualityName, ignoreCase = true))
+                }
+                applyEpisodeStream(
+                    chosenUrl = bestLocal.fileUri,
+                    effectiveQuality = bestLocal.qualityName.ifBlank { onlineQuality },
+                    effectiveLinkId = matchedOpt?.id ?: "local_${bestLocal.id}",
+                    sortedCandidates = emptyList(),
+                    activeResult = null,
+                    localSources = localSources
+                )
+                return@launch
+            }
+
+            if (chosenLink == null || rawUrl.isBlank()) {
+                showShortcutFeedback("Episode stream is unavailable")
+                return@launch
+            }
+
+            PlaybackProgressStore.savePreferredQuality(
+                context = context,
+                contentId = contentItem.id,
+                qualityName = onlineQuality,
+                linkId = chosenLink.id
+            )
+
+            val cached = StreamExtractor.getCachedExtraction(rawUrl)
+            if (cached != null) {
+                applyEpisodeStream(
+                    chosenUrl = StreamExtractor.pickBestStreamUrl(cached, rawUrl),
+                    effectiveQuality = onlineQuality,
+                    effectiveLinkId = chosenLink.id,
+                    sortedCandidates = StreamExtractor.sortStreamCandidates(cached.candidates),
+                    activeResult = cached,
+                    localSources = localSources
+                )
+                return@launch
+            }
+
             isSwitchingEpisode = true
             activePopup = PlayerPopupMode.NONE
             val extracted = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
             val sortedCands = StreamExtractor.sortStreamCandidates(extracted.candidates)
             val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, rawUrl)
             isSwitchingEpisode = false
-            applyEpisodeStream(chosenUrl, sortedCands, extracted)
+            applyEpisodeStream(
+                chosenUrl = chosenUrl,
+                effectiveQuality = onlineQuality,
+                effectiveLinkId = chosenLink.id,
+                sortedCandidates = sortedCands,
+                activeResult = extracted,
+                localSources = localSources
+            )
         }
     }
 
@@ -1034,6 +1187,7 @@ private fun InAppPlayerContent(
                         positionMs = dur,
                         durationMs = dur
                     )
+                    maybeMarkCurrentEpisodeWatched(dur, dur, isEnded = true)
                     val upcoming = latestNextEpisodePair
                     if (upcoming != null) {
                         switchToEpisode(upcoming.first, upcoming.second, isAutoNext = true)
@@ -1203,6 +1357,7 @@ private fun InAppPlayerContent(
                 tick++
                 if (tick % 6 == 0 && pos > 0L && player.playbackState == Player.STATE_READY) {
                     PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
+                    maybeMarkCurrentEpisodeWatched(pos, dur, isEnded = false)
                 }
             }
             delay(250L)
@@ -1321,6 +1476,7 @@ private fun InAppPlayerContent(
         val dur = (player?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
         if (pos > 0L && player?.playbackState != Player.STATE_IDLE) {
             PlaybackProgressStore.saveProgress(context, latestContentKey, pos, dur)
+            maybeMarkCurrentEpisodeWatched(pos, dur, isEnded = false)
         }
         if (player != null && player.deviceInfo.playbackType != DeviceInfo.PLAYBACK_TYPE_REMOTE) {
             player.playWhenReady = false
@@ -1559,8 +1715,61 @@ private fun InAppPlayerContent(
                 newTitle = updatedTitle,
                 newQualityBadge = option.qualityName,
                 newLinkId = option.id,
-                newCandidates = option.candidates.ifEmpty { currentCandidates }
+                newCandidates = if (option.isDownloaded) emptyList() else option.candidates.ifEmpty { currentCandidates }
             )
+            return
+        }
+
+        // If this quality option points to a downloaded ZIP pack whose entry has not been unzipped yet, extract it now
+        if (option.isDownloaded && option.zipFilePath.isNotBlank() && option.zipEntryName.isNotBlank()) {
+            scope.launch {
+                isSwitchingQuality = true
+                activePopup = PlayerPopupMode.NONE
+                try {
+                    val zipFile = File(option.zipFilePath)
+                    val inspectRes = ZipPackManager.getCachedInspectResult(context, zipFile, option.zipTaskId)
+                        ?: ZipPackManager.inspectZip(
+                            context = context,
+                            zipFile = zipFile,
+                            taskId = option.zipTaskId,
+                            fallbackTitle = "${option.zipSeriesTitle} ${option.zipQualityLabel}"
+                        )
+                    val zipEntry = inspectRes.videoEntries.firstOrNull { it.entryName == option.zipEntryName }
+                    if (zipEntry == null) {
+                        isSwitchingQuality = false
+                        showShortcutFeedback("Episode not found inside downloaded ZIP")
+                        return@launch
+                    }
+                    val outFile = ZipPackManager.extractVideoEntry(
+                        context = context,
+                        zipFile = zipFile,
+                        taskId = option.zipTaskId,
+                        entry = zipEntry,
+                        seriesTitle = option.zipSeriesTitle.ifBlank { matchingContent?.title.orEmpty() },
+                        qualityLabel = option.zipQualityLabel.ifBlank { option.qualityName }
+                    )
+                    val fileUri = Uri.fromFile(outFile).toString()
+                    qualityOptionsState = qualityOptionsState.map {
+                        if (it.id == option.id) it.copy(resolvedUrl = fileUri) else it
+                    }
+                    isSwitchingQuality = false
+                    failedServerUrls = emptySet()
+                    autoSwitchRecoveryActive = false
+                    switchToStreamPreservingProgress(
+                        newUrl = fileUri,
+                        newTitle = updatedTitle,
+                        newQualityBadge = option.qualityName,
+                        newLinkId = option.id,
+                        newCandidates = emptyList()
+                    )
+                } catch (ce: CancellationException) {
+                    isSwitchingQuality = false
+                    throw ce
+                } catch (e: Exception) {
+                    isSwitchingQuality = false
+                    showShortcutFeedback("Failed to open ZIP quality: ${e.localizedMessage ?: "Error"}")
+                }
+            }
             return
         }
 
@@ -2405,6 +2614,7 @@ private fun InAppPlayerContent(
             hasNextEpisode = nextEpisodePair != null,
             nextEpisodeLabel = nextEpisodeLabel,
             title = currentTitle,
+            episodeBadge = currentEpisodeBadge,
             qualityBadge = currentQualityBadge,
             currentPositionMs = currentPositionMs,
             durationMs = durationMs,

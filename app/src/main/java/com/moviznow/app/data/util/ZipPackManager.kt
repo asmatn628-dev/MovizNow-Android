@@ -3,8 +3,11 @@ package com.moviznow.app.data.util
 import android.content.Context
 import com.moviznow.app.data.download.InAppDownloadManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -13,6 +16,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
@@ -49,6 +53,16 @@ data class ZipInspectResult(
 )
 
 object ZipPackManager {
+
+    private val backgroundExportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private data class CachedInspectEntry(
+        val fileLength: Long,
+        val lastModified: Long,
+        val result: ZipInspectResult
+    )
+
+    private val inspectCache = ConcurrentHashMap<String, CachedInspectEntry>()
 
     private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts")
     private val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "sub")
@@ -102,10 +116,80 @@ object ZipPackManager {
     }
 
     fun deleteExtractedForTask(context: Context, taskId: String): Boolean {
+        clearInspectCacheForTask(taskId)
         val dir = getExtractedDir(context, taskId)
         return runCatching {
             if (dir.exists()) dir.deleteRecursively() else true
         }.getOrDefault(false)
+    }
+
+    fun clearInspectCacheForTask(taskId: String) {
+        val prefix = "${taskId}_"
+        inspectCache.keys.removeAll { it.startsWith(prefix) }
+    }
+
+    fun getExistingExtractedFile(context: Context, taskId: String, entry: ZipVideoEntry): File? {
+        val extractedDir = getExtractedDir(context, taskId)
+        return findExistingExtractedFile(
+            extractedDir = extractedDir,
+            entryName = entry.entryName,
+            fileName = entry.fileName,
+            expectedSize = entry.uncompressedSize
+        )
+    }
+
+    fun getCachedInspectResult(context: Context, zipFile: File, taskId: String): ZipInspectResult? {
+        if (!zipFile.exists() || !zipFile.isFile) return null
+        val cacheKey = "${taskId}_${zipFile.absolutePath}"
+        val cached = inspectCache[cacheKey] ?: return null
+        if (cached.fileLength != zipFile.length() || cached.lastModified != zipFile.lastModified()) {
+            inspectCache.remove(cacheKey)
+            return null
+        }
+        return refreshInspectExtractedFiles(context, taskId, cached.result)
+    }
+
+    fun refreshInspectExtractedFiles(context: Context, taskId: String, result: ZipInspectResult): ZipInspectResult {
+        if (!result.isValidZip || result.videoEntries.isEmpty()) return result
+        val extractedDir = getExtractedDir(context, taskId)
+        val updatedEntries = result.videoEntries.map { entry ->
+            val found = findExistingExtractedFile(
+                extractedDir = extractedDir,
+                entryName = entry.entryName,
+                fileName = entry.fileName,
+                expectedSize = entry.uncompressedSize
+            )
+            if (found?.absolutePath == entry.extractedFile?.absolutePath) entry else entry.copy(extractedFile = found)
+        }
+        val entryMap = updatedEntries.associateBy { it.entryName }
+        val updatedSeasons = result.seasons.map { grp ->
+            grp.copy(episodes = grp.episodes.map { ep -> entryMap[ep.entryName] ?: ep })
+        }
+        return result.copy(videoEntries = updatedEntries, seasons = updatedSeasons)
+    }
+
+    fun ensureSubtitleAndExportAsync(
+        context: Context,
+        zipFile: File,
+        entry: ZipVideoEntry,
+        extractedFile: File,
+        seriesTitle: String,
+        qualityLabel: String
+    ) {
+        val appContext = context.applicationContext
+        val effectiveSeriesTitle = seriesTitle.ifBlank { zipFile.nameWithoutExtension }
+        backgroundExportScope.launch {
+            runCatching { extractMatchingSubtitleIfNeeded(zipFile, entry, extractedFile) }
+            runCatching {
+                InAppDownloadManager.getInstance(appContext).exportExtractedEpisodeToPublicDownloads(
+                    sourceFile = extractedFile,
+                    seriesTitle = effectiveSeriesTitle,
+                    seasonEpisodeTag = entry.seasonEpisodeTag,
+                    qualityLabel = qualityLabel,
+                    originalEntryFileName = entry.fileName
+                )
+            }
+        }
     }
 
     private fun buildExtractedFileTarget(extractedDir: File, entry: ZipVideoEntry): File {
@@ -116,7 +200,7 @@ object ZipPackManager {
 
     private fun findExistingExtractedFile(extractedDir: File, entryName: String, fileName: String, expectedSize: Long): File? {
         val entryHash = entryName.hashCode().toUInt().toString(16)
-        val cleanBase = fileName.replace(ILLEGAL_PATH_CHARS, "_")
+        val cleanBase = fileName.replace(ILLEGAL_PATH_CHARS, "_").ifBlank { "episode" }
         val candidate = File(extractedDir, "${entryHash}_$cleanBase")
         if (!candidate.exists() || !candidate.isFile || candidate.length() <= 0L) return null
         if (expectedSize > 0L && candidate.length() != expectedSize) return null
@@ -254,6 +338,9 @@ object ZipPackManager {
                 isValidZip = false,
                 errorMessage = "ZIP file not found on storage."
             )
+        }
+        getCachedInspectResult(context, zipFile, taskId)?.let { cachedRes ->
+            return@withContext cachedRes
         }
         if (!isZipFile(zipFile)) {
             return@withContext ZipInspectResult(
@@ -400,7 +487,7 @@ object ZipPackManager {
                         )
                     }
 
-                ZipInspectResult(
+                val builtResult = ZipInspectResult(
                     zipFile = zipFile,
                     totalEntriesCount = totalEntries,
                     videoEntries = builtVideos,
@@ -408,6 +495,12 @@ object ZipPackManager {
                     hasMultipleSeasons = seasonGroups.size > 1,
                     isValidZip = true
                 )
+                inspectCache["${taskId}_${zipFile.absolutePath}"] = CachedInspectEntry(
+                    fileLength = zipFile.length(),
+                    lastModified = zipFile.lastModified(),
+                    result = builtResult
+                )
+                builtResult
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -438,17 +531,15 @@ object ZipPackManager {
             expectedSize = entry.uncompressedSize
         )
         if (existing != null) {
-            // Also ensure matching subtitle and public Downloads/Gallery export exist
-            extractMatchingSubtitleIfNeeded(zipFile, entry, existing)
-            runCatching {
-                InAppDownloadManager.getInstance(context).exportExtractedEpisodeToPublicDownloads(
-                    sourceFile = existing,
-                    seriesTitle = effectiveSeriesTitle,
-                    seasonEpisodeTag = entry.seasonEpisodeTag,
-                    qualityLabel = qualityLabel,
-                    originalEntryFileName = entry.fileName
-                )
-            }
+            // Do not block playback or external player launch waiting for MediaStore export
+            ensureSubtitleAndExportAsync(
+                context = context,
+                zipFile = zipFile,
+                entry = entry,
+                extractedFile = existing,
+                seriesTitle = effectiveSeriesTitle,
+                qualityLabel = qualityLabel
+            )
             onProgress(existing.length(), existing.length())
             return@withContext existing
         }
@@ -493,15 +584,14 @@ object ZipPackManager {
                     throw IllegalStateException("Failed to save extracted episode file")
                 }
                 extractMatchingSubtitleIfNeeded(zipFile, entry, targetFile)
-                runCatching {
-                    InAppDownloadManager.getInstance(context).exportExtractedEpisodeToPublicDownloads(
-                        sourceFile = targetFile,
-                        seriesTitle = effectiveSeriesTitle,
-                        seasonEpisodeTag = entry.seasonEpisodeTag,
-                        qualityLabel = qualityLabel,
-                        originalEntryFileName = entry.fileName
-                    )
-                }
+                ensureSubtitleAndExportAsync(
+                    context = context,
+                    zipFile = zipFile,
+                    entry = entry,
+                    extractedFile = targetFile,
+                    seriesTitle = effectiveSeriesTitle,
+                    qualityLabel = qualityLabel
+                )
                 targetFile
             } catch (e: Exception) {
                 runCatching { if (tempFile.exists()) tempFile.delete() }

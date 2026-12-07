@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.window.DialogProperties
+import com.moviznow.app.data.download.DownloadedMediaMatcher
 import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.model.ContentItem
@@ -559,8 +560,11 @@ fun MovieDetailsScreen(
             else -> validMovieLinks.ifEmpty { listOf(link) }
         }
 
-        fun buildQualityOptions(activeResult: ExtractionResult?): List<PlayerQualityOption> {
-            return siblingLinks.map { lk ->
+        fun buildQualityOptions(
+            activeResult: ExtractionResult?,
+            localSources: List<com.moviznow.app.data.download.LocalMediaSource>
+        ): List<PlayerQualityOption> {
+            val onlineOpts = siblingLinks.map { lk ->
                 val lkRaw = lk.url.trim()
                 val lkStableId = lk.id.ifBlank { lkRaw }
                 val cached = if (lkStableId == stableLinkId && activeResult != null) activeResult
@@ -578,35 +582,61 @@ fun MovieDetailsScreen(
                     candidates = cached?.candidates.orEmpty()
                 )
             }
+            return DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(onlineOpts, localSources)
         }
 
-        fun openModalWith(result: ExtractionResult) {
+        fun openModalWith(
+            result: ExtractionResult?,
+            localSources: List<com.moviznow.app.data.download.LocalMediaSource>,
+            localDirectUri: String? = null
+        ) {
             activePlaybackTitle = label
             activePlaybackLinkName = resolvedQuality
             activePlaybackLinkSize = sizeDisplay
-            activePlaybackUrl = result.directUrl ?: rawUrl
+            activePlaybackUrl = localDirectUri ?: result?.directUrl ?: rawUrl
             activePlaybackSourceUrl = rawUrl
-            activeCandidates = result.candidates
+            activeCandidates = if (localDirectUri != null) emptyList() else result?.candidates.orEmpty()
             activePlaybackContentKey = contentKey
             activePlaybackLinkId = stableLinkId
             activePlaybackSeasonNumber = seasonNumber
             activePlaybackEpisode = episode
             activePlaybackIsZip = isZip
             activePlaybackIsMkv = isMkv
-            activePlaybackQualityOptions = buildQualityOptions(result)
+            activePlaybackQualityOptions = buildQualityOptions(result, localSources)
             showPlaybackModal = true
         }
 
-        // Check 10-minute extraction cache first for instant 0ms response
+        val canCrossMatchLocal = !isZip && !isMkv && !link.isSample && link.id != "sample"
         val now = System.currentTimeMillis()
         val cachedEntry = streamExtractionCache[rawUrl]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
             ?: StreamExtractor.getCachedExtraction(rawUrl)
-        if (cachedEntry != null) {
-            openModalWith(cachedEntry)
-            return
-        }
 
         scope.launch {
+            val localSources = if (canCrossMatchLocal) {
+                if (episode != null && seasonNumber != null) {
+                    DownloadedMediaMatcher.findLocalSourcesForEpisode(context, currentContent, seasonNumber, episode)
+                } else if (seasonNumber == null) {
+                    DownloadedMediaMatcher.findLocalSourcesForMovie(context, currentContent)
+                } else {
+                    emptyList()
+                }
+            } else emptyList()
+
+            val matchingReadyLocal = localSources.firstOrNull { src ->
+                !src.fileUri.isNullOrBlank() &&
+                    DownloadedMediaMatcher.doesSourceMatchLink(src, rawUrl, resolvedQuality)
+            }
+
+            if (matchingReadyLocal?.fileUri != null) {
+                openModalWith(cachedEntry, localSources, localDirectUri = matchingReadyLocal.fileUri)
+                return@launch
+            }
+
+            if (cachedEntry != null) {
+                openModalWith(cachedEntry, localSources)
+                return@launch
+            }
+
             extractingLinkId = linkKey
             val result = withContext(Dispatchers.IO) {
                 StreamExtractor.extractStream(rawUrl)
@@ -617,7 +647,7 @@ fun MovieDetailsScreen(
                 streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
             }
 
-            openModalWith(result)
+            openModalWith(result, localSources)
         }
     }
 
@@ -764,69 +794,136 @@ fun MovieDetailsScreen(
                 defaultContentQuality = currentContent.quality
             ) ?: epLinks.firstOrNull()
 
-            if (chosenLink == null) {
-                Toast.makeText(context, "Episode stream is unavailable", Toast.LENGTH_SHORT).show()
-                return
-            }
-            if (!verifyAccess(link = chosenLink, seasonNumber = chosenSeason.seasonNumber)) return
-
-            val rawUrl = chosenLink.url.trim()
-            val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, currentContent.quality)
-            val playbackTitle = ContentFormatters.formatPlaybackTitle(
-                content = currentContent,
-                link = chosenLink,
-                seasonNumber = chosenSeason.seasonNumber,
-                episode = chosenEp
-            )
-            val contentKey = PlaybackProgressStore.episodeKey(
-                currentContent.id,
-                chosenSeason.seasonNumber,
-                chosenEp.episodeNumber
-            )
-
-            fun launchDirectSeries(result: ExtractionResult?) {
-                val sortedCands = if (result != null) StreamExtractor.sortStreamCandidates(result.candidates) else emptyList()
-                val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl
-                PlaybackProgressStore.saveLastSeriesEpisode(
-                    context = context,
-                    contentId = currentContent.id,
-                    seasonNumber = chosenSeason.seasonNumber,
-                    episodeNumber = chosenEp.episodeNumber
-                )
-                PlaybackProgressStore.savePreferredQuality(
-                    context = context,
-                    contentId = currentContent.id,
-                    qualityName = resolvedQuality,
-                    linkId = chosenLink.id
-                )
-                val session = InAppPlaybackSession(
-                    contentKey = contentKey,
-                    content = currentContent,
-                    seasonNumber = chosenSeason.seasonNumber,
-                    episode = chosenEp,
-                    title = playbackTitle,
-                    streamUrl = streamUrl,
-                    selectedLinkId = chosenLink.id,
-                    selectedQualityLabel = resolvedQuality,
-                    qualityOptions = buildQualityOptionsForLinks(epLinks, chosenLink.id, result, streamUrl),
-                    candidates = sortedCands,
-                    accessibleSeasonNumbers = accessibleSeasonNumbers
-                )
-                if (onPlaySessionInApp != null) {
-                    onPlaySessionInApp(session)
-                } else if (onPlayInAppDirectly != null) {
-                    onPlayInAppDirectly(streamUrl, playbackTitle)
-                }
-            }
-
-            val cached = StreamExtractor.getCachedExtraction(rawUrl)
-                ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
-            if (cached != null) {
-                launchDirectSeries(cached)
-                return
-            }
+            if (chosenLink != null && !verifyAccess(link = chosenLink, seasonNumber = chosenSeason.seasonNumber)) return
+            if (chosenLink == null && !verifyAccess(seasonNumber = chosenSeason.seasonNumber)) return
 
             scope.launch {
+                val localSources = DownloadedMediaMatcher.findLocalSourcesForEpisode(
+                    context = context,
+                    content = currentContent,
+                    seasonNumber = chosenSeason.seasonNumber,
+                    episode = chosenEp
+                )
+                val bestLocal = DownloadedMediaMatcher.pickBestDownloadedSource(
+                    sources = localSources,
+                    context = context,
+                    contentId = currentContent.id
+                )
+
+                if (bestLocal?.fileUri != null) {
+                    val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
+                        onlineOptions = buildQualityOptionsForLinks(epLinks, chosenLink?.id.orEmpty(), null, null),
+                        localSources = localSources
+                    )
+                    val matchedOpt = mergedOptions.firstOrNull {
+                        it.resolvedUrl == bestLocal.fileUri ||
+                            (it.isDownloaded && it.qualityName.equals(bestLocal.qualityName, ignoreCase = true))
+                    }
+                    val offlineQuality = bestLocal.qualityName.ifBlank { currentContent.quality }
+                    val playbackTitle = ContentFormatters.formatSeriesEpisodePlaybackTitle(
+                        seriesTitle = currentContent.title,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episodeNumber = chosenEp.episodeNumber,
+                        episodeTitle = chosenEp.title,
+                        quality = offlineQuality
+                    )
+                    val contentKey = PlaybackProgressStore.episodeKey(
+                        currentContent.id,
+                        chosenSeason.seasonNumber,
+                        chosenEp.episodeNumber
+                    )
+                    PlaybackProgressStore.saveLastSeriesEpisode(
+                        context = context,
+                        contentId = currentContent.id,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episodeNumber = chosenEp.episodeNumber
+                    )
+                    val session = InAppPlaybackSession(
+                        contentKey = contentKey,
+                        content = currentContent,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episode = chosenEp,
+                        title = playbackTitle,
+                        streamUrl = bestLocal.fileUri,
+                        selectedLinkId = matchedOpt?.id ?: "local_${bestLocal.id}",
+                        selectedQualityLabel = offlineQuality,
+                        qualityOptions = mergedOptions,
+                        candidates = emptyList(),
+                        accessibleSeasonNumbers = accessibleSeasonNumbers
+                    )
+                    if (onPlaySessionInApp != null) {
+                        onPlaySessionInApp(session)
+                    } else if (onPlayInAppDirectly != null) {
+                        onPlayInAppDirectly(bestLocal.fileUri, playbackTitle)
+                    }
+                    return@launch
+                }
+
+                if (chosenLink == null) {
+                    Toast.makeText(context, "Episode stream is unavailable", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                val rawUrl = chosenLink.url.trim()
+                val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, currentContent.quality)
+                val playbackTitle = ContentFormatters.formatPlaybackTitle(
+                    content = currentContent,
+                    link = chosenLink,
+                    seasonNumber = chosenSeason.seasonNumber,
+                    episode = chosenEp
+                )
+                val contentKey = PlaybackProgressStore.episodeKey(
+                    currentContent.id,
+                    chosenSeason.seasonNumber,
+                    chosenEp.episodeNumber
+                )
+
+                fun launchDirectSeries(result: ExtractionResult?) {
+                    val sortedCands = if (result != null) StreamExtractor.sortStreamCandidates(result.candidates) else emptyList()
+                    val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl
+                    PlaybackProgressStore.saveLastSeriesEpisode(
+                        context = context,
+                        contentId = currentContent.id,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episodeNumber = chosenEp.episodeNumber
+                    )
+                    PlaybackProgressStore.savePreferredQuality(
+                        context = context,
+                        contentId = currentContent.id,
+                        qualityName = resolvedQuality,
+                        linkId = chosenLink.id
+                    )
+                    val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
+                        onlineOptions = buildQualityOptionsForLinks(epLinks, chosenLink.id, result, streamUrl),
+                        localSources = localSources
+                    )
+                    val session = InAppPlaybackSession(
+                        contentKey = contentKey,
+                        content = currentContent,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episode = chosenEp,
+                        title = playbackTitle,
+                        streamUrl = streamUrl,
+                        selectedLinkId = chosenLink.id,
+                        selectedQualityLabel = resolvedQuality,
+                        qualityOptions = mergedOptions,
+                        candidates = sortedCands,
+                        accessibleSeasonNumbers = accessibleSeasonNumbers
+                    )
+                    if (onPlaySessionInApp != null) {
+                        onPlaySessionInApp(session)
+                    } else if (onPlayInAppDirectly != null) {
+                        onPlayInAppDirectly(streamUrl, playbackTitle)
+                    }
+                }
+
+                val cached = StreamExtractor.getCachedExtraction(rawUrl)
+                    ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                if (cached != null) {
+                    launchDirectSeries(cached)
+                    return@launch
+                }
+
                 isDirectPlaying = true
                 val result = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
                 isDirectPlaying = false
@@ -843,51 +940,98 @@ fun MovieDetailsScreen(
                 defaultContentQuality = currentContent.quality
             ) ?: validMovieLinks.firstOrNull()
 
-            if (chosenLink == null) {
-                Toast.makeText(context, "No stream links available yet", Toast.LENGTH_SHORT).show()
-                return
-            }
-            if (!verifyAccess(link = chosenLink)) return
-
-            val rawUrl = chosenLink.url.trim()
-            val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, currentContent.quality)
-            val playbackTitle = ContentFormatters.formatPlaybackTitle(content = currentContent, link = chosenLink)
-            val contentKey = PlaybackProgressStore.movieKey(currentContent.id)
-
-            fun launchDirectMovie(result: ExtractionResult?) {
-                val sortedCands = if (result != null) StreamExtractor.sortStreamCandidates(result.candidates) else emptyList()
-                val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl
-                PlaybackProgressStore.savePreferredQuality(
-                    context = context,
-                    contentId = currentContent.id,
-                    qualityName = resolvedQuality,
-                    linkId = chosenLink.id
-                )
-                val session = InAppPlaybackSession(
-                    contentKey = contentKey,
-                    content = currentContent,
-                    title = playbackTitle,
-                    streamUrl = streamUrl,
-                    selectedLinkId = chosenLink.id,
-                    selectedQualityLabel = resolvedQuality,
-                    qualityOptions = buildQualityOptionsForLinks(validMovieLinks, chosenLink.id, result, streamUrl),
-                    candidates = sortedCands
-                )
-                if (onPlaySessionInApp != null) {
-                    onPlaySessionInApp(session)
-                } else if (onPlayInAppDirectly != null) {
-                    onPlayInAppDirectly(streamUrl, playbackTitle)
-                }
-            }
-
-            val cached = StreamExtractor.getCachedExtraction(rawUrl)
-                ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
-            if (cached != null) {
-                launchDirectMovie(cached)
-                return
-            }
+            if (chosenLink != null && !verifyAccess(link = chosenLink)) return
+            if (chosenLink == null && !verifyAccess()) return
 
             scope.launch {
+                val localSources = DownloadedMediaMatcher.findLocalSourcesForMovie(context, currentContent)
+                val bestLocal = DownloadedMediaMatcher.pickBestDownloadedSource(
+                    sources = localSources,
+                    context = context,
+                    contentId = currentContent.id
+                )
+
+                if (bestLocal?.fileUri != null) {
+                    val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
+                        onlineOptions = buildQualityOptionsForLinks(validMovieLinks, chosenLink?.id.orEmpty(), null, null),
+                        localSources = localSources
+                    )
+                    val matchedOpt = mergedOptions.firstOrNull {
+                        it.resolvedUrl == bestLocal.fileUri ||
+                            (it.isDownloaded && it.qualityName.equals(bestLocal.qualityName, ignoreCase = true))
+                    }
+                    val offlineQuality = bestLocal.qualityName.ifBlank { currentContent.quality }
+                    val playbackTitle = ContentFormatters.formatMoviePlaybackTitle(
+                        title = currentContent.title,
+                        year = currentContent.year,
+                        quality = offlineQuality
+                    )
+                    val contentKey = PlaybackProgressStore.movieKey(currentContent.id)
+                    val session = InAppPlaybackSession(
+                        contentKey = contentKey,
+                        content = currentContent,
+                        title = playbackTitle,
+                        streamUrl = bestLocal.fileUri,
+                        selectedLinkId = matchedOpt?.id ?: "local_${bestLocal.id}",
+                        selectedQualityLabel = offlineQuality,
+                        qualityOptions = mergedOptions,
+                        candidates = emptyList()
+                    )
+                    if (onPlaySessionInApp != null) {
+                        onPlaySessionInApp(session)
+                    } else if (onPlayInAppDirectly != null) {
+                        onPlayInAppDirectly(bestLocal.fileUri, playbackTitle)
+                    }
+                    return@launch
+                }
+
+                if (chosenLink == null) {
+                    Toast.makeText(context, "No stream links available yet", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                val rawUrl = chosenLink.url.trim()
+                val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, currentContent.quality)
+                val playbackTitle = ContentFormatters.formatPlaybackTitle(content = currentContent, link = chosenLink)
+                val contentKey = PlaybackProgressStore.movieKey(currentContent.id)
+
+                fun launchDirectMovie(result: ExtractionResult?) {
+                    val sortedCands = if (result != null) StreamExtractor.sortStreamCandidates(result.candidates) else emptyList()
+                    val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl
+                    PlaybackProgressStore.savePreferredQuality(
+                        context = context,
+                        contentId = currentContent.id,
+                        qualityName = resolvedQuality,
+                        linkId = chosenLink.id
+                    )
+                    val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
+                        onlineOptions = buildQualityOptionsForLinks(validMovieLinks, chosenLink.id, result, streamUrl),
+                        localSources = localSources
+                    )
+                    val session = InAppPlaybackSession(
+                        contentKey = contentKey,
+                        content = currentContent,
+                        title = playbackTitle,
+                        streamUrl = streamUrl,
+                        selectedLinkId = chosenLink.id,
+                        selectedQualityLabel = resolvedQuality,
+                        qualityOptions = mergedOptions,
+                        candidates = sortedCands
+                    )
+                    if (onPlaySessionInApp != null) {
+                        onPlaySessionInApp(session)
+                    } else if (onPlayInAppDirectly != null) {
+                        onPlayInAppDirectly(streamUrl, playbackTitle)
+                    }
+                }
+
+                val cached = StreamExtractor.getCachedExtraction(rawUrl)
+                    ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                if (cached != null) {
+                    launchDirectMovie(cached)
+                    return@launch
+                }
+
                 isDirectPlaying = true
                 val result = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
                 isDirectPlaying = false

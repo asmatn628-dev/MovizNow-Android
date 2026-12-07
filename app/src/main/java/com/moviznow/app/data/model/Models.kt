@@ -288,7 +288,13 @@ data class PlayerQualityOption(
     val sizeText: String = "",
     val rawUrl: String,
     val resolvedUrl: String? = null,
-    val candidates: List<CandidateLink> = emptyList()
+    val candidates: List<CandidateLink> = emptyList(),
+    val isDownloaded: Boolean = false,
+    val zipTaskId: String = "",
+    val zipFilePath: String = "",
+    val zipEntryName: String = "",
+    val zipQualityLabel: String = "",
+    val zipSeriesTitle: String = ""
 )
 
 @Immutable

@@ -101,6 +101,7 @@ data class DownloadTaskItem(
     val sourceUrl: String = "",
     val fallbackUrls: List<String> = emptyList(),
     val isZipPack: Boolean = false,
+    val isMkvPack: Boolean = false,
     val fileName: String,
     val filePath: String,
     val publicMediaUri: String? = null,
@@ -882,7 +883,8 @@ class InAppDownloadManager private constructor(private val context: Context) {
         contentKey: String = "",
         sourceUrl: String = "",
         fallbackUrls: List<String> = emptyList(),
-        isZip: Boolean = false
+        isZip: Boolean = false,
+        isMkv: Boolean = false
     ): DownloadTaskItem {
         val rawCleanUrl = HubcloudExtractor.cleanHref(streamUrl)
         val cleanUrl = if (
@@ -951,6 +953,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val targetFile = resolveUniqueFile(downloadsDir, rawFileName)
         val mimeType = ContentFormatters.resolveDownloadMimeType(targetFile.name)
         val taskId = "dl_${System.currentTimeMillis()}_${(1000..9999).random()}"
+        val effectiveIsMkv = isMkv || contentKey.trim().startsWith("pack_", ignoreCase = true)
 
         val newTask = DownloadTaskItem(
             id = taskId,
@@ -963,6 +966,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             sourceUrl = cleanSourceUrl,
             fallbackUrls = cleanFallbacks,
             isZipPack = effectiveIsZip,
+            isMkvPack = effectiveIsMkv,
             fileName = targetFile.name,
             filePath = targetFile.absolutePath,
             mimeType = mimeType,
@@ -1984,7 +1988,13 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
                 // Step 5: Completed! Export to public Downloads collection so it is also visible in device Files app
                 val finalSize = targetFile.length().coerceAtLeast(totalDownloadedAtomic.get())
-                val exportedUri = exportToPublicDownloadsIfPossible(targetFile, currentTask.fileName, currentTask.mimeType)
+                val downloadSubFolder = resolvePublicDownloadsSubFolder(currentTask)
+                val exportedUri = exportToPublicDownloadsIfPossible(
+                    sourceFile = targetFile,
+                    displayName = currentTask.fileName,
+                    mimeType = currentTask.mimeType,
+                    downloadSubFolder = downloadSubFolder
+                )
                 val finalParts = partRanges.mapIndexed { idx, p ->
                     p.copy(currentByte = if (p.endByte >= 0L) p.endByte + 1 else partCurrentPositions[idx])
                 }
@@ -2210,7 +2220,44 @@ class InAppDownloadManager private constructor(private val context: Context) {
             contactNumber = contactNumber
         )
         val mimeType = ContentFormatters.resolveDownloadMimeType(exportedFileName)
-        return exportToPublicDownloadsIfPossible(sourceFile, exportedFileName, mimeType)
+        val safeSeriesFolder = cleanSeries
+            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('.')
+            .ifBlank { "MovizNow Series" }
+        val seasonNum = Regex("""(?i)\bS(\d{1,2})\b""")
+            .find(seasonEpisodeTag)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: Regex("""(?i)\b(?:season|s)\s*(\d{1,2})\b""")
+                .find("$seriesTitle $originalEntryFileName")
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+            ?: 1
+        val seasonFolder = if (seasonNum <= 0) "Specials" else "Season $seasonNum"
+        val seriesSeasonSubFolder = "MovizNow/MovizNow Series/$safeSeriesFolder/$seasonFolder"
+        return exportToPublicDownloadsIfPossible(
+            sourceFile = sourceFile,
+            displayName = exportedFileName,
+            mimeType = mimeType,
+            downloadSubFolder = seriesSeasonSubFolder
+        )
+    }
+
+    private fun resolvePublicDownloadsSubFolder(task: DownloadTaskItem): String {
+        val isZip = task.isZip ||
+            task.mimeType.contains("zip", ignoreCase = true) ||
+            task.fileName.endsWith(".zip", ignoreCase = true)
+        if (isZip) return "MovizNow/MovizNow ZIP"
+
+        val isMkvSeasonPack = task.isMkvPack ||
+            task.contentKey.startsWith("pack_", ignoreCase = true)
+        if (isMkvSeasonPack) return "MovizNow/MovizNow MKV"
+
+        return "MovizNow/MovizNow Movies"
     }
 
     private fun scanMediaFileForGallery(filePath: String?, mimeType: String) {
@@ -2225,7 +2272,11 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
-    private fun findExistingPublicDownloadUri(displayName: String, expectedSize: Long): Uri? {
+    private fun findExistingPublicDownloadUri(
+        displayName: String,
+        downloadSubFolder: String,
+        expectedSize: Long
+    ): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return runCatching {
             val resolver = context.contentResolver
@@ -2234,8 +2285,9 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DATA
             )
+            val normalizedFolder = downloadSubFolder.trim('/').ifBlank { "MovizNow" }
             val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
-            val args = arrayOf(displayName, "%${Environment.DIRECTORY_DOWNLOADS}/MovizNow%")
+            val args = arrayOf(displayName, "%${Environment.DIRECTORY_DOWNLOADS}/$normalizedFolder%")
             resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
@@ -2258,16 +2310,22 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun exportToPublicDownloadsIfPossible(sourceFile: File, displayName: String, mimeType: String): Uri? {
+    private fun exportToPublicDownloadsIfPossible(
+        sourceFile: File,
+        displayName: String,
+        mimeType: String,
+        downloadSubFolder: String = "MovizNow"
+    ): Uri? {
         val isImageFile = mimeType.startsWith("image/", ignoreCase = true) ||
             ContentFormatters.isImageExtension(displayName)
+        val cleanSubFolder = downloadSubFolder.trim('/').ifBlank { "MovizNow" }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return try {
                 val baseDir = Environment.getExternalStoragePublicDirectory(
                     if (isImageFile) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
                 )
-                val targetDir = File(baseDir, "MovizNow")
+                val targetDir = File(baseDir, if (isImageFile) "MovizNow" else cleanSubFolder)
                 if (!targetDir.exists()) targetDir.mkdirs()
                 val dest = File(targetDir, displayName)
                 if (!dest.exists() || dest.length() != sourceFile.length()) {
@@ -2286,7 +2344,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
         return try {
             if (!isImageFile) {
-                findExistingPublicDownloadUri(displayName, sourceFile.length())?.let { return it }
+                findExistingPublicDownloadUri(displayName, cleanSubFolder, sourceFile.length())?.let { return it }
             }
             val resolver = context.contentResolver
             val collectionUri: Uri
@@ -2301,7 +2359,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 collectionUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
                 values.put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                 values.put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                values.put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MovizNow")
+                values.put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$cleanSubFolder")
                 values.put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(collectionUri, values) ?: return null
@@ -2326,7 +2384,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     Environment.getExternalStoragePublicDirectory(
                         if (isImageFile) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
                     ),
-                    "MovizNow"
+                    if (isImageFile) "MovizNow" else cleanSubFolder
                 ),
                 displayName
             ).absolutePath

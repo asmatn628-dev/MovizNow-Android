@@ -79,6 +79,7 @@ fun PlayerControlsOverlay(
     hasNextEpisode: Boolean = false,
     nextEpisodeLabel: String = "",
     title: String,
+    episodeBadge: String = "",
     qualityBadge: String,
     currentPositionMs: Long,
     durationMs: Long,
@@ -536,6 +537,24 @@ fun PlayerControlsOverlay(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (episodeBadge.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                ) {
+                                    Text(
+                                        text = episodeBadge,
+                                        color = Color.White,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                             if (qualityBadge.isNotBlank()) {
                                 Box(
                                     modifier = Modifier

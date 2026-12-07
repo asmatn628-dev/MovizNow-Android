@@ -1317,6 +1317,24 @@ class FirestoreRepository(private val context: Context) {
         }
     }
 
+    fun markWatched(contentId: String) {
+        val cleanId = contentId.trim()
+        if (cleanId.isBlank()) return
+        val current = _localWatched.value.toMutableSet()
+        if (current.contains(cleanId)) return
+        current.add(cleanId)
+        _localWatched.value = current
+        saveStringSet("watched", current)
+
+        safeStorage.setPendingWatched(current.toList())
+
+        _currentUserProfile.value?.let { p ->
+            val updated = p.copy(watched = current.toList())
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+    }
+
     suspend fun triggerRefreshAndSync(reason: String = "manual"): Boolean {
         val profile = _currentUserProfile.value
         val uid = profile?.uid ?: auth.currentUser?.uid

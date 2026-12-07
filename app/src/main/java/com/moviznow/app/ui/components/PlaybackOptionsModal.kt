@@ -657,7 +657,8 @@ fun PlaybackOptionsModal(
                                     posterUrl = posterUrl,
                                     sourceUrl = sourceUrl,
                                     fallbackUrls = fallbackList,
-                                    isZip = isZip
+                                    isZip = isZip,
+                                    isMkv = isMkv
                                 )
                                 onDownloadStarted?.invoke()
                             },
@@ -805,7 +806,8 @@ private fun downloadVideo(
     posterUrl: String = "",
     sourceUrl: String = "",
     fallbackUrls: List<String> = emptyList(),
-    isZip: Boolean = false
+    isZip: Boolean = false,
+    isMkv: Boolean = false
 ) {
     try {
         val resolvedQuality = ContentFormatters.resolvePlaybackQuality(linkName)
@@ -818,7 +820,8 @@ private fun downloadVideo(
             contentKey = contentKey,
             sourceUrl = sourceUrl,
             fallbackUrls = fallbackUrls,
-            isZip = isZip
+            isZip = isZip,
+            isMkv = isMkv
         )
         Toast.makeText(context, "High-speed download started: ${task.title}", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {

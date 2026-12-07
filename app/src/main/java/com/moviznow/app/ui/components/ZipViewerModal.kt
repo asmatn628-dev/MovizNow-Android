@@ -1,5 +1,6 @@
 package com.moviznow.app.ui.components
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -22,15 +23,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.moviznow.app.data.download.DownloadTaskItem
 import com.moviznow.app.data.download.InAppDownloadManager
@@ -50,6 +53,7 @@ import java.io.File
 @Composable
 fun ZipViewerModal(
     task: DownloadTaskItem,
+    isForeground: Boolean = true,
     onDismiss: () -> Unit,
     onPlayEpisode: (filePath: String, title: String, contentKey: String, posterUrl: String) -> Unit,
     onPlayZipEpisode: ((
@@ -79,11 +83,13 @@ fun ZipViewerModal(
         ContentFormatters.formatInAppDownloadTitle(task.title, task.subtitle)
     }
 
-    var inspectRevision by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
-    var inspectResult by remember { mutableStateOf<ZipInspectResult?>(null) }
-    var selectedSeasonNumber by remember { mutableStateOf<Int?>(null) } // null = All Seasons
-    var searchQuery by remember { mutableStateOf("") }
+    val initialCachedInspect = remember(task.id, task.filePath) {
+        ZipPackManager.getCachedInspectResult(context, zipFile, task.id)
+    }
+    var isLoading by remember(task.id, task.filePath) { mutableStateOf(initialCachedInspect == null) }
+    var inspectResult by remember(task.id, task.filePath) { mutableStateOf(initialCachedInspect) }
+    var selectedSeasonNumber by remember(task.id) { mutableStateOf<Int?>(null) } // null = All Seasons
+    var searchQuery by remember(task.id) { mutableStateOf("") }
 
     var activeExtractEntryName by remember { mutableStateOf<String?>(null) }
     var extractProgressBytes by remember { mutableLongStateOf(0L) }
@@ -91,24 +97,42 @@ fun ZipViewerModal(
     var extractJob by remember { mutableStateOf<Job?>(null) }
     var isBatchExtracting by remember { mutableStateOf(false) }
     var batchProgressLabel by remember { mutableStateOf("") }
-    var extractedCacheBytes by remember { mutableLongStateOf(0L) }
+    var extractedCacheBytes by remember(task.id) {
+        mutableLongStateOf(ZipPackManager.getExtractedBytesForTask(context, task.id))
+    }
 
     val progressRev by PlaybackProgressStore.progressRevision.collectAsState()
 
-    LaunchedEffect(task.id, task.filePath, inspectRevision) {
-        isLoading = true
-        val res = ZipPackManager.inspectZip(
-            context = context,
-            zipFile = zipFile,
-            taskId = task.id,
-            fallbackTitle = "${task.title} ${task.subtitle} ${task.fileName}"
-        )
-        inspectResult = res
+    fun refreshInspectExtractedStateInPlace() {
+        val cur = inspectResult ?: return
+        inspectResult = ZipPackManager.refreshInspectExtractedFiles(context, task.id, cur)
         extractedCacheBytes = ZipPackManager.getExtractedBytesForTask(context, task.id)
-        if (selectedSeasonNumber != null && res.seasons.none { it.seasonNumber == selectedSeasonNumber }) {
-            selectedSeasonNumber = null
+    }
+
+    LaunchedEffect(task.id, task.filePath) {
+        if (inspectResult == null) {
+            isLoading = true
+            val res = ZipPackManager.inspectZip(
+                context = context,
+                zipFile = zipFile,
+                taskId = task.id,
+                fallbackTitle = "${task.title} ${task.subtitle} ${task.fileName}"
+            )
+            inspectResult = res
+            extractedCacheBytes = ZipPackManager.getExtractedBytesForTask(context, task.id)
+            if (selectedSeasonNumber != null && res.seasons.none { it.seasonNumber == selectedSeasonNumber }) {
+                selectedSeasonNumber = null
+            }
+            isLoading = false
+        } else {
+            refreshInspectExtractedStateInPlace()
         }
-        isLoading = false
+    }
+
+    LaunchedEffect(isForeground) {
+        if (isForeground && inspectResult != null) {
+            refreshInspectExtractedStateInPlace()
+        }
     }
 
     DisposableEffect(Unit) {
@@ -144,7 +168,55 @@ fun ZipViewerModal(
         }
     }
 
-    fun launchEntryAction(entry: ZipVideoEntry, openExternally: Boolean, dismissAfterLaunch: () -> Unit) {
+    fun dispatchEntryPlayback(entry: ZipVideoEntry, outFile: File, action: ZipEntryAction) {
+        when (action) {
+            ZipEntryAction.OPEN_EXTERNAL -> {
+                openExtractedEpisodeExternally(context, outFile, entry.fileName)
+            }
+            ZipEntryAction.SHARE_FILE -> {
+                shareExtractedEpisode(context, outFile, entry.fileName)
+            }
+            ZipEntryAction.PLAY_IN_APP -> {
+                val key = resolveEpisodeContentKey(entry)
+                val playTitle = buildPlaybackTitleForEntry(entry)
+                if (onPlayZipEpisode != null) {
+                    // Keep ZipViewerModal mounted directly beneath InAppPlayer so Back returns straight to it
+                    onPlayZipEpisode(
+                        task,
+                        entry,
+                        inspectResult?.videoEntries.orEmpty(),
+                        outFile,
+                        playTitle,
+                        key
+                    )
+                } else {
+                    onDismiss()
+                    onPlayEpisode(outFile.absolutePath, playTitle, key, task.posterUrl)
+                }
+            }
+        }
+    }
+
+    fun launchEntryAction(entry: ZipVideoEntry, action: ZipEntryAction) {
+        // Fast path: if already extracted on storage, skip extraction UI completely!
+        val alreadyExtracted = entry.extractedFile?.takeIf { it.exists() && it.length() > 0L }
+            ?: ZipPackManager.getExistingExtractedFile(context, task.id, entry)
+        if (alreadyExtracted != null) {
+            if (entry.extractedFile == null) {
+                refreshInspectExtractedStateInPlace()
+            }
+            ZipPackManager.ensureSubtitleAndExportAsync(
+                context = context,
+                zipFile = zipFile,
+                entry = entry,
+                extractedFile = alreadyExtracted,
+                seriesTitle = packTitle,
+                qualityLabel = task.subtitle
+            )
+            dispatchEntryPlayback(entry, alreadyExtracted, action)
+            return
+        }
+
         if (extractJob?.isActive == true) {
             Toast.makeText(context, "Extraction already in progress", Toast.LENGTH_SHORT).show()
             return
@@ -169,26 +241,8 @@ fun ZipViewerModal(
                 activeExtractEntryName = null
                 isBatchExtracting = false
                 batchProgressLabel = ""
-                inspectRevision++
-                if (openExternally) {
-                    openExtractedEpisodeExternally(context, outFile, entry.fileName)
-                } else {
-                    val key = resolveEpisodeContentKey(entry)
-                    val playTitle = buildPlaybackTitleForEntry(entry)
-                    dismissAfterLaunch()
-                    if (onPlayZipEpisode != null) {
-                        onPlayZipEpisode(
-                            task,
-                            entry,
-                            inspectResult?.videoEntries.orEmpty(),
-                            outFile,
-                            playTitle,
-                            key
-                        )
-                    } else {
-                        onPlayEpisode(outFile.absolutePath, playTitle, key, task.posterUrl)
-                    }
-                }
+                refreshInspectExtractedStateInPlace()
+                dispatchEntryPlayback(entry, outFile, action)
             } catch (_: CancellationException) {
                 activeExtractEntryName = null
             } catch (e: Exception) {
@@ -204,8 +258,13 @@ fun ZipViewerModal(
 
     fun startExtractAll(entries: List<ZipVideoEntry>) {
         if (extractJob?.isActive == true || entries.isEmpty()) return
-        val pending = entries.filter { it.extractedFile == null || !it.extractedFile.exists() }
+        val pending = entries.filter { entry ->
+            val f = entry.extractedFile?.takeIf { it.exists() && it.length() > 0L }
+                ?: ZipPackManager.getExistingExtractedFile(context, task.id, entry)
+            f == null
+        }
         if (pending.isEmpty()) {
+            refreshInspectExtractedStateInPlace()
             Toast.makeText(context, "All episodes in this view are already extracted", Toast.LENGTH_SHORT).show()
             return
         }
@@ -229,6 +288,7 @@ fun ZipViewerModal(
                             extractTotalBytes = total
                         }
                     )
+                    refreshInspectExtractedStateInPlace()
                 }
                 Toast.makeText(context, "Extracted ${pending.size} episode(s)", Toast.LENGTH_SHORT).show()
             } catch (_: CancellationException) {
@@ -239,22 +299,46 @@ fun ZipViewerModal(
                 activeExtractEntryName = null
                 isBatchExtracting = false
                 batchProgressLabel = ""
-                inspectRevision++
+                refreshInspectExtractedStateInPlace()
             }
         }
     }
 
-    AnimatedModalDialog(
+    val tvFocusController = LocalTvFocusController.current
+    AnimatedModalOverlay(
         visible = true,
-        onDismissRequest = {
-            extractJob?.cancel()
-            onDismiss()
+        onBackdropClick = {
+            if (isForeground) {
+                extractJob?.cancel()
+                onDismiss()
+            }
         },
         style = ModalAnimationStyle.CONTAINER,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        backdropColor = Color.Black.copy(alpha = 0.74f),
+        dismissOnBackdropClick = false,
+        backHandlerEnabled = isForeground,
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .focusProperties {
+                if (!isForeground) {
+                    canFocus = false
+                }
+            }
+            .onPreviewKeyEvent { keyEvent ->
+                if (!isForeground) return@onPreviewKeyEvent false
+                val native = keyEvent.nativeKeyEvent
+                if (native.action == android.view.KeyEvent.ACTION_DOWN) {
+                    tvFocusController.onRemoteKeyEvent(native.keyCode)
+                    if (isKeyboardBackKeyEvent(native) && native.repeatCount == 0) {
+                        extractJob?.cancel()
+                        onDismiss()
+                        return@onPreviewKeyEvent true
+                    }
+                } else if (native.action == android.view.KeyEvent.ACTION_UP && isKeyboardBackKeyEvent(native)) {
+                    return@onPreviewKeyEvent true
+                }
+                false
+            }
     ) { animateAndDismiss ->
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -589,7 +673,7 @@ fun ZipViewerModal(
                                         .clickable {
                                             ZipPackManager.deleteExtractedForTask(context, task.id)
                                             extractedCacheBytes = 0L
-                                            inspectRevision++
+                                            refreshInspectExtractedStateInPlace()
                                             Toast.makeText(context, "Cleared extracted episode cache (ZIP preserved)", Toast.LENGTH_SHORT).show()
                                         },
                                     contentAlignment = Alignment.Center
@@ -706,174 +790,183 @@ fun ZipViewerModal(
                                             shape = RoundedCornerShape(14.dp)
                                         )
                                         .clickable(enabled = activeExtractEntryName == null) {
-                                            launchEntryAction(entry, openExternally = false) {
-                                                onDismiss()
-                                            }
+                                            launchEntryAction(entry, ZipEntryAction.PLAY_IN_APP)
                                         }
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
+                                        // Full-width Episode Title (never cut off by action buttons)
+                                        Text(
+                                            text = entry.displayTitle,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+
+                                        // Labels first, action buttons cleanly positioned after labels
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // SxxExx Pill
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .background(
-                                                        if (savedProg != null || isExtracted) emeraldAccent.copy(alpha = 0.18f)
-                                                        else colorScheme.surface
-                                                    )
-                                                    .border(
-                                                        1.dp,
-                                                        if (savedProg != null || isExtracted) emeraldAccent.copy(alpha = 0.45f)
-                                                        else colorScheme.outline.copy(alpha = 0.25f),
-                                                        RoundedCornerShape(9.dp)
-                                                    )
-                                                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = entry.seasonEpisodeTag,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Black,
-                                                    color = if (savedProg != null || isExtracted) emeraldAccent else colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-
-                                            Column(
+                                            FlowRow(
                                                 modifier = Modifier.weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Text(
-                                                    text = entry.displayTitle,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = colorScheme.onSurface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                // SxxExx Pill
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (savedProg != null || isExtracted) {
+                                                        emeraldAccent.copy(alpha = 0.18f)
+                                                    } else {
+                                                        colorScheme.surface
+                                                    },
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (savedProg != null || isExtracted) {
+                                                            emeraldAccent.copy(alpha = 0.45f)
+                                                        } else {
+                                                            colorScheme.outline.copy(alpha = 0.25f)
+                                                        }
+                                                    )
                                                 ) {
-                                                    if (entry.uncompressedSize > 0L) {
-                                                        Text(
-                                                            text = InAppDownloadManager.formatBytes(entry.uncompressedSize),
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
+                                                    Text(
+                                                        text = entry.seasonEpisodeTag,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = if (savedProg != null || isExtracted) {
+                                                            emeraldAccent
+                                                        } else {
+                                                            colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                if (entry.uncompressedSize > 0L) {
+                                                    Text(
+                                                        text = InAppDownloadManager.formatBytes(entry.uncompressedSize),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = colorScheme.surface
+                                                ) {
+                                                    Text(
+                                                        text = entry.extension,
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                if (entry.matchingSubtitleEntry != null) {
                                                     Surface(
                                                         shape = RoundedCornerShape(4.dp),
-                                                        color = colorScheme.surface
+                                                        color = Color(0xFF38BDF8).copy(alpha = 0.16f)
                                                     ) {
                                                         Text(
-                                                            text = entry.extension,
+                                                            text = "SUB",
                                                             fontSize = 9.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = colorScheme.onSurfaceVariant,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = Color(0xFF38BDF8),
                                                             maxLines = 1,
                                                             softWrap = false,
                                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                         )
                                                     }
-                                                    if (entry.matchingSubtitleEntry != null) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(4.dp),
-                                                            color = Color(0xFF38BDF8).copy(alpha = 0.16f)
-                                                        ) {
-                                                            Text(
-                                                                text = "SUB",
-                                                                fontSize = 9.5.sp,
-                                                                fontWeight = FontWeight.Black,
-                                                                color = Color(0xFF38BDF8),
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    if (isExtracted) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(4.dp),
-                                                            color = emeraldAccent.copy(alpha = 0.16f)
-                                                        ) {
-                                                            Text(
-                                                                text = "UNZIPPED",
-                                                                fontSize = 9.5.sp,
-                                                                fontWeight = FontWeight.Black,
-                                                                color = emeraldAccent,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    if (savedProg != null) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(4.dp),
-                                                            color = emeraldAccent.copy(alpha = 0.16f)
-                                                        ) {
-                                                            Text(
-                                                                text = "Resume ${PlaybackProgressStore.formatDurationMs(savedProg.positionMs)}",
-                                                                fontSize = 9.5.sp,
-                                                                fontWeight = FontWeight.Black,
-                                                                color = emeraldAccent,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                            )
-                                                        }
+                                                }
+                                                if (savedProg != null) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = emeraldAccent.copy(alpha = 0.16f)
+                                                    ) {
+                                                        Text(
+                                                            text = "Resume ${PlaybackProgressStore.formatDurationMs(savedProg.positionMs)}",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = emeraldAccent,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
                                                     }
                                                 }
                                             }
 
-                                            // External Player / Cancel Unzip Action (click anywhere else on card to play)
-                                            if (isExtractingThis) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(26.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFFEF4444).copy(alpha = 0.16f))
-                                                        .clickable { extractJob?.cancel() },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = "Cancel Unzip",
-                                                        tint = Color(0xFFEF4444),
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(26.dp)
-                                                        .clip(CircleShape)
-                                                        .background(colorScheme.surface)
-                                                        .clickable(enabled = activeExtractEntryName == null) {
-                                                            launchEntryAction(entry, openExternally = true) {}
-                                                        },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.OpenInNew,
-                                                        contentDescription = "Open in External Player",
-                                                        tint = colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
+                                            // Round action buttons after labels (Share + External Player / Cancel)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (isExtractingThis) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                                                            .clickable { extractJob?.cancel() },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "Cancel Unzip",
+                                                            tint = Color(0xFFEF4444),
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(emeraldAccent.copy(alpha = 0.14f))
+                                                            .clickable(enabled = activeExtractEntryName == null) {
+                                                                launchEntryAction(entry, ZipEntryAction.SHARE_FILE)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Share,
+                                                            contentDescription = "Share Episode",
+                                                            tint = emeraldAccent,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(colorScheme.surface)
+                                                            .clickable(enabled = activeExtractEntryName == null) {
+                                                                launchEntryAction(entry, ZipEntryAction.OPEN_EXTERNAL)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.OpenInNew,
+                                                            contentDescription = "Open in External Player",
+                                                            tint = colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -922,23 +1015,96 @@ fun ZipViewerModal(
     }
 }
 
-private fun openExtractedEpisodeExternally(context: Context, file: File, displayName: String) {
+private enum class ZipEntryAction {
+    PLAY_IN_APP,
+    OPEN_EXTERNAL,
+    SHARE_FILE
+}
+
+private fun shareExtractedEpisode(context: Context, file: File, displayName: String) {
+    if (!file.exists() || !file.isFile || file.length() <= 0L) {
+        Toast.makeText(context, "Extracted episode file not found", Toast.LENGTH_SHORT).show()
+        return
+    }
     try {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.provider",
-            file,
-            displayName
-        )
-        val mime = ContentFormatters.resolveDownloadMimeType(file.name)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime)
-            putExtra(Intent.EXTRA_TITLE, displayName)
+        val safeDisplayName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { file.name }
+        val uri = runCatching {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.provider",
+                file,
+                safeDisplayName
+            )
+        }.getOrElse {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.provider",
+                file
+            )
+        }
+        val mimeType = ContentFormatters.resolveDownloadMimeType(safeDisplayName)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, safeDisplayName)
+            putExtra(Intent.EXTRA_SUBJECT, safeDisplayName)
+            clipData = ClipData.newUri(context.contentResolver, safeDisplayName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(
-            Intent.createChooser(intent, "Play with…").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Intent.createChooser(shareIntent, "Share $safeDisplayName").apply {
+                clipData = ClipData.newRawUri(safeDisplayName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    } catch (e: Exception) {
+        Toast.makeText(context, "Unable to share episode: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun openExtractedEpisodeExternally(context: Context, file: File, displayName: String) {
+    if (!file.exists() || !file.isFile || file.length() <= 0L) {
+        Toast.makeText(context, "Extracted episode file not found", Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        val safeDisplayName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { file.name }
+        val uri = runCatching {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.provider",
+                file,
+                safeDisplayName
+            )
+        }.getOrElse {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.provider",
+                file
+            )
+        }
+        val specificMime = ContentFormatters.resolveDownloadMimeType(file.name)
+        val pm = context.packageManager
+        val specificIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, specificMime)
+            putExtra(Intent.EXTRA_TITLE, safeDisplayName)
+            clipData = ClipData.newRawUri(safeDisplayName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val finalIntent = if (specificMime == "video/*" || specificIntent.resolveActivity(pm) != null) {
+            specificIntent
+        } else {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/*")
+                putExtra(Intent.EXTRA_TITLE, safeDisplayName)
+                clipData = ClipData.newRawUri(safeDisplayName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(
+            Intent.createChooser(finalIntent, "Play with…").apply {
+                clipData = ClipData.newRawUri(safeDisplayName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         )
     } catch (_: Exception) {

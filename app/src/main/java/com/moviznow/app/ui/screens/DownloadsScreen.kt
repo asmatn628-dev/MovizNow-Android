@@ -68,6 +68,7 @@ fun DownloadsScreen(
     ) -> Unit)? = null,
     reopenZipTaskId: String? = null,
     onConsumedReopenZipTask: () -> Unit = {},
+    onOpenZipViewer: ((DownloadTaskItem) -> Unit)? = null,
     onOpenContentDetails: ((String) -> Unit)? = null,
     onExploreClick: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
@@ -571,7 +572,11 @@ fun DownloadsScreen(
                         onOpenZip = {
                             val file = File(task.filePath)
                             if (file.exists()) {
-                                activeZipTask = task
+                                if (onOpenZipViewer != null) {
+                                    onOpenZipViewer(task)
+                                } else {
+                                    activeZipTask = task
+                                }
                             } else {
                                 Toast.makeText(context, "Downloaded ZIP file not found on disk", Toast.LENGTH_SHORT).show()
                             }
