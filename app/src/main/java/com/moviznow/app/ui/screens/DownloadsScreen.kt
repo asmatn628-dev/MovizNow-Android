@@ -1342,7 +1342,7 @@ private fun DownloadTaskCard(
                         )
                     }
 
-                    // Size & Speed / Error line
+                    // Size & Speed / Error lines
                     val sizeProgressText = buildString {
                         append(InAppDownloadManager.formatBytes(task.downloadedBytes))
                         if (task.totalBytes > 0L) {
@@ -1352,28 +1352,26 @@ private fun DownloadTaskCard(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = sizeProgressText,
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
+                    Text(
+                        text = sizeProgressText,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
 
-                        if (isDownloading) {
-                            val speedStr = InAppDownloadManager.formatSpeed(task.speedBytesPerSec)
-                            val etaStr = InAppDownloadManager.formatEta(task.etaSeconds)
-                            Text(
-                                text = if (task.etaSeconds >= 0L) "$speedStr • ETA $etaStr" else speedStr,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Emerald500
-                            )
-                        }
+                    if (isDownloading) {
+                        val speedStr = InAppDownloadManager.formatSpeed(task.speedBytesPerSec)
+                        val etaStr = InAppDownloadManager.formatEta(task.etaSeconds)
+                        Text(
+                            text = if (task.etaSeconds >= 0L) "$speedStr • ETA $etaStr" else speedStr,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Emerald500,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     if (isFailed && !task.errorMessage.isNullOrBlank()) {
