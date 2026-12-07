@@ -922,16 +922,28 @@ class InAppDownloadManager private constructor(private val context: Context) {
             mimeType = mime
         )
 
+        val oldCandidateNames = listOf(item.fileName, file.name, finalFile.name)
+            .filter { it.isNotBlank() }
+            .distinct()
+
         if (!detectedZip) {
             val subFolder = resolvePublicDownloadsSubFolder(updatedItem)
+            val seriesFolderHint = if (isSeriesEpisodeTask(updatedItem)) {
+                sanitizeFolderSegment(resolveSeriesBaseTitleForTask(updatedItem))
+            } else {
+                null
+            }
             val newUri = exportToPublicDownloadsIfPossible(
                 sourceFile = finalFile,
                 displayName = finalFile.name,
                 mimeType = mime,
-                downloadSubFolder = subFolder
+                downloadSubFolder = subFolder,
+                legacyCandidateNames = oldCandidateNames,
+                legacySeriesFolderName = seriesFolderHint,
+                oldPublicUri = item.publicMediaUri
             )
             if (newUri != null) {
-                if (didRename && !item.publicMediaUri.isNullOrBlank() && item.publicMediaUri != newUri.toString()) {
+                if (!item.publicMediaUri.isNullOrBlank() && item.publicMediaUri != newUri.toString()) {
                     deletePublicUriQuietly(item.publicMediaUri)
                 }
                 updatedItem = updatedItem.copy(publicMediaUri = newUri.toString())
@@ -1039,6 +1051,17 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     )
                     if (batchRes.successCount > 0 && batchRes.extractedFiles.any { it.exists() && it.length() > 0L }) {
                         deletePublicUriQuietly(item.publicMediaUri)
+                        deletePublicUriQuietly(renamedZipTask.publicMediaUri)
+                        cleanupLegacyZipArchiveInPublicDownloads(
+                            candidateNames = listOfNotNull(
+                                item.fileName,
+                                f.name,
+                                renamedZipTask.fileName,
+                                renamedZipFile.name,
+                                "$seriesDisplay.zip"
+                            ),
+                            expectedSize = renamedZipFile.length()
+                        )
                         runCatching { if (renamedZipFile.exists()) renamedZipFile.delete() }
                         ZipPackManager.clearInspectCacheForTask(item.id)
                         val extractedDir = ZipPackManager.getExtractedDir(context, item.id)
@@ -1063,7 +1086,9 @@ class InAppDownloadManager private constructor(private val context: Context) {
                             sourceFile = renamedZipFile,
                             displayName = renamedZipFile.name,
                             mimeType = "application/zip",
-                            downloadSubFolder = "MovizNow/MovizNow ZIP"
+                            downloadSubFolder = "MovizNow/MovizNow ZIP",
+                            legacyCandidateNames = listOf(item.fileName, f.name, renamedZipTask.fileName, renamedZipFile.name),
+                            oldPublicUri = item.publicMediaUri
                         )
                         updateTask(item.id, persist = true, notify = false) { prev ->
                             renamedZipTask.copy(publicMediaUri = uri?.toString() ?: prev.publicMediaUri)
@@ -1103,6 +1128,17 @@ class InAppDownloadManager private constructor(private val context: Context) {
                             preferredExportFileName = entry.cleanFileName.ifBlank { epFile.name }
                         )
                     }
+                    if (!item.publicMediaUri.isNullOrBlank()) {
+                        deletePublicUriQuietly(item.publicMediaUri)
+                    }
+                    cleanupLegacyZipArchiveInPublicDownloads(
+                        candidateNames = listOfNotNull(
+                            item.fileName.takeIf { it.endsWith(".zip", ignoreCase = true) },
+                            "${seriesDisplay}.zip",
+                            "${item.title}.zip"
+                        ),
+                        expectedSize = -1L
+                    )
                     val totalBytes = ZipPackManager.getExtractedBytesForTask(context, item.id)
                     val safeSeriesFolder = sanitizeFolderSegment(seriesDisplay)
                     if (item.filePath != extractedDir.absolutePath ||
@@ -2394,6 +2430,10 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     if (extractRes.successCount > 0 && extractRes.extractedFiles.any { it.exists() && it.length() > 0L }) {
                         // Delete the source .zip file now that all episodes are extracted and exported cleanly
                         deletePublicUriQuietly(renamedTask.publicMediaUri)
+                        cleanupLegacyZipArchiveInPublicDownloads(
+                            candidateNames = listOf(currentTask.fileName, targetFile.name, renamedTask.fileName, renamedFile.name),
+                            expectedSize = renamedFile.length()
+                        )
                         runCatching { if (renamedFile.exists()) renamedFile.delete() }
                         ZipPackManager.clearInspectCacheForTask(taskId)
                         val extractedDir = ZipPackManager.getExtractedDir(context, taskId)
@@ -2427,7 +2467,9 @@ class InAppDownloadManager private constructor(private val context: Context) {
                             sourceFile = renamedFile,
                             displayName = renamedFile.name,
                             mimeType = "application/zip",
-                            downloadSubFolder = "MovizNow/MovizNow ZIP"
+                            downloadSubFolder = "MovizNow/MovizNow ZIP",
+                            legacyCandidateNames = listOf(currentTask.fileName, targetFile.name, renamedTask.fileName, renamedFile.name),
+                            oldPublicUri = currentTask.publicMediaUri
                         )
                         updateTask(taskId, persist = true, forceNotification = true) {
                             renamedTask.copy(
@@ -2670,11 +2712,20 @@ class InAppDownloadManager private constructor(private val context: Context) {
         val safeSeriesFolder = sanitizeFolderSegment(cleanSeries)
         // Save all seasons directly inside the same Series folder (no Season 1 / Season N subfolders)
         val seriesSubFolder = "MovizNow/MovizNow Series/$safeSeriesFolder"
+        val legacyCandidates = listOf(
+            exportedFileName,
+            sourceFile.name,
+            preferredExportFileName,
+            originalEntryFileName,
+            File(originalEntryFileName.replace('\\', '/')).name
+        ).filter { it.isNotBlank() }.distinct()
         return exportToPublicDownloadsIfPossible(
             sourceFile = sourceFile,
             displayName = exportedFileName,
             mimeType = mimeType,
-            downloadSubFolder = seriesSubFolder
+            downloadSubFolder = seriesSubFolder,
+            legacyCandidateNames = legacyCandidates,
+            legacySeriesFolderName = safeSeriesFolder
         )
     }
 
@@ -2720,16 +2771,26 @@ class InAppDownloadManager private constructor(private val context: Context) {
             val projection = arrayOf(
                 MediaStore.Downloads._ID,
                 MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.DATA
+                MediaStore.MediaColumns.DATA,
+                MediaStore.Downloads.RELATIVE_PATH
             )
-            val normalizedFolder = downloadSubFolder.trim('/').ifBlank { "MovizNow" }
+            val normalizedFolder = downloadSubFolder.trim('/')
+            val expectedRelPrefix = "${Environment.DIRECTORY_DOWNLOADS}/$normalizedFolder"
             val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
-            val args = arrayOf(displayName, "%${Environment.DIRECTORY_DOWNLOADS}/$normalizedFolder%")
+            val args = arrayOf(displayName, "%$expectedRelPrefix%")
             resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-                    val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
-                    val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val relCol = cursor.getColumnIndex(MediaStore.Downloads.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val relPath = if (relCol >= 0) cursor.getString(relCol).orEmpty().replace('\\', '/').trimEnd('/') else ""
+                    if (relPath.isNotBlank() &&
+                        !relPath.equals(expectedRelPrefix, ignoreCase = true) &&
+                        !relPath.endsWith("/$expectedRelPrefix", ignoreCase = true)
+                    ) {
+                        continue
+                    }
                     val rowSize = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
                     if (expectedSize <= 0L || rowSize == expectedSize) {
                         val id = cursor.getLong(idCol)
@@ -2747,11 +2808,306 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun normalizeDuplicateStem(rawName: String): String {
+        val stem = rawName.substringBeforeLast('.')
+        return ContentFormatters.stripUnnecessarySitesAndNoise(stem)
+            .replace(Regex("""(?i)[_\s-]*MovizNow[_\s-]*\d*\b.*$"""), "")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+    }
+
+    private fun isRowInLegacyMovizNowFolder(
+        relPath: String,
+        targetSubFolder: String,
+        legacySeriesFolderName: String?
+    ): Boolean {
+        val normRel = relPath.replace('\\', '/').trimEnd('/')
+        if (normRel.isBlank()) return false
+        val dlRootMoviz = "${Environment.DIRECTORY_DOWNLOADS}/MovizNow"
+        val isRootMovizNow = normRel.equals(dlRootMoviz, ignoreCase = true) ||
+            normRel.endsWith("/$dlRootMoviz", ignoreCase = true)
+        if (isRootMovizNow) return true
+
+        val normTarget = "${Environment.DIRECTORY_DOWNLOADS}/${targetSubFolder.trim('/')}"
+        if (normRel.equals(normTarget, ignoreCase = true) ||
+            normRel.endsWith("/$normTarget", ignoreCase = true)
+        ) {
+            return false
+        }
+
+        val insideMovizNow = normRel.contains("/$dlRootMoviz/", ignoreCase = true) ||
+            normRel.startsWith("$dlRootMoviz/", ignoreCase = true)
+        if (!insideMovizNow) return false
+
+        // Do not touch other structured destination folders (Movies, MKV, ZIP, or another series' folder)
+        val inSeasonSubfolder = Regex("""(?i)/(?:season\s*\d+|s\d+)$""").containsMatchIn(normRel)
+        if (inSeasonSubfolder) return true
+
+        if (!legacySeriesFolderName.isNullOrBlank()) {
+            val legacyOldSeriesRoot = "$dlRootMoviz/$legacySeriesFolderName"
+            if (normRel.equals(legacyOldSeriesRoot, ignoreCase = true) ||
+                normRel.endsWith("/$legacyOldSeriesRoot", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun cleanupLegacyPublicDuplicates(
+        targetSubFolder: String,
+        targetDisplayName: String,
+        targetUri: Uri?,
+        sourceFile: File,
+        legacyCandidateNames: Collection<String> = emptyList(),
+        legacySeriesFolderName: String? = null,
+        oldPublicUri: String? = null
+    ) {
+        val cleanSubFolder = targetSubFolder.trim('/').ifBlank { "MovizNow" }
+        val expectedSize = sourceFile.length()
+        val targetExt = targetDisplayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val candidateNamesLower = buildSet {
+            add(targetDisplayName.trim().lowercase(Locale.ROOT))
+            legacyCandidateNames.forEach { n ->
+                val clean = n.trim()
+                if (clean.isNotBlank()) add(clean.lowercase(Locale.ROOT))
+            }
+        }
+        val normalizedTargetStem = normalizeDuplicateStem(targetDisplayName)
+        val normTargetPath = File(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), cleanSubFolder),
+            targetDisplayName
+        ).absolutePath
+
+        if (!oldPublicUri.isNullOrBlank() && targetUri != null && oldPublicUri != targetUri.toString()) {
+            val oldParsed = runCatching { Uri.parse(oldPublicUri) }.getOrNull()
+            if (oldParsed?.scheme.equals("content", ignoreCase = true)) {
+                deletePublicUriQuietly(oldPublicUri)
+            } else if (oldParsed?.scheme.equals("file", ignoreCase = true)) {
+                val oldFile = oldParsed?.path?.let { File(it) }
+                if (oldFile != null &&
+                    oldFile.exists() &&
+                    oldFile.isFile &&
+                    oldFile.absolutePath != sourceFile.absolutePath &&
+                    oldFile.absolutePath != normTargetPath
+                ) {
+                    runCatching { oldFile.delete() }
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val projection = arrayOf(
+                    MediaStore.Downloads._ID,
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.RELATIVE_PATH,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATA
+                )
+                val selection = "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+                val args = arrayOf("%${Environment.DIRECTORY_DOWNLOADS}/MovizNow%")
+                resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                    val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                    val relCol = cursor.getColumnIndex(MediaStore.Downloads.RELATIVE_PATH)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                    val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+
+                    while (cursor.moveToNext()) {
+                        val rowId = cursor.getLong(idCol)
+                        val rowUri = android.content.ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            rowId
+                        )
+                        if (targetUri != null && rowUri == targetUri) continue
+
+                        val relPath = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
+                        if (cleanSubFolder == "MovizNow" ||
+                            !isRowInLegacyMovizNowFolder(relPath, cleanSubFolder, legacySeriesFolderName)
+                        ) {
+                            continue
+                        }
+
+                        val rowName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                        val rowNameLower = rowName.trim().lowercase(Locale.ROOT)
+                        val rowSize = if (sizeCol >= 0) cursor.getLong(sizeCol) else -1L
+                        val rowData = if (dataCol >= 0) cursor.getString(dataCol) else null
+                        if (!rowData.isNullOrBlank() &&
+                            (rowData == sourceFile.absolutePath || rowData == normTargetPath)
+                        ) {
+                            continue
+                        }
+
+                        val matchesName = rowNameLower.isNotBlank() && rowNameLower in candidateNamesLower
+                        val matchesSize = expectedSize > 1024L && rowSize == expectedSize
+                        val rowExt = rowName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        val matchesStem = normalizedTargetStem.length >= 4 &&
+                            (targetExt.isBlank() || rowExt.isBlank() || rowExt == targetExt) &&
+                            normalizeDuplicateStem(rowName) == normalizedTargetStem
+
+                        if (matchesName || matchesSize || matchesStem) {
+                            runCatching { resolver.delete(rowUri, null, null) }
+                            if (!rowData.isNullOrBlank()) {
+                                runCatching {
+                                    val df = File(rowData)
+                                    if (df.exists() && df.isFile) df.delete()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also scan physical Download/MovizNow root (and legacy Series / Season folders) directly if accessible
+        runCatching {
+            val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val movizRoot = File(publicDownloads, "MovizNow")
+            if (!movizRoot.exists() || !movizRoot.isDirectory) return@runCatching
+
+            fun cleanFolderDirectFiles(dir: File) {
+                if (!dir.exists() || !dir.isDirectory) return
+                dir.listFiles()?.forEach { f ->
+                    if (!f.isFile) return@forEach
+                    if (f.absolutePath == sourceFile.absolutePath || f.absolutePath == normTargetPath) return@forEach
+                    val fLower = f.name.trim().lowercase(Locale.ROOT)
+                    val fExt = f.extension.lowercase(Locale.ROOT)
+                    val matchesName = fLower in candidateNamesLower
+                    val matchesSize = expectedSize > 1024L && f.length() == expectedSize
+                    val matchesStem = normalizedTargetStem.length >= 4 &&
+                        (targetExt.isBlank() || fExt.isBlank() || fExt == targetExt) &&
+                        normalizeDuplicateStem(f.name) == normalizedTargetStem
+                    if (matchesName || matchesSize || matchesStem) {
+                        val deleted = runCatching { f.delete() }.getOrDefault(false)
+                        if (deleted) {
+                            scanMediaFileForGallery(f.absolutePath, ContentFormatters.resolveDownloadMimeType(f.name))
+                        }
+                    }
+                }
+            }
+
+            if (cleanSubFolder != "MovizNow") {
+                cleanFolderDirectFiles(movizRoot)
+            }
+
+            if (!legacySeriesFolderName.isNullOrBlank()) {
+                val seasonRegex = Regex("""(?i)^(?:season\s*\d+|s\d+)$""")
+                val oldSeriesDir = File(movizRoot, legacySeriesFolderName)
+                if (oldSeriesDir.exists() && oldSeriesDir.isDirectory &&
+                    !cleanSubFolder.equals("MovizNow/$legacySeriesFolderName", ignoreCase = true)
+                ) {
+                    cleanFolderDirectFiles(oldSeriesDir)
+                    oldSeriesDir.listFiles()?.forEach { child ->
+                        if (child.isDirectory && seasonRegex.matches(child.name)) {
+                            cleanFolderDirectFiles(child)
+                            if (child.listFiles().isNullOrEmpty()) runCatching { child.delete() }
+                        }
+                    }
+                    if (oldSeriesDir.listFiles().isNullOrEmpty()) runCatching { oldSeriesDir.delete() }
+                }
+
+                val newSeriesDir = File(movizRoot, "MovizNow Series/$legacySeriesFolderName")
+                if (newSeriesDir.exists() && newSeriesDir.isDirectory) {
+                    newSeriesDir.listFiles()?.forEach { child ->
+                        if (child.isDirectory && seasonRegex.matches(child.name)) {
+                            cleanFolderDirectFiles(child)
+                            if (child.listFiles().isNullOrEmpty()) runCatching { child.delete() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cleanupLegacyZipArchiveInPublicDownloads(
+        candidateNames: Collection<String>,
+        expectedSize: Long
+    ) {
+        val candidateNamesLower = candidateNames
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (candidateNamesLower.isEmpty() && expectedSize <= 1024L) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val projection = arrayOf(
+                    MediaStore.Downloads._ID,
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.RELATIVE_PATH,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATA
+                )
+                val selection = "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+                val args = arrayOf("%${Environment.DIRECTORY_DOWNLOADS}/MovizNow%")
+                resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                    val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                    val relCol = cursor.getColumnIndex(MediaStore.Downloads.RELATIVE_PATH)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                    val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+
+                    while (cursor.moveToNext()) {
+                        val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty().replace('\\', '/').trimEnd('/') else ""
+                        val inRootOrZip = rel.endsWith("/${Environment.DIRECTORY_DOWNLOADS}/MovizNow", ignoreCase = true) ||
+                            rel.equals("${Environment.DIRECTORY_DOWNLOADS}/MovizNow", ignoreCase = true) ||
+                            rel.endsWith("/${Environment.DIRECTORY_DOWNLOADS}/MovizNow/MovizNow ZIP", ignoreCase = true) ||
+                            rel.equals("${Environment.DIRECTORY_DOWNLOADS}/MovizNow/MovizNow ZIP", ignoreCase = true)
+                        if (!inRootOrZip) continue
+
+                        val rowName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                        val rowSize = if (sizeCol >= 0) cursor.getLong(sizeCol) else -1L
+                        val isZipName = rowName.endsWith(".zip", ignoreCase = true)
+                        if (!isZipName) continue
+
+                        val matchesName = rowName.trim().lowercase(Locale.ROOT) in candidateNamesLower
+                        val matchesSize = expectedSize > 1024L && rowSize == expectedSize
+                        if (matchesName || matchesSize) {
+                            val rowId = cursor.getLong(idCol)
+                            val rowUri = android.content.ContentUris.withAppendedId(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                rowId
+                            )
+                            runCatching { resolver.delete(rowUri, null, null) }
+                            val rowData = if (dataCol >= 0) cursor.getString(dataCol) else null
+                            if (!rowData.isNullOrBlank()) {
+                                runCatching { File(rowData).delete() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val movizRoot = File(publicDownloads, "MovizNow")
+            listOf(movizRoot, File(movizRoot, "MovizNow ZIP")).forEach { dir ->
+                if (!dir.exists() || !dir.isDirectory) return@forEach
+                dir.listFiles()?.forEach { f ->
+                    if (!f.isFile || !f.extension.equals("zip", ignoreCase = true)) return@forEach
+                    val matchesName = f.name.trim().lowercase(Locale.ROOT) in candidateNamesLower
+                    val matchesSize = expectedSize > 1024L && f.length() == expectedSize
+                    if (matchesName || matchesSize) {
+                        runCatching { f.delete() }
+                    }
+                }
+            }
+        }
+    }
+
     private fun exportToPublicDownloadsIfPossible(
         sourceFile: File,
         displayName: String,
         mimeType: String,
-        downloadSubFolder: String = "MovizNow"
+        downloadSubFolder: String = "MovizNow",
+        legacyCandidateNames: Collection<String> = emptyList(),
+        legacySeriesFolderName: String? = null,
+        oldPublicUri: String? = null
     ): Uri? {
         val isImageFile = mimeType.startsWith("image/", ignoreCase = true) ||
             ContentFormatters.isImageExtension(displayName)
@@ -2773,7 +3129,19 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     }
                 }
                 scanMediaFileForGallery(dest.absolutePath, mimeType)
-                Uri.fromFile(dest)
+                val destUri = Uri.fromFile(dest)
+                if (!isImageFile && cleanSubFolder != "MovizNow" && dest.exists() && dest.length() > 0L) {
+                    cleanupLegacyPublicDuplicates(
+                        targetSubFolder = cleanSubFolder,
+                        targetDisplayName = displayName,
+                        targetUri = destUri,
+                        sourceFile = sourceFile,
+                        legacyCandidateNames = legacyCandidateNames,
+                        legacySeriesFolderName = legacySeriesFolderName,
+                        oldPublicUri = oldPublicUri
+                    )
+                }
+                destUri
             } catch (_: Exception) {
                 null
             }
@@ -2781,7 +3149,20 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
         return try {
             if (!isImageFile) {
-                findExistingPublicDownloadUri(displayName, cleanSubFolder, sourceFile.length())?.let { return it }
+                findExistingPublicDownloadUri(displayName, cleanSubFolder, sourceFile.length())?.let { existingUri ->
+                    if (cleanSubFolder != "MovizNow") {
+                        cleanupLegacyPublicDuplicates(
+                            targetSubFolder = cleanSubFolder,
+                            targetDisplayName = displayName,
+                            targetUri = existingUri,
+                            sourceFile = sourceFile,
+                            legacyCandidateNames = legacyCandidateNames,
+                            legacySeriesFolderName = legacySeriesFolderName,
+                            oldPublicUri = oldPublicUri
+                        )
+                    }
+                    return existingUri
+                }
             }
             val resolver = context.contentResolver
             val collectionUri: Uri
@@ -2826,6 +3207,17 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 displayName
             ).absolutePath
             scanMediaFileForGallery(physicalPath, mimeType)
+            if (!isImageFile && cleanSubFolder != "MovizNow") {
+                cleanupLegacyPublicDuplicates(
+                    targetSubFolder = cleanSubFolder,
+                    targetDisplayName = displayName,
+                    targetUri = uri,
+                    sourceFile = sourceFile,
+                    legacyCandidateNames = legacyCandidateNames,
+                    legacySeriesFolderName = legacySeriesFolderName,
+                    oldPublicUri = oldPublicUri
+                )
+            }
             uri
         } catch (_: Exception) {
             null
