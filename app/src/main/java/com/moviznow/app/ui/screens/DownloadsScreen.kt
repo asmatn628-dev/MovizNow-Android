@@ -213,7 +213,7 @@ fun DownloadsScreen(
                         IconButton(
                             onClick = { showSettingsSheet = true },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(31.dp)
                                 .testTag("download_settings_button")
                                 .tvFocusTarget(
                                     label = "Download Speed & Threads Settings",
@@ -228,7 +228,7 @@ fun DownloadsScreen(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Download Settings",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -680,40 +680,43 @@ fun DownloadsScreen(
                         IconButton(
                             onClick = { shareDownloadedFile(context, activePreviewTask) },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(32.dp)
+                                .clip(CircleShape)
                                 .background(Color(0xFF27272A), CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share Image",
                                 tint = Emerald500,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                         IconButton(
                             onClick = { openDownloadedFileExternally(context, activePreviewTask) },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(32.dp)
+                                .clip(CircleShape)
                                 .background(Color(0xFF27272A), CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.OpenInNew,
                                 contentDescription = "Open With",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                         IconButton(
                             onClick = animateAndDismiss,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(32.dp)
+                                .clip(CircleShape)
                                 .background(Color(0xFF27272A), CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close Image Preview",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -773,13 +776,16 @@ fun DownloadsScreen(
                         IconButton(
                             onClick = { taskPendingDelete = null },
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .testTag("close_remove_download_dialog")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -883,8 +889,18 @@ fun DownloadsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        IconButton(onClick = { showSettingsSheet = false }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
+                        IconButton(
+                            onClick = { showSettingsSheet = false },
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                modifier = Modifier.size(15.dp)
+                            )
                         }
                     }
 
@@ -1302,21 +1318,21 @@ private fun DownloadTaskCard(
                             onClick = onShareFile,
                             modifier = Modifier
                                 .padding(start = 8.dp)
-                                .size(34.dp)
+                                .size(28.dp)
                                 .testTag("share_download_${task.id}")
                                 .tvFocusTarget(
                                     label = "Share ${task.fileName.ifBlank { task.title }}",
                                     category = "DOWNLOAD",
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = CircleShape
                                 )
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(CircleShape)
                                 .background(Emerald500.copy(alpha = 0.14f))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share File",
                                 tint = Emerald500,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -1600,21 +1616,21 @@ private fun DownloadTaskCard(
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(30.dp)
                         .testTag("delete_download_${task.id}")
                         .tvFocusTarget(
                             label = "Delete ${task.title}",
                             category = "DOWNLOAD",
-                            shape = RoundedCornerShape(10.dp)
+                            shape = CircleShape
                         )
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .background(Color(0xFFEF4444).copy(alpha = 0.14f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete Download",
                         tint = Color(0xFFEF4444),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }

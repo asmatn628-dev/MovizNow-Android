@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -2165,12 +2166,129 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
     }
 
-    private fun exportToPublicDownloadsIfPossible(sourceFile: File, displayName: String, mimeType: String): Uri? {
+    fun exportExtractedEpisodeToPublicDownloads(
+        sourceFile: File,
+        seriesTitle: String,
+        seasonEpisodeTag: String,
+        qualityLabel: String = "",
+        originalEntryFileName: String = ""
+    ): Uri? {
+        if (!sourceFile.exists() || !sourceFile.isFile || sourceFile.length() <= 0L) return null
+        val rawCleanQuality = qualityLabel
+            .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('-', '[', ']', '(', ')')
+        val detectedEntryQuality = if (rawCleanQuality.isBlank()) {
+            Regex("""(?i)\b(2160p|1440p|1080p|720p|540p|480p|360p|240p|4K|8K|UHD|FHD|HD)\b""")
+                .find(originalEntryFileName)?.groupValues?.getOrNull(1).orEmpty()
+        } else ""
+        val effectiveQuality = rawCleanQuality.ifBlank { detectedEntryQuality }
+
+        var cleanSeries = ContentFormatters.formatInAppDownloadTitle(seriesTitle, qualityLabel)
+            .replace(Regex("""(?i)\b(?:zip\s*pack|zip|complete)\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (seasonEpisodeTag.isNotBlank()) {
+            cleanSeries = cleanSeries
+                .replace(Regex("""(?i)\s*(?:-|•)?\s*(?:season\s*\d{1,2}|s\d{1,2})$"""), "")
+                .trim()
+        }
+        val episodeTitle = when {
+            seasonEpisodeTag.isBlank() -> cleanSeries.ifBlank { "MovizNow Episode" }
+            cleanSeries.isBlank() -> seasonEpisodeTag
+            cleanSeries.contains(seasonEpisodeTag, ignoreCase = true) -> cleanSeries
+            else -> "$cleanSeries $seasonEpisodeTag"
+        }
+        val contactNumber = resolveSupportContactNumber()
+        val exportedFileName = ContentFormatters.buildDownloadFileName(
+            displayTitle = episodeTitle,
+            streamUrl = originalEntryFileName.ifBlank { sourceFile.name },
+            linkName = effectiveQuality,
+            forceMkvForVideo = true,
+            forceZip = false,
+            contactNumber = contactNumber
+        )
+        val mimeType = ContentFormatters.resolveDownloadMimeType(exportedFileName)
+        return exportToPublicDownloadsIfPossible(sourceFile, exportedFileName, mimeType)
+    }
+
+    private fun scanMediaFileForGallery(filePath: String?, mimeType: String) {
+        if (filePath.isNullOrBlank()) return
+        runCatching {
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(filePath),
+                arrayOf(mimeType.ifBlank { "video/x-matroska" }),
+                null
+            )
+        }
+    }
+
+    private fun findExistingPublicDownloadUri(displayName: String, expectedSize: Long): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        return try {
+        return runCatching {
             val resolver = context.contentResolver
-            val isImageFile = mimeType.startsWith("image/", ignoreCase = true) ||
-                ContentFormatters.isImageExtension(displayName)
+            val projection = arrayOf(
+                MediaStore.Downloads._ID,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATA
+            )
+            val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf(displayName, "%${Environment.DIRECTORY_DOWNLOADS}/MovizNow%")
+            resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                    val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    val rowSize = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                    if (expectedSize <= 0L || rowSize == expectedSize) {
+                        val id = cursor.getLong(idCol)
+                        val existingPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                        if (existingPath.isNullOrBlank() || File(existingPath).exists()) {
+                            return@use android.content.ContentUris.withAppendedId(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                id
+                            )
+                        }
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun exportToPublicDownloadsIfPossible(sourceFile: File, displayName: String, mimeType: String): Uri? {
+        val isImageFile = mimeType.startsWith("image/", ignoreCase = true) ||
+            ContentFormatters.isImageExtension(displayName)
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return try {
+                val baseDir = Environment.getExternalStoragePublicDirectory(
+                    if (isImageFile) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
+                )
+                val targetDir = File(baseDir, "MovizNow")
+                if (!targetDir.exists()) targetDir.mkdirs()
+                val dest = File(targetDir, displayName)
+                if (!dest.exists() || dest.length() != sourceFile.length()) {
+                    FileInputStream(sourceFile).use { input ->
+                        java.io.FileOutputStream(dest).use { out ->
+                            input.copyTo(out, BUFFER_SIZE)
+                        }
+                    }
+                }
+                scanMediaFileForGallery(dest.absolutePath, mimeType)
+                Uri.fromFile(dest)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        return try {
+            if (!isImageFile) {
+                findExistingPublicDownloadUri(displayName, sourceFile.length())?.let { return it }
+            }
+            val resolver = context.contentResolver
             val collectionUri: Uri
             val values = ContentValues()
             if (isImageFile) {
@@ -2199,6 +2317,20 @@ class InAppDownloadManager private constructor(private val context: Context) {
                 )
             }
             resolver.update(uri, doneValues, null, null)
+            val physicalPath = runCatching {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: File(
+                File(
+                    Environment.getExternalStoragePublicDirectory(
+                        if (isImageFile) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
+                    ),
+                    "MovizNow"
+                ),
+                displayName
+            ).absolutePath
+            scanMediaFileForGallery(physicalPath, mimeType)
             uri
         } catch (_: Exception) {
             null

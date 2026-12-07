@@ -425,9 +425,12 @@ object ZipPackManager {
         zipFile: File,
         taskId: String,
         entry: ZipVideoEntry,
+        seriesTitle: String = "",
+        qualityLabel: String = "",
         onProgress: (bytesCopied: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
         val extractedDir = getExtractedDir(context, taskId)
+        val effectiveSeriesTitle = seriesTitle.ifBlank { zipFile.nameWithoutExtension }
         val existing = findExistingExtractedFile(
             extractedDir = extractedDir,
             entryName = entry.entryName,
@@ -435,8 +438,17 @@ object ZipPackManager {
             expectedSize = entry.uncompressedSize
         )
         if (existing != null) {
-            // Also ensure matching subtitle is extracted if present inside the zip
+            // Also ensure matching subtitle and public Downloads/Gallery export exist
             extractMatchingSubtitleIfNeeded(zipFile, entry, existing)
+            runCatching {
+                InAppDownloadManager.getInstance(context).exportExtractedEpisodeToPublicDownloads(
+                    sourceFile = existing,
+                    seriesTitle = effectiveSeriesTitle,
+                    seasonEpisodeTag = entry.seasonEpisodeTag,
+                    qualityLabel = qualityLabel,
+                    originalEntryFileName = entry.fileName
+                )
+            }
             onProgress(existing.length(), existing.length())
             return@withContext existing
         }
@@ -481,6 +493,15 @@ object ZipPackManager {
                     throw IllegalStateException("Failed to save extracted episode file")
                 }
                 extractMatchingSubtitleIfNeeded(zipFile, entry, targetFile)
+                runCatching {
+                    InAppDownloadManager.getInstance(context).exportExtractedEpisodeToPublicDownloads(
+                        sourceFile = targetFile,
+                        seriesTitle = effectiveSeriesTitle,
+                        seasonEpisodeTag = entry.seasonEpisodeTag,
+                        qualityLabel = qualityLabel,
+                        originalEntryFileName = entry.fileName
+                    )
+                }
                 targetFile
             } catch (e: Exception) {
                 runCatching { if (tempFile.exists()) tempFile.delete() }

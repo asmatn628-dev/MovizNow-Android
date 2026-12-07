@@ -46,6 +46,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ZipViewerModal(
     task: DownloadTaskItem,
@@ -149,6 +150,8 @@ fun ZipViewerModal(
                     zipFile = zipFile,
                     taskId = task.id,
                     entry = entry,
+                    seriesTitle = packTitle,
+                    qualityLabel = task.subtitle,
                     onProgress = { copied, total ->
                         extractProgressBytes = copied
                         extractTotalBytes = total
@@ -199,6 +202,8 @@ fun ZipViewerModal(
                         zipFile = zipFile,
                         taskId = task.id,
                         entry = entry,
+                        seriesTitle = packTitle,
+                        qualityLabel = task.subtitle,
                         onProgress = { copied, total ->
                             extractProgressBytes = copied
                             extractTotalBytes = total
@@ -315,7 +320,7 @@ fun ZipViewerModal(
                             animateAndDismiss()
                         },
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(30.dp)
                             .tvFocusTarget(
                                 label = "Close Zip Viewer",
                                 category = "ZIP",
@@ -328,7 +333,7 @@ fun ZipViewerModal(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
                             tint = colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -469,48 +474,68 @@ fun ZipViewerModal(
                         }
                     }
 
-                    // Search + Quick Actions Bar
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (currentResult.videoEntries.size > 6) {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search episode…", fontSize = 12.sp) },
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
-                                        }
+                    // Search Bar (full width on its own row so placeholder never wraps)
+                    if (currentResult.videoEntries.size > 6) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    text = "Search episodes…",
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            singleLine = true,
+                            maxLines = 1,
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(17.dp))
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
                                     }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
-                        if (isBatchExtracting) {
-                            OutlinedButton(
-                                onClick = { extractJob?.cancel() },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("Cancel", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            val unextractedCount = flatVisibleEntries.count { it.extractedFile == null || !it.extractedFile.exists() }
-                            if (unextractedCount > 0) {
+                    // Quick Actions Bar
+                    val unextractedCount = flatVisibleEntries.count { it.extractedFile == null || !it.extractedFile.exists() }
+                    val showClearCache = extractedCacheBytes > 0L && !isBatchExtracting && activeExtractEntryName == null
+                    if (isBatchExtracting || unextractedCount > 0 || showClearCache) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isBatchExtracting) {
+                                OutlinedButton(
+                                    onClick = { extractJob?.cancel() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Cancel",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            } else if (unextractedCount > 0) {
                                 OutlinedButton(
                                     onClick = { startExtractAll(flatVisibleEntries) },
                                     shape = RoundedCornerShape(10.dp),
@@ -527,31 +552,32 @@ fun ZipViewerModal(
                                         text = if (selectedSeasonNumber != null) "Unzip Season ($unextractedCount)" else "Unzip All ($unextractedCount)",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
-                        }
 
-                        if (extractedCacheBytes > 0L && !isBatchExtracting && activeExtractEntryName == null) {
-                            IconButton(
-                                onClick = {
-                                    ZipPackManager.deleteExtractedForTask(context, task.id)
-                                    extractedCacheBytes = 0L
-                                    inspectRevision++
-                                    Toast.makeText(context, "Cleared extracted episode cache (ZIP preserved)", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CleaningServices,
-                                    contentDescription = "Clear Extracted Cache",
-                                    tint = Color(0xFFF59E0B),
-                                    modifier = Modifier.size(17.dp)
-                                )
+                            if (showClearCache) {
+                                IconButton(
+                                    onClick = {
+                                        ZipPackManager.deleteExtractedForTask(context, task.id)
+                                        extractedCacheBytes = 0L
+                                        inspectRevision++
+                                        Toast.makeText(context, "Cleared extracted episode cache (ZIP preserved)", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CleaningServices,
+                                        contentDescription = "Clear Extracted Cache",
+                                        tint = Color(0xFFF59E0B),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -694,13 +720,15 @@ fun ZipViewerModal(
                                                     text = entry.seasonEpisodeTag,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Black,
-                                                    color = if (savedProg != null || isExtracted) emeraldAccent else colorScheme.onSurface
+                                                    color = if (savedProg != null || isExtracted) emeraldAccent else colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
 
                                             Column(
                                                 modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Text(
                                                     text = entry.displayTitle,
@@ -710,16 +738,18 @@ fun ZipViewerModal(
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                Row(
+                                                FlowRow(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
                                                     if (entry.uncompressedSize > 0L) {
                                                         Text(
                                                             text = InAppDownloadManager.formatBytes(entry.uncompressedSize),
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.Medium,
-                                                            color = colorScheme.onSurfaceVariant
+                                                            color = colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            softWrap = false
                                                         )
                                                     }
                                                     Surface(
@@ -731,6 +761,8 @@ fun ZipViewerModal(
                                                             fontSize = 9.5.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             color = colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            softWrap = false,
                                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                         )
                                                     }
@@ -744,6 +776,8 @@ fun ZipViewerModal(
                                                                 fontSize = 9.5.sp,
                                                                 fontWeight = FontWeight.Black,
                                                                 color = Color(0xFF38BDF8),
+                                                                maxLines = 1,
+                                                                softWrap = false,
                                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                             )
                                                         }
@@ -758,6 +792,24 @@ fun ZipViewerModal(
                                                                 fontSize = 9.5.sp,
                                                                 fontWeight = FontWeight.Black,
                                                                 color = emeraldAccent,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    if (savedProg != null) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(4.dp),
+                                                            color = emeraldAccent.copy(alpha = 0.16f)
+                                                        ) {
+                                                            Text(
+                                                                text = "Resume ${PlaybackProgressStore.formatDurationMs(savedProg.positionMs)}",
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.Black,
+                                                                color = emeraldAccent,
+                                                                maxLines = 1,
+                                                                softWrap = false,
                                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                             )
                                                         }
@@ -765,77 +817,39 @@ fun ZipViewerModal(
                                                 }
                                             }
 
-                                            // Play & External Actions
+                                            // External Player / Cancel Unzip Action (click anywhere else on card to play)
                                             if (isExtractingThis) {
                                                 IconButton(
                                                     onClick = { extractJob?.cancel() },
                                                     modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
                                                         .background(Color(0xFFEF4444).copy(alpha = 0.16f))
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Close,
                                                         contentDescription = "Cancel Unzip",
                                                         tint = Color(0xFFEF4444),
-                                                        modifier = Modifier.size(16.dp)
+                                                        modifier = Modifier.size(15.dp)
                                                     )
                                                 }
                                             } else {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                IconButton(
+                                                    onClick = {
+                                                        launchEntryAction(entry, openExternally = true) {}
+                                                    },
+                                                    enabled = activeExtractEntryName == null,
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colorScheme.surface)
                                                 ) {
-                                                    IconButton(
-                                                        onClick = {
-                                                            launchEntryAction(entry, openExternally = true) {}
-                                                        },
-                                                        enabled = activeExtractEntryName == null,
-                                                        modifier = Modifier
-                                                            .size(34.dp)
-                                                            .clip(RoundedCornerShape(9.dp))
-                                                            .background(colorScheme.surface)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.OpenInNew,
-                                                            contentDescription = "Open in External Player",
-                                                            tint = colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-
-                                                    Button(
-                                                        onClick = {
-                                                            launchEntryAction(entry, openExternally = false) {
-                                                                animateAndDismiss()
-                                                            }
-                                                        },
-                                                        enabled = activeExtractEntryName == null,
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = emeraldAccent,
-                                                            contentColor = Color.White
-                                                        ),
-                                                        shape = RoundedCornerShape(9.dp),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                        modifier = Modifier.height(34.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.PlayArrow,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(3.dp))
-                                                        Text(
-                                                            text = if (savedProg != null) {
-                                                                PlaybackProgressStore.formatDurationMs(savedProg.positionMs)
-                                                            } else {
-                                                                "Play"
-                                                            },
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.Black,
-                                                            maxLines = 1
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Default.OpenInNew,
+                                                        contentDescription = "Open in External Player",
+                                                        tint = colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
                                                 }
                                             }
                                         }
