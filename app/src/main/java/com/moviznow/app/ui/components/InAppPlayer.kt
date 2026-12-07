@@ -115,9 +115,11 @@ import com.moviznow.app.data.model.EpisodeItem
 import com.moviznow.app.data.model.InAppPlaybackSession
 import com.moviznow.app.data.model.PlayerQualityOption
 import com.moviznow.app.data.model.SeasonItem
+import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.player.MovizPlaybackService
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
+import com.moviznow.app.data.util.ZipPackManager
 import com.moviznow.app.ui.components.player.PLAYER_SPEED_OPTIONS
 import com.moviznow.app.ui.components.player.PlayerControlsOverlay
 import com.moviznow.app.ui.components.player.PlayerHudType
@@ -128,6 +130,7 @@ import com.moviznow.app.ui.components.player.extractAudioTrackOptions
 import com.moviznow.app.ui.components.player.extractSubtitleTrackOptions
 import com.moviznow.app.ui.components.player.extractVideoTrackOptions
 import com.moviznow.app.ui.theme.Emerald500
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -734,6 +737,118 @@ private fun InAppPlayerContent(
         isAutoNext: Boolean
     ) {
         val contentItem = session?.content ?: return
+        val zipFilePath = session.zipFilePath.trim()
+        if (zipFilePath.isNotBlank()) {
+            val encodedEntryName = targetEpisode.links
+                .firstOrNull { it.url.startsWith("zipentry://") }
+                ?.url
+                ?.removePrefix("zipentry://")
+                ?.let { Uri.decode(it) }
+            val matchedZipEntry = session.zipEntries.firstOrNull {
+                encodedEntryName != null && it.entryName == encodedEntryName
+            } ?: session.zipEntries.firstOrNull {
+                it.seasonNumber == targetSeason.seasonNumber && it.episodeNumber == targetEpisode.episodeNumber
+            }
+            if (matchedZipEntry == null) {
+                showShortcutFeedback("Episode not found inside ZIP")
+                return
+            }
+
+            if (!isAutoNext) {
+                val prevPos = (activePlayer?.currentPosition ?: currentPositionMs).coerceAtLeast(currentPositionMs).coerceAtLeast(0L)
+                val prevDur = (activePlayer?.duration ?: durationMs).coerceAtLeast(durationMs).coerceAtLeast(0L)
+                if (prevPos > 0L) {
+                    PlaybackProgressStore.saveProgress(context, currentContentKey, prevPos, prevDur)
+                }
+            }
+
+            val cleanQuality = session.zipQualityLabel
+                .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .trim('-', '[', ']', '(', ')')
+            val resolvedQuality = ContentFormatters.resolvePlaybackQuality(cleanQuality, contentItem.quality)
+                .ifBlank { cleanQuality.ifBlank { matchedZipEntry.extension } }
+            val newTitle = ContentFormatters.formatSeriesEpisodePlaybackTitle(
+                seriesTitle = contentItem.title,
+                seasonNumber = targetSeason.seasonNumber,
+                episodeNumber = targetEpisode.episodeNumber,
+                episodeTitle = targetEpisode.title,
+                quality = resolvedQuality
+            )
+            val newContentKey = PlaybackProgressStore.episodeKey(
+                contentItem.id,
+                targetSeason.seasonNumber,
+                targetEpisode.episodeNumber
+            )
+            if (!contentItem.id.startsWith("zippack_")) {
+                PlaybackProgressStore.saveLastSeriesEpisode(
+                    context = context,
+                    contentId = contentItem.id,
+                    seasonNumber = targetSeason.seasonNumber,
+                    episodeNumber = targetEpisode.episodeNumber
+                )
+            }
+
+            scope.launch {
+                isSwitchingEpisode = true
+                activePopup = PlayerPopupMode.NONE
+                try {
+                    val outFile = ZipPackManager.extractVideoEntry(
+                        context = context,
+                        zipFile = File(zipFilePath),
+                        taskId = session.zipTaskId,
+                        entry = matchedZipEntry,
+                        seriesTitle = session.zipSeriesTitle.ifBlank { contentItem.title },
+                        qualityLabel = session.zipQualityLabel
+                    )
+                    val fileUri = Uri.fromFile(outFile).toString()
+                    val savedEpProg = if (isAutoNext) {
+                        null
+                    } else {
+                        PlaybackProgressStore.getProgress(context, newContentKey)
+                    }
+                    val resumeMs = savedEpProg?.positionMs ?: 0L
+                    pendingSeekMs = resumeMs
+                    seekVerifyTargetMs = -1L
+                    failedServerUrls = emptySet()
+                    autoSwitchRecoveryActive = false
+                    resumedBannerMs = if (!isAutoNext && resumeMs > 3_000L) resumeMs else null
+                    currentPositionMs = 0L
+                    durationMs = savedEpProg?.durationMs ?: 0L
+                    bufferedPositionMs = 0L
+                    isSubtitlesManuallyOff = false
+                    errorMessage = null
+
+                    currentContentKey = newContentKey
+                    currentSeasonNumber = targetSeason.seasonNumber
+                    currentEpisode = targetEpisode
+                    currentTitle = newTitle
+                    currentQualityBadge = resolvedQuality
+                    currentSelectedLinkId = targetEpisode.links.firstOrNull()?.id.orEmpty()
+                    currentCandidates = emptyList()
+                    qualityOptionsState = listOf(
+                        PlayerQualityOption(
+                            id = currentSelectedLinkId.ifBlank { "zip_local" },
+                            label = resolvedQuality,
+                            qualityName = resolvedQuality,
+                            sizeText = InAppDownloadManager.formatBytes(matchedZipEntry.uncompressedSize),
+                            rawUrl = fileUri,
+                            resolvedUrl = fileUri
+                        )
+                    )
+                    currentUrl = fileUri
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    errorMessage = "Unable to unzip episode: ${e.localizedMessage ?: "Unknown error"}"
+                } finally {
+                    isSwitchingEpisode = false
+                }
+            }
+            return
+        }
+
         val validEpLinks = targetEpisode.links
             .filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
         if (validEpLinks.isEmpty()) return

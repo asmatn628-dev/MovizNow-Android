@@ -51,7 +51,15 @@ import java.io.File
 fun ZipViewerModal(
     task: DownloadTaskItem,
     onDismiss: () -> Unit,
-    onPlayEpisode: (filePath: String, title: String, contentKey: String, posterUrl: String) -> Unit
+    onPlayEpisode: (filePath: String, title: String, contentKey: String, posterUrl: String) -> Unit,
+    onPlayZipEpisode: ((
+        task: DownloadTaskItem,
+        entry: ZipVideoEntry,
+        allEntries: List<ZipVideoEntry>,
+        extractedFile: File,
+        episodeTitle: String,
+        contentKey: String
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -110,9 +118,10 @@ fun ZipViewerModal(
     }
 
     fun resolveEpisodeContentKey(entry: ZipVideoEntry): String {
-        if (task.contentId.isNotBlank() && entry.episodeNumber != null) {
+        val effContentId = task.contentId.trim().ifBlank { "zippack_${task.id}" }
+        if (entry.episodeNumber != null) {
             return PlaybackProgressStore.episodeKey(
-                contentId = task.contentId,
+                contentId = effContentId,
                 seasonNumber = entry.seasonNumber,
                 episodeNumber = entry.episodeNumber
             )
@@ -167,7 +176,18 @@ fun ZipViewerModal(
                     val key = resolveEpisodeContentKey(entry)
                     val playTitle = buildPlaybackTitleForEntry(entry)
                     dismissAfterLaunch()
-                    onPlayEpisode(outFile.absolutePath, playTitle, key, task.posterUrl)
+                    if (onPlayZipEpisode != null) {
+                        onPlayZipEpisode(
+                            task,
+                            entry,
+                            inspectResult?.videoEntries.orEmpty(),
+                            outFile,
+                            playTitle,
+                            key
+                        )
+                    } else {
+                        onPlayEpisode(outFile.absolutePath, playTitle, key, task.posterUrl)
+                    }
                 }
             } catch (_: CancellationException) {
                 activeExtractEntryName = null
@@ -314,13 +334,9 @@ fun ZipViewerModal(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            extractJob?.cancel()
-                            animateAndDismiss()
-                        },
+                    Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .tvFocusTarget(
                                 label = "Close Zip Viewer",
                                 category = "ZIP",
@@ -328,12 +344,17 @@ fun ZipViewerModal(
                             )
                             .clip(CircleShape)
                             .background(colorScheme.surfaceVariant)
+                            .clickable {
+                                extractJob?.cancel()
+                                animateAndDismiss()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
                             tint = colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -495,13 +516,14 @@ fun ZipViewerModal(
                             },
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { searchQuery = "" },
+                                    Box(
                                         modifier = Modifier
-                                            .size(26.dp)
+                                            .size(24.dp)
                                             .clip(CircleShape)
+                                            .clickable { searchQuery = "" },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(13.dp))
                                     }
                                 }
                             },
@@ -559,23 +581,24 @@ fun ZipViewerModal(
                             }
 
                             if (showClearCache) {
-                                IconButton(
-                                    onClick = {
-                                        ZipPackManager.deleteExtractedForTask(context, task.id)
-                                        extractedCacheBytes = 0L
-                                        inspectRevision++
-                                        Toast.makeText(context, "Cleared extracted episode cache (ZIP preserved)", Toast.LENGTH_SHORT).show()
-                                    },
+                                Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(28.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                                        .clickable {
+                                            ZipPackManager.deleteExtractedForTask(context, task.id)
+                                            extractedCacheBytes = 0L
+                                            inspectRevision++
+                                            Toast.makeText(context, "Cleared extracted episode cache (ZIP preserved)", Toast.LENGTH_SHORT).show()
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.CleaningServices,
                                         contentDescription = "Clear Extracted Cache",
                                         tint = Color(0xFFF59E0B),
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -684,7 +707,7 @@ fun ZipViewerModal(
                                         )
                                         .clickable(enabled = activeExtractEntryName == null) {
                                             launchEntryAction(entry, openExternally = false) {
-                                                animateAndDismiss()
+                                                onDismiss()
                                             }
                                         }
                                 ) {
@@ -819,36 +842,37 @@ fun ZipViewerModal(
 
                                             // External Player / Cancel Unzip Action (click anywhere else on card to play)
                                             if (isExtractingThis) {
-                                                IconButton(
-                                                    onClick = { extractJob?.cancel() },
+                                                Box(
                                                     modifier = Modifier
-                                                        .size(30.dp)
+                                                        .size(26.dp)
                                                         .clip(CircleShape)
                                                         .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                                                        .clickable { extractJob?.cancel() },
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Close,
                                                         contentDescription = "Cancel Unzip",
                                                         tint = Color(0xFFEF4444),
-                                                        modifier = Modifier.size(15.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                 }
                                             } else {
-                                                IconButton(
-                                                    onClick = {
-                                                        launchEntryAction(entry, openExternally = true) {}
-                                                    },
-                                                    enabled = activeExtractEntryName == null,
+                                                Box(
                                                     modifier = Modifier
-                                                        .size(30.dp)
+                                                        .size(26.dp)
                                                         .clip(CircleShape)
                                                         .background(colorScheme.surface)
+                                                        .clickable(enabled = activeExtractEntryName == null) {
+                                                            launchEntryAction(entry, openExternally = true) {}
+                                                        },
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.OpenInNew,
                                                         contentDescription = "Open in External Player",
                                                         tint = colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(15.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                 }
                                             }

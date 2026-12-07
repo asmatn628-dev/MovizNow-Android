@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -114,6 +115,10 @@ fun PlayerControlsOverlay(
     onStartOver: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val context = LocalContext.current
+    var showRemainingTime by remember {
+        mutableStateOf(PlaybackProgressStore.getPlayerShowRemainingTime(context))
+    }
     val isSlidingGesture = hudType == PlayerHudType.BRIGHTNESS || hudType == PlayerHudType.VOLUME
     val showActionControls = visible && !isLocked && !isHolding2x && !isSlidingGesture
 
@@ -727,7 +732,6 @@ fun PlayerControlsOverlay(
                 ) {
                     var isScrubbing by remember { mutableStateOf(false) }
                     var scrubFraction by remember { mutableFloatStateOf(0f) }
-                    var showRemainingTime by remember { mutableStateOf(false) }
 
                     val safeDuration = durationMs.coerceAtLeast(1L)
                     val displayPosMs = if (isScrubbing) {
@@ -791,7 +795,11 @@ fun PlayerControlsOverlay(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { showRemainingTime = !showRemainingTime }
+                                    .clickable {
+                                        val next = !showRemainingTime
+                                        showRemainingTime = next
+                                        PlaybackProgressStore.setPlayerShowRemainingTime(context, next)
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

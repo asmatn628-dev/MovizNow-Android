@@ -1,6 +1,7 @@
 package com.moviznow.app.data.model
 
 import androidx.compose.runtime.Immutable
+import com.moviznow.app.data.util.ZipVideoEntry
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -304,7 +305,12 @@ data class InAppPlaybackSession(
     val qualityOptions: List<PlayerQualityOption> = emptyList(),
     val candidates: List<CandidateLink> = emptyList(),
     val accessibleSeasonNumbers: Set<Int>? = null,
-    val isFullSeasonMkv: Boolean = false
+    val isFullSeasonMkv: Boolean = false,
+    val zipTaskId: String = "",
+    val zipFilePath: String = "",
+    val zipQualityLabel: String = "",
+    val zipSeriesTitle: String = "",
+    val zipEntries: List<ZipVideoEntry> = emptyList()
 )
 
 data class CatalogSyncResult(

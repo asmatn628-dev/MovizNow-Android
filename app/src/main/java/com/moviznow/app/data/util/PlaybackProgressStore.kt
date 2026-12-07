@@ -175,6 +175,19 @@ object PlaybackProgressStore {
 
     private const val QUALITY_PREFIX = "qual_"
     private const val EPISODE_PREFIX = "last_ep_"
+    private const val KEY_PLAYER_SHOW_REMAINING_TIME = "player_show_remaining_time"
+
+    fun getPlayerShowRemainingTime(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PLAYER_SHOW_REMAINING_TIME, false)
+    }
+
+    fun setPlayerShowRemainingTime(context: Context, showRemainingTime: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PLAYER_SHOW_REMAINING_TIME, showRemainingTime)
+            .apply()
+    }
 
     fun savePreferredQuality(
         context: Context,

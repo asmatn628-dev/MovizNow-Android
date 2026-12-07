@@ -506,6 +506,7 @@ class MainActivity : AppCompatActivity() {
                 var activePlaybackSession by remember { mutableStateOf<com.moviznow.app.data.model.InAppPlaybackSession?>(null) }
                 var showPlaybackOptions by remember { mutableStateOf(false) }
                 var showInAppPlayer by remember { mutableStateOf(false) }
+                var pendingReopenZipTaskId by remember { mutableStateOf<String?>(null) }
                 var playerFuUrl by remember { mutableStateOf<String?>(null) }
                 var playerFuTitle by remember { mutableStateOf("") }
                 var showPlayerFu by remember { mutableStateOf(false) }
@@ -950,6 +951,7 @@ class MainActivity : AppCompatActivity() {
                             qualityOptions = qualityOptions
                         )
                         showPlaybackOptions = false
+                        pendingReopenZipTaskId = null
                         showInAppPlayer = true
                         return
                     }
@@ -1449,8 +1451,11 @@ class MainActivity : AppCompatActivity() {
                                 "downloads" -> {
                                     DownloadsScreen(
                                         downloadManager = downloadManager,
+                                        reopenZipTaskId = if (!showInAppPlayer) pendingReopenZipTaskId else null,
+                                        onConsumedReopenZipTask = { pendingReopenZipTaskId = null },
                                         onPlayDownloadedFile = { filePath, fileTitle, resolvedContentKey, posterUrl ->
                                             val fileUri = android.net.Uri.fromFile(java.io.File(filePath)).toString()
+                                            pendingReopenZipTaskId = null
                                             activeStreamCandidates = emptyList()
                                             activeStreamUrl = fileUri
                                             activeStreamTitle = fileTitle
@@ -1459,6 +1464,178 @@ class MainActivity : AppCompatActivity() {
                                                 title = fileTitle,
                                                 streamUrl = fileUri,
                                                 posterUrl = posterUrl
+                                            )
+                                            showInAppPlayer = true
+                                        },
+                                        onPlayZipEpisode = { zipTask, selectedEntry, allEntries, extractedFile, fallbackEpisodeTitle, fallbackContentKey ->
+                                            val cleanSeriesFallback = ContentFormatters.formatInAppDownloadTitle(
+                                                zipTask.title,
+                                                zipTask.subtitle
+                                            )
+                                            val normalizedSeriesLookup = cleanSeriesFallback
+                                                .replace(Regex("""(?i)\b(?:zip\s*pack|zip|complete)\b"""), " ")
+                                                .replace(Regex("""(?i)\s*(?:-|•)?\s*(?:season\s*\d{1,2}|s\d{1,2})$"""), "")
+                                                .replace(Regex("""\s+"""), " ")
+                                                .trim()
+                                            val catalogItem = zipTask.contentId.takeIf { it.isNotBlank() }?.let {
+                                                catalogRepo.getContent(it)
+                                            } ?: allContent.firstOrNull { item ->
+                                                item.type.equals("series", ignoreCase = true) &&
+                                                    item.title.trim().equals(normalizedSeriesLookup, ignoreCase = true)
+                                            }
+                                            val cleanSubQuality = zipTask.subtitle
+                                                .replace(Regex("""(?i)\b(?:zip|pack|rar)\b"""), " ")
+                                                .replace(Regex("""\s+"""), " ")
+                                                .trim()
+                                                .trim('-', '[', ']', '(', ')')
+                                            val resolvedQuality = ContentFormatters.resolvePlaybackQuality(
+                                                cleanSubQuality,
+                                                catalogItem?.quality.orEmpty()
+                                            ).ifBlank {
+                                                cleanSubQuality.ifBlank { selectedEntry.extension }
+                                            }
+
+                                            val sourceEntries = allEntries.ifEmpty { listOf(selectedEntry) }
+                                            val effectiveContentId = zipTask.contentId.trim().ifBlank { "zippack_${zipTask.id}" }
+                                            var selectedSeasonObj: com.moviznow.app.data.model.SeasonItem? = null
+                                            var selectedEpisodeObj: com.moviznow.app.data.model.EpisodeItem? = null
+
+                                            val builtSeasons = sourceEntries
+                                                .groupBy { it.seasonNumber }
+                                                .toSortedMap()
+                                                .map { (seasonNum, seasonEntries) ->
+                                                    val catalogSeason = catalogItem?.seasons?.firstOrNull {
+                                                        it.seasonNumber == seasonNum
+                                                    }
+                                                    var nextFallbackEp = (seasonEntries.mapNotNull { it.episodeNumber }.maxOrNull() ?: 0) + 1
+                                                    val builtEps = seasonEntries.map { zipEntry ->
+                                                        val epNum = zipEntry.episodeNumber ?: (nextFallbackEp++)
+                                                        val catalogEp = catalogSeason?.episodes?.firstOrNull {
+                                                            it.episodeNumber == epNum
+                                                        }
+                                                        val epTitle = catalogEp?.title?.takeIf {
+                                                            it.isNotBlank() && !ContentFormatters.isGenericEpisodeTitle(it)
+                                                        } ?: zipEntry.displayTitle
+                                                        val epLink = com.moviznow.app.data.model.StreamLink(
+                                                            id = "zip_${zipEntry.entryName.hashCode().toUInt().toString(16)}",
+                                                            name = resolvedQuality.ifBlank { zipEntry.extension },
+                                                            url = "zipentry://${android.net.Uri.encode(zipEntry.entryName)}",
+                                                            size = com.moviznow.app.data.download.InAppDownloadManager.formatBytes(zipEntry.uncompressedSize),
+                                                            unit = ""
+                                                        )
+                                                        val builtEp = com.moviznow.app.data.model.EpisodeItem(
+                                                            episodeNumber = epNum,
+                                                            title = epTitle,
+                                                            description = catalogEp?.description.orEmpty(),
+                                                            duration = catalogEp?.duration.orEmpty(),
+                                                            airDate = catalogEp?.airDate.orEmpty(),
+                                                            isUpcoming = false,
+                                                            links = listOf(epLink),
+                                                            id = catalogEp?.id ?: "zip_ep_${seasonNum}_$epNum"
+                                                        )
+                                                        if (zipEntry.entryName == selectedEntry.entryName) {
+                                                            selectedEpisodeObj = builtEp
+                                                        }
+                                                        builtEp
+                                                    }.sortedBy { it.episodeNumber }
+
+                                                    val seasonObj = com.moviznow.app.data.model.SeasonItem(
+                                                        seasonNumber = seasonNum,
+                                                        title = catalogSeason?.title?.takeIf { it.isNotBlank() }
+                                                            ?: if (seasonNum <= 0) "Specials / Bonus" else "Season $seasonNum",
+                                                        year = catalogSeason?.year,
+                                                        episodes = builtEps,
+                                                        id = catalogSeason?.id ?: "s_$seasonNum"
+                                                    )
+                                                    if (seasonNum == selectedEntry.seasonNumber) {
+                                                        selectedSeasonObj = seasonObj
+                                                    }
+                                                    seasonObj
+                                                }
+
+                                            val seriesDisplayTitle = catalogItem?.title?.takeIf { it.isNotBlank() }
+                                                ?: normalizedSeriesLookup.ifBlank { cleanSeriesFallback }
+                                            val resolvedPoster = catalogItem?.posterUrl?.takeIf { it.isNotBlank() }
+                                                ?: zipTask.posterUrl
+                                            val mergedSeriesContent = (catalogItem ?: com.moviznow.app.data.model.ContentItem(
+                                                id = effectiveContentId,
+                                                title = seriesDisplayTitle,
+                                                type = "series",
+                                                quality = resolvedQuality,
+                                                posterUrl = resolvedPoster
+                                            )).copy(
+                                                id = effectiveContentId,
+                                                title = seriesDisplayTitle,
+                                                type = "series",
+                                                posterUrl = resolvedPoster,
+                                                seasons = builtSeasons
+                                            )
+
+                                            val finalEpisode = selectedEpisodeObj
+                                                ?: builtSeasons.firstOrNull()?.episodes?.firstOrNull()
+                                            val finalSeasonNum = selectedSeasonObj?.seasonNumber ?: selectedEntry.seasonNumber
+                                            val finalEpisodeNum = finalEpisode?.episodeNumber ?: (selectedEntry.episodeNumber ?: 1)
+                                            val resolvedKey = if (selectedEntry.episodeNumber != null || zipTask.contentId.isNotBlank()) {
+                                                com.moviznow.app.data.util.PlaybackProgressStore.episodeKey(
+                                                    contentId = effectiveContentId,
+                                                    seasonNumber = finalSeasonNum,
+                                                    episodeNumber = finalEpisodeNum
+                                                )
+                                            } else {
+                                                fallbackContentKey
+                                            }
+                                            val formattedEpisodeTitle = if (finalEpisode != null) {
+                                                ContentFormatters.formatSeriesEpisodePlaybackTitle(
+                                                    seriesTitle = seriesDisplayTitle,
+                                                    seasonNumber = finalSeasonNum,
+                                                    episodeNumber = finalEpisode.episodeNumber,
+                                                    episodeTitle = finalEpisode.title,
+                                                    quality = resolvedQuality
+                                                )
+                                            } else {
+                                                fallbackEpisodeTitle
+                                            }
+                                            if (!effectiveContentId.startsWith("zippack_")) {
+                                                com.moviznow.app.data.util.PlaybackProgressStore.saveLastSeriesEpisode(
+                                                    context = this@MainActivity,
+                                                    contentId = effectiveContentId,
+                                                    seasonNumber = finalSeasonNum,
+                                                    episodeNumber = finalEpisodeNum
+                                                )
+                                            }
+
+                                            val fileUri = android.net.Uri.fromFile(extractedFile).toString()
+                                            val selectedLinkId = finalEpisode?.links?.firstOrNull()?.id ?: "zip_local"
+                                            pendingReopenZipTaskId = zipTask.id
+                                            activeStreamCandidates = emptyList()
+                                            activeStreamUrl = fileUri
+                                            activeStreamTitle = formattedEpisodeTitle
+                                            activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
+                                                contentKey = resolvedKey,
+                                                content = mergedSeriesContent,
+                                                seasonNumber = finalSeasonNum,
+                                                episode = finalEpisode,
+                                                title = formattedEpisodeTitle,
+                                                streamUrl = fileUri,
+                                                posterUrl = resolvedPoster,
+                                                selectedLinkId = selectedLinkId,
+                                                selectedQualityLabel = resolvedQuality,
+                                                qualityOptions = listOf(
+                                                    com.moviznow.app.data.model.PlayerQualityOption(
+                                                        id = selectedLinkId,
+                                                        label = resolvedQuality,
+                                                        qualityName = resolvedQuality,
+                                                        sizeText = com.moviznow.app.data.download.InAppDownloadManager.formatBytes(selectedEntry.uncompressedSize),
+                                                        rawUrl = fileUri,
+                                                        resolvedUrl = fileUri
+                                                    )
+                                                ),
+                                                accessibleSeasonNumbers = builtSeasons.map { it.seasonNumber }.toSet(),
+                                                zipTaskId = zipTask.id,
+                                                zipFilePath = zipTask.filePath,
+                                                zipQualityLabel = zipTask.subtitle,
+                                                zipSeriesTitle = seriesDisplayTitle,
+                                                zipEntries = sourceEntries
                                             )
                                             showInAppPlayer = true
                                         },
@@ -1909,6 +2086,7 @@ class MainActivity : AppCompatActivity() {
                                                 }
                                             },
                                             onPlayInAppDirectly = { chosenUrl, chosenTitle ->
+                                                pendingReopenZipTaskId = null
                                                 activePlaybackSession = null
                                                 activeStreamUrl = chosenUrl
                                                 activeStreamTitle = chosenTitle
@@ -1916,6 +2094,7 @@ class MainActivity : AppCompatActivity() {
                                                 showInAppPlayer = true
                                             },
                                             onPlaySessionInApp = { session ->
+                                                pendingReopenZipTaskId = null
                                                 activePlaybackSession = session
                                                 activeStreamUrl = session.streamUrl
                                                 activeStreamTitle = session.title
@@ -1993,6 +2172,7 @@ class MainActivity : AppCompatActivity() {
                                     .orEmpty(),
                                 onDismiss = { showPlaybackOptions = false },
                                 onPlayInApp = { chosenUrl ->
+                                    pendingReopenZipTaskId = null
                                     activeStreamUrl = chosenUrl
                                     activePlaybackSession = activePlaybackSession?.copy(streamUrl = chosenUrl)
                                     showInAppPlayer = true

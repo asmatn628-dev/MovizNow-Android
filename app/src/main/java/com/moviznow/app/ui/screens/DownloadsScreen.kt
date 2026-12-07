@@ -44,6 +44,7 @@ import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.data.util.ZipPackManager
+import com.moviznow.app.data.util.ZipVideoEntry
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.ZipViewerModal
@@ -57,6 +58,16 @@ import java.io.File
 fun DownloadsScreen(
     downloadManager: InAppDownloadManager,
     onPlayDownloadedFile: (filePath: String, title: String, contentKey: String, posterUrl: String) -> Unit,
+    onPlayZipEpisode: ((
+        task: DownloadTaskItem,
+        entry: ZipVideoEntry,
+        allEntries: List<ZipVideoEntry>,
+        extractedFile: File,
+        episodeTitle: String,
+        contentKey: String
+    ) -> Unit)? = null,
+    reopenZipTaskId: String? = null,
+    onConsumedReopenZipTask: () -> Unit = {},
     onOpenContentDetails: ((String) -> Unit)? = null,
     onExploreClick: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
@@ -72,6 +83,16 @@ fun DownloadsScreen(
     var taskPendingDelete by remember { mutableStateOf<DownloadTaskItem?>(null) }
     var previewImageTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
     var activeZipTask by remember { mutableStateOf<DownloadTaskItem?>(null) }
+
+    LaunchedEffect(reopenZipTaskId, tasks) {
+        if (!reopenZipTaskId.isNullOrBlank()) {
+            val match = tasks.firstOrNull { it.id == reopenZipTaskId }
+            if (match != null && File(match.filePath).exists()) {
+                activeZipTask = match
+            }
+            onConsumedReopenZipTask()
+        }
+    }
 
     val videoTasksCount = remember(tasks) { tasks.count { !it.isImage } }
     val zipTasksCount = remember(tasks) {
@@ -148,8 +169,8 @@ fun DownloadsScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(13.dp))
+                                    .size(36.dp)
+                                    .clip(CircleShape)
                                     .background(
                                         Brush.linearGradient(
                                             listOf(Emerald500, Color(0xFF06B6D4))
@@ -161,7 +182,7 @@ fun DownloadsScreen(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = "Downloads",
                                     tint = Color.Black,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
 
@@ -210,10 +231,9 @@ fun DownloadsScreen(
                         }
 
                         // Speed & Threads Settings Button
-                        IconButton(
-                            onClick = { showSettingsSheet = true },
+                        Box(
                             modifier = Modifier
-                                .size(31.dp)
+                                .size(28.dp)
                                 .testTag("download_settings_button")
                                 .tvFocusTarget(
                                     label = "Download Speed & Threads Settings",
@@ -223,12 +243,14 @@ fun DownloadsScreen(
                                 )
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surface)
+                                .clickable { showSettingsSheet = true },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Download Settings",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -622,7 +644,8 @@ fun DownloadsScreen(
         ZipViewerModal(
             task = currentZipTask,
             onDismiss = { activeZipTask = null },
-            onPlayEpisode = onPlayDownloadedFile
+            onPlayEpisode = onPlayDownloadedFile,
+            onPlayZipEpisode = onPlayZipEpisode
         )
     }
 
@@ -677,46 +700,49 @@ fun DownloadsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { shareDownloadedFile(context, activePreviewTask) },
+                        Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF27272A), CircleShape)
+                                .clickable { shareDownloadedFile(context, activePreviewTask) },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share Image",
                                 tint = Emerald500,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
-                        IconButton(
-                            onClick = { openDownloadedFileExternally(context, activePreviewTask) },
+                        Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF27272A), CircleShape)
+                                .clickable { openDownloadedFileExternally(context, activePreviewTask) },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.OpenInNew,
                                 contentDescription = "Open With",
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
-                        IconButton(
-                            onClick = animateAndDismiss,
+                        Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF27272A), CircleShape)
+                                .clickable { animateAndDismiss() },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close Image Preview",
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -773,19 +799,20 @@ fun DownloadsScreen(
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        IconButton(
-                            onClick = { taskPendingDelete = null },
+                        Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(26.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .testTag("close_remove_download_dialog")
+                                .clickable { taskPendingDelete = null },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -889,17 +916,18 @@ fun DownloadsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        IconButton(
-                            onClick = { showSettingsSheet = false },
+                        Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(26.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { showSettingsSheet = false },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -1314,11 +1342,10 @@ private fun DownloadTaskCard(
                         }
 
                         // Share Downloaded File Button (Top-Right Corner)
-                        IconButton(
-                            onClick = onShareFile,
+                        Box(
                             modifier = Modifier
                                 .padding(start = 8.dp)
-                                .size(28.dp)
+                                .size(24.dp)
                                 .testTag("share_download_${task.id}")
                                 .tvFocusTarget(
                                     label = "Share ${task.fileName.ifBlank { task.title }}",
@@ -1327,12 +1354,14 @@ private fun DownloadTaskCard(
                                 )
                                 .clip(CircleShape)
                                 .background(Emerald500.copy(alpha = 0.14f))
+                                .clickable(onClick = onShareFile),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share File",
                                 tint = Emerald500,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(12.5.dp)
                             )
                         }
                     }
@@ -1613,10 +1642,9 @@ private fun DownloadTaskCard(
                 }
 
                 // Delete / Cancel Button
-                IconButton(
-                    onClick = onDelete,
+                Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(26.dp)
                         .testTag("delete_download_${task.id}")
                         .tvFocusTarget(
                             label = "Delete ${task.title}",
@@ -1625,12 +1653,14 @@ private fun DownloadTaskCard(
                         )
                         .clip(CircleShape)
                         .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                        .clickable(onClick = onDelete),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete Download",
                         tint = Color(0xFFEF4444),
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
