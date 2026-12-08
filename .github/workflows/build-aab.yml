@@ -30,6 +30,10 @@ jobs:
   build-release:
     name: Build Universal Mobile & TV (${{ inputs.test_version && 'test-apk' || inputs.build_target || 'both' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ${{ github.workflow }}-${{ inputs.test_version && 'test' || 'prod' }}
+      cancel-in-progress: ${{ inputs.test_version == true }}
 
     steps:
       - name: Checkout Repository
@@ -85,12 +89,20 @@ jobs:
           java-version: '21'
 
       - name: Configure Android SDK Environment
+        id: check_sdk
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          if [ -d "$SDK_ROOT/platforms/android-36" ] && [ -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            echo "installed=true" >> $GITHUB_OUTPUT
+            echo "Android SDK Platform 36 and Build-Tools 36.0.0 already present on runner."
+          else
+            echo "installed=false" >> $GITHUB_OUTPUT
+          fi
 
       - name: Cache Android SDK Platform 36 & Build-Tools 36.0.0
+        if: steps.check_sdk.outputs.installed != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -99,9 +111,10 @@ jobs:
           key: android-sdk-36-bt-36.0.0-${{ runner.os }}
 
       - name: Install Android SDK Platform 36 & Build-Tools 36.0.0 (if missing)
+        if: steps.check_sdk.outputs.installed != 'true'
         run: |
           if [ -d "$ANDROID_SDK_ROOT/platforms/android-36" ] && [ -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ]; then
-            echo "Android SDK Platform 36 and Build-Tools 36.0.0 already present; skipping sdkmanager download."
+            echo "Android SDK Platform 36 and Build-Tools 36.0.0 restored from cache."
             exit 0
           fi
 
@@ -118,15 +131,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-
-      - name: Cache Gradle Build Cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.gradle/caches/build-cache-1
-          key: gradle-build-cache-${{ runner.os }}-${{ steps.config.outputs.effective_target }}-${{ steps.config.outputs.test_version }}-${{ github.run_id }}
-          restore-keys: |
-            gradle-build-cache-${{ runner.os }}-${{ steps.config.outputs.effective_target }}-${{ steps.config.outputs.test_version }}-
-            gradle-build-cache-${{ runner.os }}-
+          gradle-home-cache-cleanup: true
+          add-job-summary: never
+          dependency-graph: disabled
 
       - name: Prepare Debug Keystore for Initial Gradle Build
         run: |
@@ -375,7 +382,7 @@ jobs:
           name: MovizNow-PlayStore-AAB
           path: dist-aab/*
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
 
       - name: Upload Universal Signed Release APK (Mobile + Android TV)
         if: steps.config.outputs.build_apk == 'true' && steps.config.outputs.test_version != 'true'
@@ -384,7 +391,7 @@ jobs:
           name: MovizNow-Release-APK
           path: dist-apk/MovizNow-release-signed.apk
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
 
       - name: Upload Universal Signed Test APK (Fast Test Build)
         if: steps.config.outputs.build_apk == 'true' && steps.config.outputs.test_version == 'true'
@@ -393,7 +400,7 @@ jobs:
           name: MovizNow-Test-APK
           path: dist-apk/MovizNow-release-signed.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 2
 
       - name: Upload Play Keystore & Certificate Backup
         if: steps.config.outputs.test_version != 'true'

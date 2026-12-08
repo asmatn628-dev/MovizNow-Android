@@ -1,0 +1,412 @@
+name: Build Universal Play Store AAB & APK (Mobile + TV)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: 'Artifact type to build (Production mode; forced to APK when test_version is enabled)'
+        required: true
+        type: choice
+        default: 'both'
+        options:
+          - both
+          - apk
+          - aab
+      test_version:
+        description: 'Fast test build: enables R8 minification & resource shrinking, skips PNG crunching & auto version bump to preserve Gradle cache, builds APK only, and skips keystore backup upload'
+        required: false
+        type: boolean
+        default: false
+      version_code_override:
+        description: 'Optional versionCode override (leave empty for auto 10000 + run number in production, or unchanged in test mode)'
+        required: false
+        default: ''
+      version_name_override:
+        description: 'Optional versionName override (leave empty for auto 1.0.<10 + run number> in production, or unchanged in test mode)'
+        required: false
+        default: ''
+
+jobs:
+  build-release:
+    name: Build Universal Mobile & TV (${{ inputs.test_version && 'test-apk' || inputs.build_target || 'both' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ${{ github.workflow }}-${{ inputs.test_version && 'test' || 'prod' }}
+      cancel-in-progress: ${{ inputs.test_version == true }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Build Configuration
+        id: config
+        env:
+          RAW_TARGET: ${{ inputs.build_target || 'both' }}
+          RAW_TEST_VERSION: ${{ inputs.test_version }}
+        run: |
+          TEST_VERSION="false"
+          if [ "$RAW_TEST_VERSION" = "true" ]; then
+            TEST_VERSION="true"
+          fi
+
+          if [ "$TEST_VERSION" = "true" ]; then
+            EFFECTIVE_TARGET="apk"
+          else
+            EFFECTIVE_TARGET="${RAW_TARGET:-both}"
+          fi
+
+          BUILD_AAB="false"
+          BUILD_APK="false"
+          case "$EFFECTIVE_TARGET" in
+            aab)
+              BUILD_AAB="true"
+              ;;
+            apk)
+              BUILD_APK="true"
+              ;;
+            both)
+              BUILD_AAB="true"
+              BUILD_APK="true"
+              ;;
+            *)
+              echo "ERROR: Invalid build_target '$EFFECTIVE_TARGET'. Expected 'apk', 'aab', or 'both'."
+              exit 1
+              ;;
+          esac
+
+          echo "test_version=$TEST_VERSION" >> "$GITHUB_OUTPUT"
+          echo "effective_target=$EFFECTIVE_TARGET" >> "$GITHUB_OUTPUT"
+          echo "build_aab=$BUILD_AAB" >> "$GITHUB_OUTPUT"
+          echo "build_apk=$BUILD_APK" >> "$GITHUB_OUTPUT"
+
+          echo "Mode: test_version=$TEST_VERSION | effective_target=$EFFECTIVE_TARGET | build_aab=$BUILD_AAB | build_apk=$BUILD_APK"
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configure Android SDK Environment
+        id: check_sdk
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          if [ -d "$SDK_ROOT/platforms/android-36" ] && [ -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            echo "installed=true" >> $GITHUB_OUTPUT
+            echo "Android SDK Platform 36 and Build-Tools 36.0.0 already present on runner."
+          else
+            echo "installed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Cache Android SDK Platform 36 & Build-Tools 36.0.0
+        if: steps.check_sdk.outputs.installed != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/platforms/android-36
+            ${{ env.ANDROID_SDK_ROOT }}/build-tools/36.0.0
+          key: android-sdk-36-bt-36.0.0-${{ runner.os }}
+
+      - name: Install Android SDK Platform 36 & Build-Tools 36.0.0 (if missing)
+        if: steps.check_sdk.outputs.installed != 'true'
+        run: |
+          if [ -d "$ANDROID_SDK_ROOT/platforms/android-36" ] && [ -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ]; then
+            echo "Android SDK Platform 36 and Build-Tools 36.0.0 restored from cache."
+            exit 0
+          fi
+
+          SDKMANAGER=$(find "$ANDROID_SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER=$(which sdkmanager)
+          fi
+          echo "Using sdkmanager at: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+          gradle-home-cache-cleanup: true
+          add-job-summary: never
+          dependency-graph: disabled
+
+      - name: Prepare Debug Keystore for Initial Gradle Build
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Set Universal Version Code & Version Name
+        env:
+          TEST_VERSION: ${{ steps.config.outputs.test_version }}
+          OVERRIDE_CODE: ${{ github.event.inputs.version_code_override }}
+          OVERRIDE_NAME: ${{ github.event.inputs.version_name_override }}
+        run: |
+          if [ "$TEST_VERSION" = "true" ]; then
+            if [ -n "$OVERRIDE_CODE" ]; then
+              echo "Fast Test mode: applying explicit versionCode override=$OVERRIDE_CODE"
+              sed -i "s/versionCode = [0-9]\+/versionCode = ${OVERRIDE_CODE}/" app/build.gradle.kts
+            else
+              echo "Fast Test mode: skipping auto versionCode bump to preserve Gradle build cache"
+            fi
+            if [ -n "$OVERRIDE_NAME" ]; then
+              echo "Fast Test mode: applying explicit versionName override=$OVERRIDE_NAME"
+              sed -i "s/versionName = \"[^\"]*\"/versionName = \"${OVERRIDE_NAME}\"/" app/build.gradle.kts
+            else
+              echo "Fast Test mode: skipping auto versionName bump to preserve Gradle build cache"
+            fi
+          else
+            if [ -n "$OVERRIDE_CODE" ]; then
+              NEW_VERSION_CODE="$OVERRIDE_CODE"
+            else
+              NEW_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+            fi
+            if [ -n "$OVERRIDE_NAME" ]; then
+              NEW_VERSION_NAME="$OVERRIDE_NAME"
+            else
+              NEW_PATCH=$((10 + GITHUB_RUN_NUMBER))
+              NEW_VERSION_NAME="1.0.${NEW_PATCH}"
+            fi
+            echo "Production mode: setting Universal versionCode=$NEW_VERSION_CODE and versionName=$NEW_VERSION_NAME"
+            sed -i "s/versionCode = [0-9]\+/versionCode = ${NEW_VERSION_CODE}/" app/build.gradle.kts
+            sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NEW_VERSION_NAME}\"/" app/build.gradle.kts
+          fi
+          grep -E "versionCode|versionName" app/build.gradle.kts
+
+      - name: Build Selected Artifacts (${{ steps.config.outputs.effective_target }}, fastTest=${{ steps.config.outputs.test_version }})
+        env:
+          TEST_VERSION: ${{ steps.config.outputs.test_version }}
+          EFFECTIVE_TARGET: ${{ steps.config.outputs.effective_target }}
+        run: |
+          PKT_BUILD_TIME=$(TZ='Asia/Karachi' date '+%b %d, %Y • %I:%M %p')
+          echo "Running Gradle build with -PfastTest=$TEST_VERSION (target=$EFFECTIVE_TARGET, PKT=$PKT_BUILD_TIME)"
+          GRADLE_COMMON_ARGS=(
+            "-PfastTest=${TEST_VERSION}"
+            "-PproductionBuildTimePkt=${PKT_BUILD_TIME}"
+            "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
+            "--build-cache"
+            "--stacktrace"
+          )
+
+          if [ "$TEST_VERSION" = "true" ]; then
+            echo "Fast Test mode: building minified release APK (skips PNG crunching & NDK debug symbols, re-signed with upload keystore)..."
+            gradle :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
+          else
+            case "$EFFECTIVE_TARGET" in
+              apk)
+                echo "Building Universal Release APK only..."
+                gradle :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
+                ;;
+              aab)
+                echo "Building Universal Release AAB only..."
+                gradle :app:bundleRelease "${GRADLE_COMMON_ARGS[@]}"
+                ;;
+              both)
+                echo "Building Universal Release AAB and APK..."
+                gradle :app:bundleRelease :app:assembleRelease "${GRADLE_COMMON_ARGS[@]}"
+                ;;
+              *)
+                echo "ERROR: Invalid effective_target '$EFFECTIVE_TARGET'."
+                exit 1
+                ;;
+            esac
+          fi
+
+      - name: Sign Selected Artifacts with Google Play Upload Keystore
+        env:
+          TEST_VERSION: ${{ steps.config.outputs.test_version }}
+          BUILD_AAB: ${{ steps.config.outputs.build_aab }}
+          BUILD_APK: ${{ steps.config.outputs.build_apk }}
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-keystore
+
+          KEYSTORE_FILE="dist-keystore/moviznow-upload.jks"
+          STORE_PASS="${UPLOAD_STORE_PASSWORD:-MovizNowPlay2026!}"
+          KEY_ALIAS="${UPLOAD_KEY_ALIAS:-upload}"
+          KEY_PASS="${UPLOAD_KEY_PASSWORD:-MovizNowPlay2026!}"
+
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ]; then
+            echo "Using existing UPLOAD_KEYSTORE_BASE64 from GitHub Secrets..."
+            echo "$UPLOAD_KEYSTORE_BASE64" | tr -d ' \n\r' | base64 -d > "$KEYSTORE_FILE"
+          else
+            echo "Generating new Google Play Upload Keystore (moviznow-upload.jks)..."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$STORE_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keypass "$KEY_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=MovizNow, OU=Mobile, O=MovizNow, L=Lahore, ST=Punjab, C=PK"
+          fi
+
+          EXPECTED_SHA256=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS" \
+            | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')
+
+          if [ "$BUILD_AAB" = "true" ]; then
+            mkdir -p dist-aab
+            AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+            cp "$AAB_SOURCE" dist-aab/MovizNow-release.aab
+
+            # Strip the temporary debug signature from the AAB
+            zip -d dist-aab/MovizNow-release.aab "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+
+            # Sign the AAB with the Google Play Upload Keystore
+            jarsigner -verbose \
+              -sigalg SHA256withRSA \
+              -digestalg SHA-256 \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              dist-aab/MovizNow-release.aab \
+              "$KEY_ALIAS"
+
+            # Verify the AAB signature
+            jarsigner -verify -verbose -certs dist-aab/MovizNow-release.aab
+
+            # Also copy standalone native-debug-symbols.zip and R8 mapping.txt if generated
+            SYMBOLS_ZIP="app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip"
+            if [ -f "$SYMBOLS_ZIP" ]; then
+              cp "$SYMBOLS_ZIP" dist-aab/native-debug-symbols.zip
+            fi
+            MAPPING_TXT="app/build/outputs/mapping/release/mapping.txt"
+            if [ -f "$MAPPING_TXT" ]; then
+              cp "$MAPPING_TXT" dist-aab/mapping.txt
+            fi
+          fi
+
+          if [ "$BUILD_APK" = "true" ]; then
+            mkdir -p dist-apk
+            APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+            cp "$APK_SOURCE" dist-apk/MovizNow-unsigned.apk
+
+            # Strip the temporary debug signature from the APK, re-align, and sign with the exact same Upload Keystore
+            ZIPALIGN=$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
+            APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+            if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
+              echo "ERROR: zipalign or apksigner not found in $ANDROID_SDK_ROOT/build-tools"
+              exit 1
+            fi
+
+            zip -d dist-apk/MovizNow-unsigned.apk "META-INF/MANIFEST.MF" "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+            "$ZIPALIGN" -P 16 -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk \
+              || "$ZIPALIGN" -p -f 4 dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
+
+            "$APKSIGNER" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks "$KEYSTORE_FILE" \
+              --ks-pass "pass:$STORE_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              --out dist-apk/MovizNow-release-signed.apk \
+              dist-apk/MovizNow-aligned.apk
+
+            "$APKSIGNER" verify --verbose --print-certs dist-apk/MovizNow-release-signed.apk
+            rm -f dist-apk/MovizNow-unsigned.apk dist-apk/MovizNow-aligned.apk
+
+            # Verify signed APK certificate SHA-256 matches the upload keystore
+            APK_SHA256=$("$APKSIGNER" verify --print-certs dist-apk/MovizNow-release-signed.apk \
+              | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')
+
+            echo "Keystore / Upload SHA-256: $EXPECTED_SHA256"
+            echo "Signed APK        SHA-256: $APK_SHA256"
+            if [ -z "$EXPECTED_SHA256" ] || [ "$EXPECTED_SHA256" != "$APK_SHA256" ]; then
+              echo "ERROR: APK certificate SHA-256 does not match the upload keystore!"
+              exit 1
+            fi
+            echo "Verified: APK is signed with the exact upload keystore certificate."
+          fi
+
+          if [ "$TEST_VERSION" != "true" ]; then
+            # Export PEM certificate and SHA fingerprints for Play Console & Firebase
+            keytool -export -rfc \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$STORE_PASS" \
+              -alias "$KEY_ALIAS" \
+              -file dist-keystore/upload_certificate.pem
+
+            KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_FILE")
+            CERT_INFO=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS")
+
+            {
+              echo "============================================================"
+              echo "MOVIZNOW GOOGLE PLAY UPLOAD KEYSTORE DETAILS (AAB & APK)"
+              echo "============================================================"
+              echo "Keystore File : moviznow-upload.jks"
+              echo "Key Alias     : $KEY_ALIAS"
+              echo "Store Password: $STORE_PASS"
+              echo "Key Password  : $KEY_PASS"
+              echo ""
+              echo "IMPORTANT — SAVE THIS KEYSTORE FOR FUTURE UPDATES:"
+              echo "To make sure all future GitHub Actions runs sign BOTH AAB and APK with this exact same key:"
+              echo "1. In your GitHub repo, go to: Settings -> Secrets and variables -> Actions"
+              echo "2. Tap 'New repository secret'"
+              echo "3. Name : UPLOAD_KEYSTORE_BASE64"
+              echo "4. Value: (copy the single-line base64 string below)"
+              echo ""
+              echo "$KEYSTORE_B64"
+              echo ""
+              echo "------------------------------------------------------------"
+              echo "CERTIFICATE FINGERPRINTS (Add SHA-1 & SHA-256 to Firebase):"
+              echo "------------------------------------------------------------"
+              echo "$CERT_INFO"
+            } > dist-keystore/KEYSTORE_INSTRUCTIONS.txt
+          fi
+
+      - name: Upload Universal Signed AAB (Mobile + Android TV)
+        if: steps.config.outputs.build_aab == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-PlayStore-AAB
+          path: dist-aab/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Universal Signed Release APK (Mobile + Android TV)
+        if: steps.config.outputs.build_apk == 'true' && steps.config.outputs.test_version != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-Release-APK
+          path: dist-apk/MovizNow-release-signed.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Universal Signed Test APK (Fast Test Build)
+        if: steps.config.outputs.build_apk == 'true' && steps.config.outputs.test_version == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-Test-APK
+          path: dist-apk/MovizNow-release-signed.apk
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Upload Play Keystore & Certificate Backup
+        if: steps.config.outputs.test_version != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MovizNow-Play-Keystore-Backup
+          path: dist-keystore/*
+          if-no-files-found: error
+          retention-days: 90
