@@ -1237,7 +1237,7 @@ class MainActivity : AppCompatActivity() {
                             val result = if (needsExtraction) {
                                 StreamExtractor.extractStream(rawUrl)
                             } else {
-                                com.moviznow.app.data.model.ExtractionResult(isSuccess = true, directUrl = rawUrl)
+                                com.moviznow.app.data.model.ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl)
                             }
                             if (needsExtraction && !StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
                                 showExtractionErrorDialog = true

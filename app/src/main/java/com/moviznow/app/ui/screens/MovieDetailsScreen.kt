@@ -643,7 +643,7 @@ fun MovieDetailsScreen(
             }
 
             if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
-                openModalWith(cachedEntry ?: ExtractionResult(isSuccess = true, directUrl = rawUrl), localSources)
+                openModalWith(cachedEntry ?: ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl), localSources)
                 return@launch
             }
 
@@ -939,7 +939,7 @@ fun MovieDetailsScreen(
                     )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
 
                 if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
-                    launchDirectSeries(cached ?: ExtractionResult(isSuccess = true, directUrl = rawUrl))
+                    launchDirectSeries(cached ?: ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl))
                     return@launch
                 }
 
@@ -1057,7 +1057,7 @@ fun MovieDetailsScreen(
                     )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
 
                 if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
-                    launchDirectMovie(cached ?: ExtractionResult(isSuccess = true, directUrl = rawUrl))
+                    launchDirectMovie(cached ?: ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl))
                     return@launch
                 }
 
