@@ -343,7 +343,7 @@ private fun pickBestFallbackServer(
             val u = cand.url.trim()
             u.isNotBlank() &&
                 u !in excludedUrls &&
-                !HubcloudExtractor.isNonStreamableUrl(u) &&
+                HubcloudExtractor.isDirectPlayableUrl(u) &&
                 !isPixeldrainStreamUrl(u) &&
                 !cand.text.contains("pixeldrain", ignoreCase = true) &&
                 !cand.text.contains("pixelserver", ignoreCase = true)
@@ -1116,6 +1116,11 @@ private fun InAppPlayerContent(
             isSwitchingEpisode = true
             activePopup = PlayerPopupMode.NONE
             val extracted = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
+            if (HubcloudExtractor.isExtractablePageUrl(rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, rawUrl)) {
+                isSwitchingEpisode = false
+                showShortcutFeedback("Error in extracting links, please try again")
+                return@launch
+            }
             val sortedCands = StreamExtractor.sortStreamCandidates(extracted.candidates)
             val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, rawUrl)
             isSwitchingEpisode = false
@@ -1713,7 +1718,12 @@ private fun InAppPlayerContent(
         }
 
         val readyUrl = option.resolvedUrl?.takeIf {
-            it.isNotBlank() && !HubcloudExtractor.isNonStreamableUrl(it)
+            val u = it.trim()
+            u.isNotBlank() && (
+                u.startsWith("file://", ignoreCase = true) ||
+                    u.startsWith("content://", ignoreCase = true) ||
+                    HubcloudExtractor.isDirectPlayableUrl(u)
+                )
         }
         if (readyUrl != null) {
             failedServerUrls = emptySet()
@@ -1818,10 +1828,13 @@ private fun InAppPlayerContent(
             val extracted = withContext(Dispatchers.IO) {
                 StreamExtractor.extractStream(option.rawUrl)
             }
+            if (HubcloudExtractor.isExtractablePageUrl(option.rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, option.rawUrl)) {
+                isSwitchingQuality = false
+                showShortcutFeedback("Error in extracting links, please try again")
+                return@launch
+            }
             val sortedCandidates = StreamExtractor.sortStreamCandidates(extracted.candidates)
-            val chosenUrl = sortedCandidates.firstOrNull()?.url
-                ?: extracted.directUrl?.takeIf { !HubcloudExtractor.isNonStreamableUrl(it) }
-                ?: option.rawUrl
+            val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, option.rawUrl)
 
             // Update cached option in list so switching back later is instant
             qualityOptionsState = qualityOptionsState.map {

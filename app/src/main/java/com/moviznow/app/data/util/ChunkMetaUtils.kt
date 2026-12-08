@@ -17,9 +17,8 @@ object ChunkMetaUtils {
     private const val PREFS_NAME = "moviznow_chunk_meta_prefs"
     private const val KEY_CACHED_DOC = "cached_chunk_meta_doc"
     private const val KEY_LAST_FETCH = "last_chunk_meta_fetch_time"
-    private const val KEY_LAST_PERIOD = "last_chunk_meta_period"
     private const val FIFTEEN_SECONDS_MS = 15 * 1000L
-    private const val SIX_HOURS_MS = 6 * 60 * 60 * 1000L
+    private const val TEN_HOURS_MS = 10 * 60 * 60 * 1000L
 
     private var memoryCache: Map<String, Any>? = null
     private var lastFetchTimeMs: Long = 0L
@@ -96,8 +95,12 @@ object ChunkMetaUtils {
         return null
     }
 
+    @Volatile
+    var lastException: Exception? = null
+        private set
+
     private fun shouldFetchMeta(context: Context): Boolean {
-        val saved = getSavedChunkMeta(context) ?: return true
+        getSavedChunkMeta(context) ?: return true
         val now = System.currentTimeMillis()
         val lastFetch = getPrefs(context).getLong(KEY_LAST_FETCH, 0L)
         val effectiveLast = maxOf(lastFetchTimeMs, lastFetch)
@@ -106,19 +109,8 @@ object ChunkMetaUtils {
         if (effectiveLast > 0 && (now - effectiveLast < FIFTEEN_SECONDS_MS)) {
             return false
         }
-        // If older than 6 hours, re-fetch
-        if (now - effectiveLast > SIX_HOURS_MS) {
-            return true
-        }
-
-        // 7 AM PKT daily check
-        val shiftedTime = Date(now + (5 - 7) * 60 * 60 * 1000L)
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val checkPeriod = sdf.format(shiftedTime)
-        val lastCheckPeriod = getPrefs(context).getString(KEY_LAST_PERIOD, null)
-        if (lastCheckPeriod != checkPeriod) {
+        // Re-fetch once 10 hours have passed since last fetch
+        if (effectiveLast <= 0 || now - effectiveLast >= TEN_HOURS_MS) {
             return true
         }
 
@@ -128,6 +120,7 @@ object ChunkMetaUtils {
     suspend fun getChunkMeta(context: Context, forceRefresh: Boolean = false): Map<String, Any> {
         val saved = getSavedChunkMeta(context)
         if (!forceRefresh && saved != null && !shouldFetchMeta(context)) {
+            lastException = null
             return saved
         }
 
@@ -142,20 +135,15 @@ object ChunkMetaUtils {
             val now = System.currentTimeMillis()
             lastFetchTimeMs = now
             memoryCache = data
-
-            val shiftedTime = Date(now + (5 - 7) * 60 * 60 * 1000L)
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-            val period = sdf.format(shiftedTime)
+            lastException = null
 
             getPrefs(context).edit()
                 .putString(KEY_CACHED_DOC, mapToJsonObject(data).toString())
                 .putLong(KEY_LAST_FETCH, now)
-                .putString(KEY_LAST_PERIOD, period)
                 .apply()
             data
         } catch (e: Exception) {
+            lastException = e
             saved ?: emptyMap()
         }
     }

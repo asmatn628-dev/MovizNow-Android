@@ -35,16 +35,21 @@ object HubcloudExtractor {
     private var lastDomainResolvedAtMs: Long = 0L
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
+    private val noRedirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     private val probeClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -56,7 +61,7 @@ object HubcloudExtractor {
     )
 
     private val HUBCLOUD_HOST_REGEX = Regex("^(?:.*\\.)?(?:hubcloud|hubcould)\\.[a-z0-9-]+$", RegexOption.IGNORE_CASE)
-    private val HUBCLOUD_URL_REGEX = Regex("https?://(?:www\\.)?(?:hubcloud|hubcould)\\.[a-z0-9-]+", RegexOption.IGNORE_CASE)
+    private val HUBCLOUD_APEX_URL_REGEX = Regex("https?://(?:www\\.)?(?:hubcloud|hubcould)\\.[a-z0-9-]+", RegexOption.IGNORE_CASE)
 
     fun isHubcloudHost(host: String): Boolean {
         val clean = host.trim().lowercase().removePrefix("www.")
@@ -71,7 +76,7 @@ object HubcloudExtractor {
             val withScheme = if (rawDomain.startsWith("http://") || rawDomain.startsWith("https://")) rawDomain.trim() else "https://${rawDomain.trim()}"
             val uri = java.net.URI(withScheme)
             val host = (uri.host ?: "").lowercase().removePrefix("www.")
-            if (isHubcloudHost(host)) {
+            if (isHubcloudHost(host) && !host.startsWith("gpdl.")) {
                 val origin = "${uri.scheme ?: "https"}://$host"
                 activeHubcloudDomain = origin
                 lastDomainResolvedAtMs = System.currentTimeMillis()
@@ -93,6 +98,7 @@ object HubcloudExtractor {
             val apiReq = Request.Builder()
                 .url("https://moviznow.com/api/domains/hubcloud" + if (force) "?force=1" else "")
                 .header("Accept", "application/json")
+                .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
                 .build()
             probeClient.newCall(apiReq).execute().use { res ->
                 if (res.isSuccessful) {
@@ -145,14 +151,15 @@ object HubcloudExtractor {
 
     fun normalizeUrl(rawUrl: String, targetDomain: String = activeHubcloudDomain): String {
         var url = rawUrl.trim()
+        if (url.isEmpty()) return url
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             url = "https://$url"
         }
         val cleanTarget = targetDomain.trim().trimEnd('/')
-        if (HUBCLOUD_URL_REGEX.containsMatchIn(url)) {
-            return url.replace(HUBCLOUD_URL_REGEX, cleanTarget)
+        if (HUBCLOUD_APEX_URL_REGEX.containsMatchIn(url)) {
+            return url.replace(HUBCLOUD_APEX_URL_REGEX, cleanTarget)
         }
-        if (url.contains("hubdrive") && !url.contains("hubdrive.space")) {
+        if (url.contains("hubdrive") && !url.contains("hubdrive.space") && !url.contains("hubdrive.blog")) {
             return url.replace(Regex("https?://(www\\.)?[^/]+"), DEFAULT_HUBDRIVE)
         }
         return url
@@ -174,7 +181,7 @@ object HubcloudExtractor {
      */
     fun isNonStreamableUrl(url: String): Boolean {
         val lower = url.trim().lowercase()
-        if (lower.isEmpty()) return true
+        if (lower.isEmpty() || lower == "#" || lower.startsWith("javascript:")) return true
         if (isBlockedUrl(url)) return true
         val nonStreamablePatterns = listOf(
             "gamerxyt.com",
@@ -186,10 +193,15 @@ object HubcloudExtractor {
             "one.one.one.one",
             "hubcloud.pw/drive/admin",
             "hubcloud.fans",
+            "/drive/admin",
+            "/tg/go",
             "telegram",
             "t.me",
             "a-ads.com",
             "winexch.com",
+            "bonuscaf.com",
+            "snvhost.com",
+            "hbplay.pages.dev",
             "google.com/search"
         )
         return nonStreamablePatterns.any { lower.contains(it) }
@@ -219,6 +231,15 @@ object HubcloudExtractor {
             lower.contains("mdrive") ||
             lower.contains("skymovies") ||
             lower.contains("filmygo")
+    }
+
+    fun isDirectPlayableUrl(url: String): Boolean {
+        val cleaned = cleanHref(url)
+        if (cleaned.isBlank()) return false
+        if (isNonStreamableUrl(cleaned)) return false
+        if (isExtractablePageUrl(cleaned)) return false
+        return cleaned.startsWith("http://", ignoreCase = true) ||
+            cleaned.startsWith("https://", ignoreCase = true)
     }
 
     fun normalizePixeldrain(url: String): String {
@@ -268,20 +289,69 @@ object HubcloudExtractor {
         return if (isBlockedUrl(trimmed)) "" else trimmed
     }
 
+    private fun isCloudflareOrBlockHtml(html: String): Boolean {
+        val trimmed = html.trim()
+        if (trimmed.length < 150) return true
+        val sample = trimmed.take(10000).lowercase()
+        return sample.contains("<title>just a moment") ||
+            sample.contains("<title>cloudflare") ||
+            sample.contains("<title>ddos protection") ||
+            sample.contains("<title>attention required") ||
+            sample.contains("checking your browser") ||
+            sample.contains("enable javascript and cookies") ||
+            sample.contains("error 1005") ||
+            sample.contains("banned the autonomous system")
+    }
+
     /**
-     * Complete multi-hop extraction from HubCloud to:
-     * - Server 1: PixelDrain direct CDN URL (top priority, unchanged)
+     * Resolves a single-hop 302 redirect (such as gpdl.hubcloud.mov/?id=... -> workers.dev)
+     * without downloading the full media payload.
+     */
+    private fun resolveRedirectTargetOnce(url: String, referer: String? = null): String? {
+        return try {
+            val reqBuilder = Request.Builder().url(cleanHref(url)).get()
+            BROWSER_HEADERS.forEach { (k, v) -> reqBuilder.header(k, v) }
+            if (!referer.isNullOrBlank()) {
+                reqBuilder.header("Referer", cleanHref(referer))
+            }
+            noRedirectClient.newCall(reqBuilder.build()).execute().use { res ->
+                val loc = res.header("Location")?.trim()?.let { cleanHref(it) }
+                if (!loc.isNullOrBlank() && res.code in 300..399) {
+                    val resolved = resolveUrl(url, loc)
+                    if (isDirectPlayableUrl(resolved)) resolved else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Complete multi-hop extraction from HubCloud / HubDrive / VCloud to:
+     * - Server 1: PixelDrain direct CDN URL
      * - Server 2: FSLv2 Server (Cloudflare R2 / fast server)
      * - Server 3: FSL Server (Cloudflare R2 / fast server)
+     * - Other direct CDN mirrors (Buzz / workers.dev / 10Gbps resolved)
      *
-     * Intermediate gateway links like gamerxyt.com are completely excluded.
+     * Never returns raw unextracted hubcloud/hubdrive/vcloud/gamerxyt URLs as success.
      */
     suspend fun extract(rawUrl: String): ExtractionResult = withContext(Dispatchers.IO) {
+        val trimmedRaw = rawUrl.trim()
+        if (trimmedRaw.isEmpty()) {
+            return@withContext ExtractionResult(
+                originalUrl = rawUrl,
+                directUrl = null,
+                candidates = emptyList(),
+                isSuccess = false,
+                errorMessage = "Empty stream URL"
+            )
+        }
+
         resolveActiveHubcloudDomain(false)
-        var targetUrl = normalizeUrl(rawUrl)
+        var targetUrl = normalizeUrl(trimmedRaw)
 
         // If already a PixelDrain link
-        if (targetUrl.contains("pixeldrain") || targetUrl.contains("pixeldra.in")) {
+        if (targetUrl.contains("pixeldrain", true) || targetUrl.contains("pixeldra.in", true) || targetUrl.contains("pixel.drain", true)) {
             val direct = normalizePixeldrain(targetUrl)
             if (direct.isBlank() || isBlockedUrl(direct)) {
                 return@withContext ExtractionResult(
@@ -300,8 +370,8 @@ object HubcloudExtractor {
             )
         }
 
-        // If already direct video format (and not a web gateway)
-        if ((targetUrl.endsWith(".mp4") || targetUrl.endsWith(".mkv")) && !isNonStreamableUrl(targetUrl) && !targetUrl.contains("hubcloud")) {
+        // If already direct video/stream format (and not an extractable webpage)
+        if (isDirectPlayableUrl(targetUrl) && !targetUrl.contains("hubcloud", true)) {
             return@withContext ExtractionResult(
                 originalUrl = rawUrl,
                 directUrl = targetUrl,
@@ -316,154 +386,126 @@ object HubcloudExtractor {
         val extraCandidates = mutableListOf<CandidateLink>()
 
         try {
-            // Hop 1: Fetch initial HubCloud page (with automatic live-domain re-probe retry on failure)
-            val hop1Html = try {
-                fetchHtml(targetUrl)
-            } catch (firstErr: Exception) {
-                val refreshed = resolveActiveHubcloudDomain(force = true)
-                val retriedUrl = normalizeUrl(rawUrl, refreshed)
-                if (retriedUrl != targetUrl) {
-                    targetUrl = retriedUrl
-                    fetchHtml(targetUrl)
-                } else {
-                    throw firstErr
-                }
-            }
+            val visitedUrls = mutableSetOf<String>()
+            var currentUrl = targetUrl
+            var currentReferer: String? = null
 
-            parseStreamsFromHtml(
-                html = hop1Html,
-                baseUrl = targetUrl,
-                onPixeldrain = { if (pixeldrainDirectUrl == null) pixeldrainDirectUrl = it },
-                onFslv2 = { if (fslv2DirectUrl == null) fslv2DirectUrl = it },
-                onFsl = { if (fslDirectUrl == null) fslDirectUrl = it },
-                onOther = { label, url ->
-                    if (!isNonStreamableUrl(url) && extraCandidates.none { it.url == url }) {
-                        extraCandidates.add(CandidateLink(label, url))
+            for (hop in 0 until 4) {
+                if (currentUrl.isBlank() || !visitedUrls.add(currentUrl)) break
+
+                val hopHtml = try {
+                    fetchHtml(currentUrl, referer = currentReferer)
+                } catch (firstErr: Exception) {
+                    if (hop == 0 && isHubcloudHost(runCatching { java.net.URI(currentUrl).host.orEmpty() }.getOrDefault(""))) {
+                        val refreshed = resolveActiveHubcloudDomain(force = true)
+                        val retriedUrl = normalizeUrl(trimmedRaw, refreshed)
+                        if (retriedUrl != currentUrl && visitedUrls.add(retriedUrl)) {
+                            currentUrl = retriedUrl
+                            targetUrl = retriedUrl
+                            fetchHtml(currentUrl)
+                        } else {
+                            throw firstErr
+                        }
+                    } else {
+                        throw firstErr
                     }
                 }
-            )
 
-            // Hop 2: Scan for gateway or intermediate generator links (e.g. gamerxyt.com, sportverse, gadgetscloud)
-            val gatewayUrl = findGatewayUrl(hop1Html, targetUrl)
-            if (gatewayUrl != null) {
-                val hop2Html = fetchHtml(gatewayUrl, referer = targetUrl)
+                if (isCloudflareOrBlockHtml(hopHtml)) {
+                    break
+                }
+
                 parseStreamsFromHtml(
-                    html = hop2Html,
-                    baseUrl = gatewayUrl,
+                    html = hopHtml,
+                    baseUrl = currentUrl,
                     onPixeldrain = { if (pixeldrainDirectUrl == null) pixeldrainDirectUrl = it },
                     onFslv2 = { if (fslv2DirectUrl == null) fslv2DirectUrl = it },
                     onFsl = { if (fslDirectUrl == null) fslDirectUrl = it },
                     onOther = { label, url ->
-                        if (!isNonStreamableUrl(url) && extraCandidates.none { it.url == url }) {
+                        if (isDirectPlayableUrl(url) && extraCandidates.none { it.url == url }) {
                             extraCandidates.add(CandidateLink(label, url))
                         }
                     }
                 )
 
-                // Hop 3: If still missing streams, check if Hop 2 has a secondary redirect
-                if (pixeldrainDirectUrl == null && fslv2DirectUrl == null && fslDirectUrl == null) {
-                    val hop3Gateway = findGatewayUrl(hop2Html, gatewayUrl)
-                    if (hop3Gateway != null && hop3Gateway != gatewayUrl) {
-                        val hop3Html = fetchHtml(hop3Gateway, referer = gatewayUrl)
-                        parseStreamsFromHtml(
-                            html = hop3Html,
-                            baseUrl = hop3Gateway,
-                            onPixeldrain = { if (pixeldrainDirectUrl == null) pixeldrainDirectUrl = it },
-                            onFslv2 = { if (fslv2DirectUrl == null) fslv2DirectUrl = it },
-                            onFsl = { if (fslDirectUrl == null) fslDirectUrl = it },
-                            onOther = { label, url ->
-                                if (!isNonStreamableUrl(url) && extraCandidates.none { it.url == url }) {
-                                    extraCandidates.add(CandidateLink(label, url))
-                                }
-                            }
-                        )
-                    }
+                // If we already found primary direct servers on this hop, no further gateway traversal needed
+                if (pixeldrainDirectUrl != null || fslv2DirectUrl != null || fslDirectUrl != null) {
+                    break
                 }
+
+                val nextGateway = findGatewayUrl(hopHtml, currentUrl)
+                if (nextGateway.isNullOrBlank() || visitedUrls.contains(nextGateway)) {
+                    break
+                }
+                currentReferer = currentUrl
+                currentUrl = nextGateway
             }
 
-            // Construct candidates list in the exact priority order:
-            // Server 1: Pixeldrain (as requested, kept as Pixeldrain as it is)
-            // Server 2: FSLv2 Server (when available)
-            // Server 3: FSL Server (when available)
+            // Construct candidates list in priority order
             val candidates = mutableListOf<CandidateLink>()
 
-            if (!pixeldrainDirectUrl.isNullOrBlank() && !isBlockedUrl(pixeldrainDirectUrl!!)) {
+            if (!pixeldrainDirectUrl.isNullOrBlank() && !isBlockedUrl(pixeldrainDirectUrl!!) && isDirectPlayableUrl(pixeldrainDirectUrl!!)) {
                 candidates.add(CandidateLink("PixelDrain Fast CDN", pixeldrainDirectUrl!!))
             }
-            if (!fslv2DirectUrl.isNullOrBlank() && !isNonStreamableUrl(fslv2DirectUrl!!) && candidates.none { it.url == fslv2DirectUrl }) {
+            if (!fslv2DirectUrl.isNullOrBlank() && isDirectPlayableUrl(fslv2DirectUrl!!) && candidates.none { it.url == fslv2DirectUrl }) {
                 candidates.add(CandidateLink("FSLv2 Server", fslv2DirectUrl!!))
             }
-            if (!fslDirectUrl.isNullOrBlank() && !isNonStreamableUrl(fslDirectUrl!!) && candidates.none { it.url == fslDirectUrl }) {
+            if (!fslDirectUrl.isNullOrBlank() && isDirectPlayableUrl(fslDirectUrl!!) && candidates.none { it.url == fslDirectUrl }) {
                 candidates.add(CandidateLink("FSL Server", fslDirectUrl!!))
             }
-
-            // Add other valid streaming mirrors (e.g. Buzz Server) if any
             for (extra in extraCandidates) {
-                if (!isNonStreamableUrl(extra.url) && candidates.none { it.url == extra.url }) {
+                if (isDirectPlayableUrl(extra.url) && candidates.none { it.url == extra.url }) {
                     candidates.add(extra)
                 }
             }
 
-            // Strictly purge any gamerxyt or non-streamable links from the final candidate list
-            candidates.removeAll { isNonStreamableUrl(it.url) }
+            candidates.removeAll { !isDirectPlayableUrl(it.url) }
 
-            // Select best direct stream URL
-            val bestDirectUrl = pixeldrainDirectUrl
-                ?: fslv2DirectUrl
-                ?: fslDirectUrl
-                ?: candidates.firstOrNull()?.url
-                ?: targetUrl
+            val bestDirectUrl = candidates.firstOrNull()?.url
 
-            val isSuccessful = candidates.isNotEmpty() || (!isNonStreamableUrl(bestDirectUrl) && bestDirectUrl != targetUrl)
-
-            if (isSuccessful) {
-                ExtractionResult(
+            if (!bestDirectUrl.isNullOrBlank() && candidates.isNotEmpty()) {
+                return@withContext ExtractionResult(
                     originalUrl = rawUrl,
                     directUrl = bestDirectUrl,
-                    candidates = candidates.ifEmpty {
-                        if (!isNonStreamableUrl(bestDirectUrl) && bestDirectUrl != targetUrl) {
-                            listOf(CandidateLink("Direct Video Stream", bestDirectUrl))
-                        } else emptyList()
-                    },
+                    candidates = candidates,
                     isSuccess = true,
                     errorMessage = null
                 )
-            } else {
-                // Direct mobile scraping found no valid servers (e.g., Cloudflare/JS gateway) -> fallback to MovizNow backend extractor
-                extractViaBackendApi(rawUrl) ?: ExtractionResult(
-                    originalUrl = rawUrl,
-                    directUrl = null,
-                    candidates = emptyList(),
-                    isSuccess = false,
-                    errorMessage = "No playable stream servers found"
-                )
             }
-        } catch (e: Exception) {
-            val backendFallback = extractViaBackendApi(rawUrl)
-            if (backendFallback != null && backendFallback.isSuccess) {
-                return@withContext backendFallback
-            }
-            val fallbackDirect = if (rawUrl.contains("pixeldrain")) normalizePixeldrain(rawUrl) else targetUrl
-            val validFallback = if (!isNonStreamableUrl(fallbackDirect) && !isExtractablePageUrl(fallbackDirect)) fallbackDirect else ""
-            ExtractionResult(
-                originalUrl = rawUrl,
-                directUrl = validFallback.ifBlank { null },
-                candidates = if (validFallback.isNotBlank()) listOf(CandidateLink("Server Mirror Link", validFallback)) else emptyList(),
-                isSuccess = false,
-                errorMessage = e.localizedMessage ?: "Extraction timeout"
-            )
+        } catch (_: Exception) {
+            // Fall through cleanly to MovizNow backend extractor
         }
+
+        // Fallback to MovizNow backend extractor (uses server cache first, then force refresh)
+        val backendResult = extractViaBackendApi(trimmedRaw, force = false)
+            ?: extractViaBackendApi(trimmedRaw, force = true)
+
+        if (backendResult != null && backendResult.isSuccess && !backendResult.directUrl.isNullOrBlank()) {
+            return@withContext backendResult
+        }
+
+        ExtractionResult(
+            originalUrl = rawUrl,
+            directUrl = null,
+            candidates = emptyList(),
+            isSuccess = false,
+            errorMessage = "Error in extracting links, please try again"
+        )
     }
 
-    private fun extractViaBackendApi(rawUrl: String): ExtractionResult? {
+    private fun extractViaBackendApi(rawUrl: String, force: Boolean): ExtractionResult? {
         return try {
+            val isVcloud = rawUrl.contains("vcloud", ignoreCase = true)
             val payload = JSONObject().apply {
                 put("url", rawUrl)
-                put("force", true)
+                put("isVcloud", isVcloud)
+                put("forceExtract", isExtractablePageUrl(rawUrl))
+                put("force", force)
             }
             val req = Request.Builder()
                 .url("https://moviznow.com/api/hubcloud/direct-link")
                 .header("Accept", "application/json")
+                .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
@@ -483,28 +525,33 @@ object HubcloudExtractor {
                         val c = candArr.optJSONObject(i) ?: continue
                         val rawHref = cleanHref(c.optString("href").ifBlank { c.optString("url") })
                         if (rawHref.isBlank()) continue
-                        val normalizedHref = if (rawHref.contains("pixeldrain", true) || rawHref.contains("pixeldra.in", true) || rawHref.contains("pixel.drain", true)) {
-                            normalizePixeldrain(rawHref)
-                        } else {
-                            rawHref
+
+                        var resolvedHref = when {
+                            rawHref.contains("pixeldrain", true) || rawHref.contains("pixeldra.in", true) || rawHref.contains("pixel.drain", true) ->
+                                normalizePixeldrain(rawHref)
+                            rawHref.contains("gpdl.hubcloud", true) ->
+                                resolveRedirectTargetOnce(rawHref) ?: ""
+                            else -> rawHref
                         }
-                        if (normalizedHref.isBlank() || isNonStreamableUrl(normalizedHref)) continue
+
+                        if (resolvedHref.isBlank() || !isDirectPlayableUrl(resolvedHref)) continue
                         val label = c.optString("text").trim().ifBlank { "Server ${parsedCandidates.size + 1}" }
-                        if (parsedCandidates.none { it.url == normalizedHref }) {
-                            parsedCandidates.add(CandidateLink(label, normalizedHref))
+                        if (parsedCandidates.none { it.url == resolvedHref }) {
+                            parsedCandidates.add(CandidateLink(label, resolvedHref))
                         }
                     }
                 }
 
                 val rawTopUrl = cleanHref(obj.optString("url"))
-                val normalizedTop = if (rawTopUrl.contains("pixeldrain", true) || rawTopUrl.contains("pixeldra.in", true) || rawTopUrl.contains("pixel.drain", true)) {
-                    normalizePixeldrain(rawTopUrl)
-                } else {
-                    rawTopUrl
+                val normalizedTop = when {
+                    rawTopUrl.contains("pixeldrain", true) || rawTopUrl.contains("pixeldra.in", true) || rawTopUrl.contains("pixel.drain", true) ->
+                        normalizePixeldrain(rawTopUrl)
+                    rawTopUrl.contains("gpdl.hubcloud", true) ->
+                        resolveRedirectTargetOnce(rawTopUrl) ?: ""
+                    else -> rawTopUrl
                 }
                 if (normalizedTop.isNotBlank() &&
-                    !isNonStreamableUrl(normalizedTop) &&
-                    !isExtractablePageUrl(normalizedTop) &&
+                    isDirectPlayableUrl(normalizedTop) &&
                     parsedCandidates.none { it.url == normalizedTop }
                 ) {
                     parsedCandidates.add(0, CandidateLink("Direct Server", normalizedTop))
@@ -544,44 +591,118 @@ object HubcloudExtractor {
         }
     }
 
+    private fun isGatewayCandidateBlocked(resolvedUrl: String, rawHref: String): Boolean {
+        val h = rawHref.trim().lowercase()
+        if (h.isEmpty() || h == "#" || h.startsWith("javascript:")) return true
+        val l = resolvedUrl.lowercase()
+        if (l.contains("winexch") || l.contains("bonuscaf") || l.contains("a-ads") ||
+            l.contains("tinyurl") || l.contains("snvhost") || l.contains("hubcloud.fans") ||
+            l.contains("/drive/admin") || l.contains("google.com") || l.contains("t.me/") ||
+            l.contains("/tg/go")
+        ) return true
+        return false
+    }
+
     private fun findGatewayUrl(html: String, baseUrl: String): String? {
         // 1. Meta refresh tag check
         val metaRefresh = Pattern.compile("<meta[^>]+http-equiv=[\"']refresh[\"'][^>]+content=[\"'][^\"']*url=([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
         val metaMatcher = metaRefresh.matcher(html)
         if (metaMatcher.find()) {
             val refreshUrl = cleanHref(metaMatcher.group(1).orEmpty())
-            if (refreshUrl.isNotEmpty()) return resolveUrl(baseUrl, refreshUrl)
-        }
-
-        // 2. JavaScript window.location redirect check
-        val jsRedirect = Pattern.compile("(?:window\\.)?location(?:\\.href)?\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
-        val jsMatcher = jsRedirect.matcher(html)
-        if (jsMatcher.find()) {
-            val jsUrl = cleanHref(jsMatcher.group(1).orEmpty())
-            if (jsUrl.isNotEmpty() && !jsUrl.startsWith("#")) return resolveUrl(baseUrl, jsUrl)
-        }
-
-        // 3. Anchor tags pointing to intermediate generators / gateways
-        val pattern = Pattern.compile("<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
-        val matcher = pattern.matcher(html)
-
-        while (matcher.find()) {
-            val href = cleanHref(matcher.group(1).orEmpty())
-            val text = matcher.group(2).orEmpty().lowercase()
-
-            if (href.contains("gamerxyt.com") ||
-                href.contains("sportverse.cc") ||
-                href.contains("hubcloud.php") ||
-                href.contains("gadgetscloud") ||
-                href.contains("vcloud.php") ||
-                href.contains("generator") ||
-                text.contains("generate direct download link") ||
-                text.contains("download link") ||
-                text.contains("proceed to download")
-            ) {
-                return resolveUrl(baseUrl, href)
+            if (refreshUrl.isNotEmpty()) {
+                val resolved = resolveUrl(baseUrl, refreshUrl)
+                if (!isGatewayCandidateBlocked(resolved, refreshUrl)) return resolved
             }
         }
+
+        // 2. Check #download anchor or JS getElementById("download").href / var url = '...'
+        val idDownloadRegex = Pattern.compile(
+            "<a(?![a-zA-Z0-9_-])[^>]*id\\s*=\\s*[\"']download[\"'][^>]*href\\s*=\\s*[\"']([^\"']+)[\"']",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(html)
+        if (idDownloadRegex.find()) {
+            val href = cleanHref(idDownloadRegex.group(1).orEmpty())
+            val resolved = resolveUrl(baseUrl, href)
+            if (!isGatewayCandidateBlocked(resolved, href)) return resolved
+        }
+
+        val idDownloadHrefFirst = Pattern.compile(
+            "<a(?![a-zA-Z0-9_-])[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*id\\s*=\\s*[\"']download[\"']",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(html)
+        if (idDownloadHrefFirst.find()) {
+            val href = cleanHref(idDownloadHrefFirst.group(1).orEmpty())
+            val resolved = resolveUrl(baseUrl, href)
+            if (!isGatewayCandidateBlocked(resolved, href)) return resolved
+        }
+
+        // 3. JavaScript var url = '...' (used by HubCloud & VCloud)
+        val varUrlMatcher = Pattern.compile(
+            "(?:var|let|const)\\s+url\\s*=\\s*[\"'](https?://[^\"']+)[\"']",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(html)
+        if (varUrlMatcher.find()) {
+            val jsVarUrl = cleanHref(varUrlMatcher.group(1).orEmpty())
+            val resolved = resolveUrl(baseUrl, jsVarUrl)
+            if (!isGatewayCandidateBlocked(resolved, jsVarUrl)) return resolved
+        }
+
+        // 4. Anchor tags (using <a(?![a-zA-Z0-9_-]) so <animateTransform> never eats <a> tags!)
+        val pattern = Pattern.compile("<a(?![a-zA-Z0-9_-])([^>]*)>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val hrefAttrPattern = Pattern.compile("href\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE)
+        val matcher = pattern.matcher(html)
+
+        var fallbackTextGateway: String? = null
+        while (matcher.find()) {
+            val attrs = matcher.group(1).orEmpty()
+            val hrefM = hrefAttrPattern.matcher(attrs)
+            if (!hrefM.find()) continue
+            val rawHref = cleanHref(hrefM.group(1).orEmpty())
+            val resolved = resolveUrl(baseUrl, rawHref)
+            if (isGatewayCandidateBlocked(resolved, rawHref)) continue
+
+            val lowerHref = resolved.lowercase()
+            val text = matcher.group(2).orEmpty().replace(Regex("<[^>]*>"), "").trim().lowercase()
+
+            if (lowerHref.contains("gamerxyt.com") ||
+                lowerHref.contains("sportverse.cc") ||
+                lowerHref.contains("hubcloud.php") ||
+                lowerHref.contains("gadgetscloud") ||
+                lowerHref.contains("vcloud.php") ||
+                (isHubcloudHost(runCatching { java.net.URI(resolved).host.orEmpty() }.getOrDefault("")) &&
+                    (lowerHref.contains("/drive/") || lowerHref.contains("/video/") || text.contains("hubcloud")))
+            ) {
+                return resolved
+            }
+
+            if (fallbackTextGateway == null && (
+                    lowerHref.contains("generator") ||
+                        text.contains("generate direct download link") ||
+                        text.contains("download link") ||
+                        text.contains("proceed to download") ||
+                        text.contains("hubcloud server")
+                    )
+            ) {
+                fallbackTextGateway = resolved
+            }
+        }
+        if (fallbackTextGateway != null) return fallbackTextGateway
+
+        // 5. Fallback JavaScript location redirect (skipping onpopstate ad redirects)
+        val sanitizedScriptHtml = html.replace(
+            Regex("window\\.onpopstate\\s*=\\s*function\\s*\\([^)]*\\)\\s*\\{[^}]*\\}", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+            ""
+        )
+        val jsRedirect = Pattern.compile("(?:window\\.)?location(?:\\.href)?\\s*=\\s*[\"'](https?://[^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
+        val jsMatcher = jsRedirect.matcher(sanitizedScriptHtml)
+        while (jsMatcher.find()) {
+            val jsUrl = cleanHref(jsMatcher.group(1).orEmpty())
+            val resolved = resolveUrl(baseUrl, jsUrl)
+            if (!isGatewayCandidateBlocked(resolved, jsUrl) && resolved != baseUrl) {
+                return resolved
+            }
+        }
+
         return null
     }
 
@@ -590,7 +711,7 @@ object HubcloudExtractor {
         return if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) cleaned else {
             try {
                 java.net.URI(baseUrl).resolve(cleaned).toString()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 cleaned
             }
         }
@@ -612,14 +733,14 @@ object HubcloudExtractor {
         val pdDirectMatcher = pdDirectPattern.matcher(html)
         while (pdDirectMatcher.find()) {
             val fileId = pdDirectMatcher.group(1).orEmpty()
-            if (fileId.lowercase() !in BLOCKED_PIXELDRAIN_IDS) {
+            if (fileId.isNotBlank() && fileId.lowercase() !in BLOCKED_PIXELDRAIN_IDS) {
                 val directPd = "https://pixeldrain.com/api/file/$fileId"
                 onPixeldrain(directPd)
             }
         }
 
-        // Anchor tags parsing (supporting dynamic JS getElementById(id).href overrides and HTML entity decoding)
-        val pattern = Pattern.compile("<a([^>]*)>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        // Anchor tags parsing (<a(?![a-zA-Z0-9_-]) prevents <animateTransform> from swallowing <a> tags)
+        val pattern = Pattern.compile("<a(?![a-zA-Z0-9_-])([^>]*)>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
         val hrefAttrPattern = Pattern.compile("href\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE)
         val idAttrPattern = Pattern.compile("id\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
         val matcher = pattern.matcher(html)
@@ -671,21 +792,37 @@ object HubcloudExtractor {
             if (isNonStreamableUrl(resolvedHref)) continue
 
             // 1. PixelDrain detection
-            if (lowerHref.contains("pixeldrain") || lowerHref.contains("pixeldra.in") || lowerText.contains("pixelserver") || lowerText.contains("pixeldrain")) {
+            if (lowerHref.contains("pixeldrain") || lowerHref.contains("pixeldra.in") || lowerHref.contains("pixel.drain") ||
+                lowerText.contains("pixelserver") || lowerText.contains("pixeldrain")
+            ) {
                 val directPd = normalizePixeldrain(resolvedHref)
                 if (directPd.isNotBlank() && !isBlockedUrl(directPd)) {
                     onPixeldrain(directPd)
                 }
             }
-            // 2. FSLv2 Server detection (e.g. Download [FSLv2 Server])
+            // 2. 10Gbps / gpdl.hubcloud.* redirector -> resolve 302 to direct CDN (workers.dev)
+            else if (lowerHref.contains("gpdl.hubcloud") || lowerText.contains("10gbps")) {
+                val redirected = resolveRedirectTargetOnce(resolvedHref, referer = baseUrl)
+                if (!redirected.isNullOrBlank() && isDirectPlayableUrl(redirected)) {
+                    onOther("10Gbps Fast Server", redirected)
+                }
+            }
+            // 3. Skip intermediate HubCloud/HubDrive/VCloud pages here (gateway traversal handles those)
+            else if (isExtractablePageUrl(resolvedHref)) {
+                continue
+            }
+            // 4. FSLv2 Server detection (e.g. Download [FSLv2 Server])
             else if (lowerText.contains("fslv2") || lowerText.contains("fsl v2") || lowerHref.contains("fslv2")) {
                 onFslv2(resolvedHref)
             }
-            // 3. FSL Server detection (e.g. Download [FSL Server])
-            else if (lowerText.contains("fsl server") || lowerText.contains("[fsl server]") || (lowerText.contains("fsl") && !lowerText.contains("v2")) || (lowerHref.contains("fsl") && !lowerHref.contains("fslv2"))) {
+            // 5. FSL Server detection (e.g. Download [FSL Server])
+            else if (lowerText.contains("fsl server") || lowerText.contains("[fsl server]") ||
+                (lowerText.contains("fsl") && !lowerText.contains("v2")) ||
+                (lowerHref.contains("fsl") && !lowerHref.contains("fslv2"))
+            ) {
                 onFsl(resolvedHref)
             }
-            // 4. Cloudflare R2 direct cloud storage links from HubCloud generator
+            // 6. Cloudflare R2 direct cloud storage links from HubCloud generator
             else if (lowerHref.contains("cloudflarestorage.com") || lowerHref.contains("r2.dev")) {
                 if (lowerText.contains("v2") || lowerHref.contains("hub3")) {
                     onFslv2(resolvedHref)
@@ -693,21 +830,20 @@ object HubcloudExtractor {
                     onFsl(resolvedHref)
                 }
             }
-            // 5. Buzz Server / FastDL / direct video streams (e.g. fuckingfast.net, workers.dev, direct .mp4/.mkv/.zip)
+            // 7. Buzz Server / FastDL / workers.dev / direct video streams
             else if (
                 lowerText.contains("buzz") ||
                 lowerHref.contains("fuckingfast.net") ||
                 lowerHref.contains("workers.dev") ||
+                lowerHref.contains("bbdownload") ||
                 lowerHref.endsWith(".mp4") ||
                 lowerHref.endsWith(".mkv") ||
                 lowerHref.endsWith(".zip")
             ) {
-                val label = if (lowerText.contains("buzz") || lowerHref.contains("fuckingfast.net")) {
-                    "Buzz Server"
-                } else if (text.isNotBlank()) {
-                    text
-                } else {
-                    "Direct Media Stream"
+                val label = when {
+                    lowerText.contains("buzz") || lowerHref.contains("fuckingfast.net") -> "Buzz Server"
+                    text.isNotBlank() -> text
+                    else -> "Direct Media Stream"
                 }
                 onOther(label, resolvedHref)
             }
@@ -807,12 +943,16 @@ object HubcloudExtractor {
         var gatewayUrl = ""
         var nextGenUrl = ""
 
-        val anchorPattern = Pattern.compile("<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val anchorPattern = Pattern.compile("<a(?![a-zA-Z0-9_-])([^>]*)>(.*?)</a>", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val hrefAttrPattern = Pattern.compile("href\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
         val matcher = anchorPattern.matcher(html)
 
         while (matcher.find()) {
-            val rawHref = matcher.group(1).orEmpty().trim().replace("&amp;", "&")
-            if (rawHref.isEmpty()) continue
+            val attrs = matcher.group(1).orEmpty()
+            val hrefM = hrefAttrPattern.matcher(attrs)
+            if (!hrefM.find()) continue
+            val rawHref = cleanHref(hrefM.group(1).orEmpty())
+            if (rawHref.isEmpty() || rawHref == "#" || rawHref.startsWith("javascript:", ignoreCase = true)) continue
             val innerHtml = matcher.group(2).orEmpty()
             val text = innerHtml.replace(Regex("<[^>]*>"), "").trim().lowercase()
             val lowerHtml = innerHtml.lowercase()
@@ -895,11 +1035,6 @@ object HubcloudExtractor {
     }
 
     private fun extractTelegramTargetFromTgGoPage(tgGoUrl: String, referer: String? = null): String? {
-        val noRedirectClient = client.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-
         var currentUrl = tgGoUrl.replace("&amp;", "&")
         var currentReferer = referer
 
@@ -910,40 +1045,41 @@ object HubcloudExtractor {
                 reqBuilder.header("Referer", currentReferer)
             }
 
-            val response = noRedirectClient.newCall(reqBuilder.build()).execute()
-            val location = response.header("Location")?.trim()?.replace("&amp;", "&")
-            val body = response.body?.string().orEmpty()
+            noRedirectClient.newCall(reqBuilder.build()).execute().use { response ->
+                val location = response.header("Location")?.trim()?.replace("&amp;", "&")
+                val body = response.body?.string().orEmpty()
 
-            if (!location.isNullOrBlank()) {
-                if (location.startsWith("tg://", ignoreCase = true) ||
-                    ((location.contains("t.me/") || location.contains("telegram.me/")) && !isIgnoredTelegramChannel(location))
-                ) {
-                    return formatTgUrl(location)
+                if (!location.isNullOrBlank()) {
+                    if (location.startsWith("tg://", ignoreCase = true) ||
+                        ((location.contains("t.me/") || location.contains("telegram.me/")) && !isIgnoredTelegramChannel(location))
+                    ) {
+                        return formatTgUrl(location)
+                    }
+                    if (response.code in 300..399) {
+                        currentReferer = currentUrl
+                        currentUrl = resolveUrl(currentUrl, location)
+                        return@use
+                    }
                 }
-                if (response.code in 300..399) {
-                    currentReferer = currentUrl
-                    currentUrl = resolveUrl(currentUrl, location)
-                    continue
+
+                // Check direct tg:// URL in HTML (meta refresh, anchor href, or JS script)
+                val tgSchemeMatcher = Pattern.compile("(tg://resolve\\?[^\\s\"'<>]+|tg://[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE).matcher(body)
+                if (tgSchemeMatcher.find()) {
+                    val found = tgSchemeMatcher.group(1).orEmpty().replace("&amp;", "&")
+                    if (found.isNotBlank()) return formatTgUrl(found)
                 }
-            }
 
-            // Check direct tg:// URL in HTML (meta refresh, anchor href, or JS script)
-            val tgSchemeMatcher = Pattern.compile("(tg://resolve\\?[^\\s\"'<>]+|tg://[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE).matcher(body)
-            if (tgSchemeMatcher.find()) {
-                val found = tgSchemeMatcher.group(1).orEmpty().replace("&amp;", "&")
-                if (found.isNotBlank()) return formatTgUrl(found)
-            }
-
-            // Check https://t.me/... or https://telegram.me/... in HTML
-            val tMeMatcher = Pattern.compile("(https?://(?:t\\.me|telegram\\.me)/[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE).matcher(body)
-            while (tMeMatcher.find()) {
-                val candidate = tMeMatcher.group(1).orEmpty().replace("&amp;", "&")
-                if (candidate.isNotBlank() && !isIgnoredTelegramChannel(candidate)) {
-                    return formatTgUrl(candidate)
+                // Check https://t.me/... or https://telegram.me/... in HTML
+                val tMeMatcher = Pattern.compile("(https?://(?:t\\.me|telegram\\.me)/[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE).matcher(body)
+                while (tMeMatcher.find()) {
+                    val candidate = tMeMatcher.group(1).orEmpty().replace("&amp;", "&")
+                    if (candidate.isNotBlank() && !isIgnoredTelegramChannel(candidate)) {
+                        return formatTgUrl(candidate)
+                    }
                 }
-            }
 
-            break
+                return null
+            }
         }
         return null
     }
@@ -955,18 +1091,20 @@ object HubcloudExtractor {
             val req = Request.Builder()
                 .url(apiUrl)
                 .header("Accept", "application/json")
+                .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
                 .build()
-            val res = client.newCall(req).execute()
-            if (!res.isSuccessful) return null
-            val body = res.body?.string().orEmpty()
-            val urlMatch = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(body)
-            if (urlMatch.find()) {
-                val extracted = urlMatch.group(1).orEmpty()
-                    .replace("\\/", "/")
-                    .replace("\\u0026", "&")
-                    .trim()
-                if (extracted.isNotBlank()) formatTgUrl(extracted) else null
-            } else null
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body?.string().orEmpty()
+                val urlMatch = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(body)
+                if (urlMatch.find()) {
+                    val extracted = urlMatch.group(1).orEmpty()
+                        .replace("\\/", "/")
+                        .replace("\\u0026", "&")
+                        .trim()
+                    if (extracted.isNotBlank()) formatTgUrl(extracted) else null
+                } else null
+            }
         } catch (_: Exception) {
             null
         }

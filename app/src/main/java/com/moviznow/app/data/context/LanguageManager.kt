@@ -99,6 +99,9 @@ class LanguageManager(context: Context) {
         "Sync failed. Please retry." to Pair("Sync nakam ho gaya. Dobara koshish karein.", "سنک ناکام ہو گیا۔ دوبارہ کوشش کریں۔"),
         "You are currently offline" to Pair("Aap offline hain", "آپ آف لائن ہیں"),
         "Account has been deactivated." to Pair("Account deactivate ho chuka hai.", "اکاؤنٹ غیر فعال کر دیا گیا ہے۔"),
-        "content updated" to Pair("content update huwa", "مواد اپ ڈیٹ ہوا")
+        "content updated" to Pair("content update huwa", "مواد اپ ڈیٹ ہوا"),
+        "Extraction Error" to Pair("Link Nikalney Mein Masla", "لنک نکالنے میں خرابی"),
+        "Error in extracting links, please try again" to Pair("Link nikalne mein masla hua, dobara koshish karein.", "لنک نکالنے میں غلطی ہوئی، براہ کرم دوبارہ کوشش کریں"),
+        "Your session has expired or needs verification. Please sign in again to continue syncing." to Pair("Aap ka session khatam ho gaya hai ya tasdeeq zaroori hai. Sync jari rakhne ke liye dobara sign in karein.", "آپ کا سیشن ختم ہو گیا ہے یا تصدیق درکار ہے۔ سنک جاری رکھنے کے لیے دوبارہ سائن ان کریں۔")
     )
 }

@@ -12,13 +12,19 @@ import kotlinx.coroutines.withContext
 
 object SyncUserDataManager {
 
+    @Volatile
+    var lastSyncException: Exception? = null
+        private set
+
     suspend fun executeSyncUserData(
         context: Context,
         currentUserUid: String,
         currentProfile: UserProfile?,
-        reason: String = "manual"
+        reason: String = "manual",
+        saveUnifiedTimestamps: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         if (currentUserUid.isBlank()) return@withContext false
+        lastSyncException = null
 
         val safeStorage = SafeStorage.getInstance(context)
         val firestore = try {
@@ -49,9 +55,25 @@ object SyncUserDataManager {
             !pendingUserUpdates.isNullOrEmpty() ||
             safeStorage.needsUserSync()
         val needsAndroidFlag = safeStorage.getItem("android_flag_synced_$currentUserUid") != "true"
-        val isPeriodic10hSync = reason == "10_hour_sync" || reason == "auto_10h"
+        val isPeriodicAutoSync = reason == "10_hour_sync" ||
+            reason == "auto_10h" ||
+            reason == "retry_sync" ||
+            reason == "fcm_sync"
 
-        if (hasRealPendingChanges || needsAndroidFlag || isPeriodic10hSync) {
+        if (hasRealPendingChanges || needsAndroidFlag || isPeriodicAutoSync) {
+            // Verify FirebaseAuth session before writing to Firestore (except legacy synthetic user_ IDs)
+            val authUser = try {
+                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            } catch (_: Exception) {
+                null
+            }
+            if (authUser == null && !currentUserUid.startsWith("user_")) {
+                val authErr = SecurityException("Sign in required")
+                lastSyncException = authErr
+                safeStorage.setNeedsUserSync(true)
+                return@withContext false
+            }
+
             val updatesToPush = mutableMapOf<String, Any>()
 
             if (pendingFavs != null) updatesToPush["favorites"] = pendingFavs
@@ -118,7 +140,7 @@ object SyncUserDataManager {
                     batch.commit().await()
                     ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(currentUserUid to nowUtc)))
                 } else {
-                    // Heartbeat-only 10h activity timestamp update: write 1 doc and do not bump chunk_meta/versions
+                    // Heartbeat-only periodic activity timestamp update: write 1 doc and do not bump chunk_meta/versions
                     userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
                 }
 
@@ -130,20 +152,23 @@ object SyncUserDataManager {
 
             } catch (syncErr: Exception) {
                 syncErr.printStackTrace()
+                lastSyncException = syncErr
                 safeStorage.setNeedsUserSync(true)
                 return@withContext false
             }
         }
 
-        // Save 10-hour refresh & sync timestamp upon successful sync
-        val nowMs = System.currentTimeMillis().toString()
-        val prefs = context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString("last_user_refresh_and_sync_time_$currentUserUid", nowMs)
-            .putString("last_unified_10h_refresh_sync_time_v2_$currentUserUid", nowMs)
-            .putString("last_sync_or_refresh_time", nowMs)
-            .apply()
-        safeStorage.setItem("last_sync_or_refresh_time", nowMs)
+        if (saveUnifiedTimestamps) {
+            val now = System.currentTimeMillis()
+            val nowMs = now.toString()
+            val prefs = context.getSharedPreferences("moviznow_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("last_user_refresh_and_sync_time_$currentUserUid", nowMs)
+                .putString("last_unified_10h_refresh_sync_time_v2_$currentUserUid", nowMs)
+                .putString("last_sync_or_refresh_time", nowMs)
+                .apply()
+            safeStorage.setItem("last_sync_or_refresh_time", nowMs)
+        }
 
         true
     }

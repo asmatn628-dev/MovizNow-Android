@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.moviznow.app.data.extractor.HubcloudExtractor
+import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.StreamLink
 import com.moviznow.app.data.util.ContentFormatters
@@ -214,6 +216,7 @@ class MainActivity : AppCompatActivity() {
                 extras.containsKey("from") ||
                 extras.containsKey("syncScope") ||
                 extras.containsKey("orderId") ||
+                extras.containsKey("assignedContentIds") ||
                 msgType.isNotBlank()
             if (hasFcmExtras) {
                 val scopes = mutableSetOf("notifications")
@@ -226,13 +229,15 @@ class MainActivity : AppCompatActivity() {
                 if (msgType in setOf(
                         "membership_update", "membership_expiry", "membership",
                         "order_approved", "order_declined", "order_updated", "order_status",
-                        "account_updated", "user_updated", "plan_updated"
-                    ) || (msgType != "new_order" && (!extras.getString("orderId").isNullOrBlank() || !extras.getString("orderStatus").isNullOrBlank()))
+                        "account_updated", "user_updated", "plan_updated",
+                        "assigned_content_updated", "assigned_content", "content_assigned"
+                    ) || (msgType != "new_order" && (!extras.getString("orderId").isNullOrBlank() || !extras.getString("orderStatus").isNullOrBlank() || !extras.getString("assignedContentIds").isNullOrBlank()))
                 ) {
                     scopes.add("profile")
                 }
                 if (!extras.getString("contentId").isNullOrBlank() ||
-                    msgType in setOf("movie", "series", "collection", "content", "new_content")
+                    !extras.getString("assignedContentIds").isNullOrBlank() ||
+                    msgType in setOf("movie", "series", "collection", "content", "new_content", "assigned_content_updated", "assigned_content", "content_assigned")
                 ) {
                     scopes.add("catalog")
                 }
@@ -508,6 +513,7 @@ class MainActivity : AppCompatActivity() {
 
                 // Active Streaming & Modal state
                 var isExtracting by remember { mutableStateOf(false) }
+                var showExtractionErrorDialog by remember { mutableStateOf(false) }
                 var activeStreamUrl by remember { mutableStateOf<String?>(null) }
                 var activeStreamTitle by remember { mutableStateOf<String?>(null) }
                 var activeStreamCandidates by remember { mutableStateOf<List<com.moviznow.app.data.model.CandidateLink>>(emptyList()) }
@@ -534,6 +540,9 @@ class MainActivity : AppCompatActivity() {
                         }
                         showPlaybackOptions -> {
                             showPlaybackOptions = false
+                        }
+                        showExtractionErrorDialog -> {
+                            showExtractionErrorDialog = false
                         }
                         isSearchActive -> {
                             isSearchActive = false
@@ -813,6 +822,15 @@ class MainActivity : AppCompatActivity() {
                                 try {
                                     if (com.moviznow.app.data.util.SafeStorage.getInstance(this@MainActivity).hasFcmRefreshPending()) {
                                         com.moviznow.app.data.updater.RefreshAppDataManager.executeFcmImmediateRefresh(this@MainActivity)
+                                    }
+                                    val uid = activeAuthUid ?: userProfile?.uid
+                                    if (!uid.isNullOrBlank()) {
+                                        com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
+                                            context = this@MainActivity,
+                                            currentUserUid = uid,
+                                            currentProfile = userProfile,
+                                            reason = "app_open"
+                                        )
                                     }
                                     val canSyncCatalog = userProfile != null && !userProfile!!.isPendingStandardUser
                                     if (isCatalogLoaded && canSyncCatalog) {
@@ -1213,11 +1231,22 @@ class MainActivity : AppCompatActivity() {
                     coroutineScope.launch {
                         isExtracting = true
                         activeStreamTitle = formattedTitle
+                        val rawUrl = link.url.trim()
+                        val needsExtraction = HubcloudExtractor.isExtractablePageUrl(rawUrl)
                         try {
-                            val result = HubcloudExtractor.extract(link.url)
-                            val finalUrl = result.directUrl ?: link.url
+                            val result = if (needsExtraction) {
+                                StreamExtractor.extractStream(rawUrl)
+                            } else {
+                                com.moviznow.app.data.model.ExtractionResult(isSuccess = true, directUrl = rawUrl)
+                            }
+                            if (needsExtraction && !StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
+                                showExtractionErrorDialog = true
+                                return@launch
+                            }
+                            val sortedCands = StreamExtractor.sortStreamCandidates(result.candidates)
+                            val finalUrl = StreamExtractor.pickBestStreamUrl(result, rawUrl)
                             activeStreamUrl = finalUrl
-                            activeStreamCandidates = result.candidates
+                            activeStreamCandidates = sortedCands
                             activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
                                 contentKey = contentKey,
                                 content = content,
@@ -1226,26 +1255,30 @@ class MainActivity : AppCompatActivity() {
                                 selectedLinkId = link.id,
                                 selectedQualityLabel = resolvedQuality,
                                 qualityOptions = qualityOptions.map {
-                                    if (it.id == link.id) it.copy(resolvedUrl = finalUrl, candidates = result.candidates) else it
+                                    if (it.id == link.id) it.copy(resolvedUrl = finalUrl, candidates = sortedCands) else it
                                 },
-                                candidates = result.candidates
+                                candidates = sortedCands
                             )
                             showPlaybackOptions = true
                         } catch (e: Exception) {
-                            activeStreamUrl = link.url
-                            val fallbackCandidates = listOf(com.moviznow.app.data.model.CandidateLink("Direct Stream", link.url))
-                            activeStreamCandidates = fallbackCandidates
-                            activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
-                                contentKey = contentKey,
-                                content = content,
-                                title = formattedTitle,
-                                streamUrl = link.url,
-                                selectedLinkId = link.id,
-                                selectedQualityLabel = resolvedQuality,
-                                qualityOptions = qualityOptions,
-                                candidates = fallbackCandidates
-                            )
-                            showPlaybackOptions = true
+                            if (needsExtraction) {
+                                showExtractionErrorDialog = true
+                            } else {
+                                activeStreamUrl = rawUrl
+                                val fallbackCandidates = listOf(com.moviznow.app.data.model.CandidateLink("Direct Stream", rawUrl))
+                                activeStreamCandidates = fallbackCandidates
+                                activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
+                                    contentKey = contentKey,
+                                    content = content,
+                                    title = formattedTitle,
+                                    streamUrl = rawUrl,
+                                    selectedLinkId = link.id,
+                                    selectedQualityLabel = resolvedQuality,
+                                    qualityOptions = qualityOptions,
+                                    candidates = fallbackCandidates
+                                )
+                                showPlaybackOptions = true
+                            }
                         } finally {
                             isExtracting = false
                         }
@@ -1253,6 +1286,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val syncStatus by com.moviznow.app.data.updater.RefreshAppDataManager.syncStatus.collectAsState()
+                val authRequiredPrompt by com.moviznow.app.data.updater.RefreshAppDataManager.authRequiredPrompt.collectAsState()
                 val isSyncing = syncStatus is com.moviznow.app.data.updater.SyncStatus.Syncing
 
                 val lastExportedAtPkt by catalogRepo.lastExportedAtPkt.collectAsState()
@@ -2245,6 +2279,95 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                             }
+                        }
+
+                        // Extraction Error Modal
+                        if (showExtractionErrorDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showExtractionErrorDialog = false },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = Color(0xFFEF4444)
+                                    )
+                                },
+                                title = {
+                                    Text(
+                                        text = languageManager.t("Extraction Error"),
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                    )
+                                },
+                                text = {
+                                    Text(text = languageManager.t("Error in extracting links, please try again"))
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = { showExtractionErrorDialog = false },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFEF4444),
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text(
+                                            text = languageManager.t("Close"),
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            )
+                        }
+
+                        // Auth Re-login Required Modal
+                        authRequiredPrompt?.let { promptMessage ->
+                            AlertDialog(
+                                onDismissRequest = {
+                                    com.moviznow.app.data.updater.RefreshAppDataManager.clearAuthRequiredPrompt()
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF59E0B)
+                                    )
+                                },
+                                title = {
+                                    Text(
+                                        text = languageManager.t("Sign in required"),
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                    )
+                                },
+                                text = {
+                                    Text(text = languageManager.t(promptMessage))
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            com.moviznow.app.data.updater.RefreshAppDataManager.clearAuthRequiredPrompt()
+                                            firestoreRepo.signOut()
+                                            navigateTo("login")
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Emerald500,
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text(
+                                            text = languageManager.t("Log In"),
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                        )
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = {
+                                            com.moviznow.app.data.updater.RefreshAppDataManager.clearAuthRequiredPrompt()
+                                        }
+                                    ) {
+                                        Text(text = languageManager.t("Close"))
+                                    }
+                                }
+                            )
                         }
 
                         // Playback Options Bottom Sheet Modal

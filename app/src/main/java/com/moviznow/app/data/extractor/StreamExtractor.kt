@@ -20,20 +20,38 @@ object StreamExtractor {
     private val cache = ConcurrentHashMap<String, Pair<ExtractionResult, Long>>()
     private const val CACHE_TTL_MS = 15 * 60 * 1000L // 15 minutes
 
+    fun hasValidExtractedStream(result: ExtractionResult?, originalUrl: String = ""): Boolean {
+        if (result == null || !result.isSuccess) return false
+        val cleanOriginal = HubcloudExtractor.cleanHref(originalUrl)
+        val hasDirectCandidate = result.candidates.any { cand ->
+            val u = HubcloudExtractor.cleanHref(cand.url)
+            u.isNotBlank() &&
+                u != cleanOriginal &&
+                HubcloudExtractor.isDirectPlayableUrl(u)
+        }
+        if (hasDirectCandidate) return true
+        val topUrl = result.directUrl?.let { HubcloudExtractor.cleanHref(it) }.orEmpty()
+        return topUrl.isNotBlank() &&
+            topUrl != cleanOriginal &&
+            HubcloudExtractor.isDirectPlayableUrl(topUrl)
+    }
+
     suspend fun extractStream(rawUrl: String, force: Boolean = false): ExtractionResult = withContext(Dispatchers.IO) {
         val cleanUrl = HubcloudExtractor.normalizeUrl(rawUrl)
         val now = System.currentTimeMillis()
 
         if (!force) {
             val cached = cache[cleanUrl]
-            if (cached != null && now - cached.second < CACHE_TTL_MS && cached.first.isSuccess) {
+            if (cached != null && now - cached.second < CACHE_TTL_MS && hasValidExtractedStream(cached.first, rawUrl)) {
                 return@withContext cached.first
             }
         }
 
-        val result = HubcloudExtractor.extract(cleanUrl)
-        if (result.isSuccess) {
+        val result = HubcloudExtractor.extract(rawUrl)
+        if (hasValidExtractedStream(result, rawUrl)) {
             cache[cleanUrl] = Pair(result, now)
+        } else {
+            cache.remove(cleanUrl)
         }
         result
     }
@@ -42,12 +60,12 @@ object StreamExtractor {
         val cleanUrl = HubcloudExtractor.normalizeUrl(rawUrl)
         val cached = cache[cleanUrl] ?: return null
         val now = System.currentTimeMillis()
-        return if (now - cached.second < CACHE_TTL_MS && cached.first.isSuccess) cached.first else null
+        return if (now - cached.second < CACHE_TTL_MS && hasValidExtractedStream(cached.first, rawUrl)) cached.first else null
     }
 
     fun sortStreamCandidates(candidates: List<CandidateLink>): List<CandidateLink> {
         return candidates
-            .filterNot { HubcloudExtractor.isNonStreamableUrl(it.url) }
+            .filter { HubcloudExtractor.isDirectPlayableUrl(it.url) }
             .sortedBy { cand ->
                 val t = cand.text.lowercase()
                 val u = cand.url.lowercase()
@@ -63,7 +81,7 @@ object StreamExtractor {
     fun pickBestStreamUrl(result: ExtractionResult, fallbackRawUrl: String): String {
         val sorted = sortStreamCandidates(result.candidates)
         return sorted.firstOrNull()?.url
-            ?: result.directUrl?.takeIf { it.isNotBlank() && !HubcloudExtractor.isNonStreamableUrl(it) }
+            ?: result.directUrl?.takeIf { HubcloudExtractor.isDirectPlayableUrl(it) }
             ?: fallbackRawUrl
     }
 

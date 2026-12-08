@@ -84,6 +84,9 @@ class MovizNowApp : Application(), ImageLoaderFactory {
 
         // 4. Sync launcher icon with current device Light/Dark theme
         syncLauncherIconWithDeviceTheme(resources.configuration)
+
+        // 5. Schedule background 10-hour auto refresh/sync job
+        com.moviznow.app.data.service.MovizBackgroundSyncJobService.schedulePeriodic10HourSync(this)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

@@ -66,6 +66,18 @@ class FirestoreRepository(private val context: Context) {
 
     private val profileSyncMutex = Mutex()
 
+    @Volatile
+    var lastProfileFetchException: Exception? = null
+        private set
+
+    @Volatile
+    var lastNotifFetchException: Exception? = null
+        private set
+
+    @Volatile
+    var lastProfileDeletedOrMissing: Boolean = false
+        private set
+
     init {
         // 1. Instant 0ms startup load from local cache (NO direct Firestore listeners)
         loadCachedData()
@@ -148,6 +160,12 @@ class FirestoreRepository(private val context: Context) {
                     )
                 }
             } else {
+                val hadUnexpectedCachedUser = safeStorage.getCachedProfile()?.let { !it.uid.startsWith("user_") } == true
+                if (hadUnexpectedCachedUser) {
+                    com.moviznow.app.data.updater.RefreshAppDataManager.triggerAuthRequired(
+                        "Your session has expired or needs verification. Please sign in again to continue syncing."
+                    )
+                }
                 _isProfileSyncing.value = false
                 _currentUserProfile.value = null
                 safeStorage.getCachedNotifications()?.let { cachedList ->
@@ -726,6 +744,8 @@ class FirestoreRepository(private val context: Context) {
     suspend fun fetchUserProfileDirect(uid: String): Boolean = withContext(Dispatchers.IO) {
         if (uid.isBlank()) return@withContext false
         profileSyncMutex.withLock {
+            lastProfileFetchException = null
+            lastProfileDeletedOrMissing = false
             try {
                 val currentUser = auth.currentUser
                 val rawAuthEmail = if (currentUser?.uid == uid) currentUser.email?.trim().orEmpty() else ""
@@ -865,6 +885,10 @@ class FirestoreRepository(private val context: Context) {
                         photoUrl = mergedPhoto
                     )
                     val normalized = UsersUtils.normalizeUserStatusAndExpiry(profileWithDefaults)
+                    if (normalized.status == "deleted") {
+                        lastProfileDeletedOrMissing = true
+                        return@withLock false
+                    }
 
                     _currentUserProfile.value = normalized
                     safeStorage.setCachedProfile(normalized)
@@ -895,6 +919,10 @@ class FirestoreRepository(private val context: Context) {
                     }
                     true
                 } else {
+                    if (ownData == null && oldDocIds.isEmpty() && !uid.startsWith("user_") && safeStorage.getCachedProfile()?.uid == uid) {
+                        lastProfileDeletedOrMissing = true
+                        return@withLock false
+                    }
                     // Either brand new user OR merging one or more same-email/phone docs into users/{uid}
                     val orderedDocs = matchedDocsById.entries.map { it.key to it.value }
                     val mergedMap = mergeMatchedUserMaps(
@@ -947,6 +975,7 @@ class FirestoreRepository(private val context: Context) {
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
+                lastProfileFetchException = e
                 false
             }
         }
@@ -957,8 +986,15 @@ class FirestoreRepository(private val context: Context) {
      * Matches web NotificationContext.tsx chunked storage and audience filtering.
      */
     suspend fun fetchNotificationsDirect(forceRefresh: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        lastNotifFetchException = null
         try {
             val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = forceRefresh)
+            val metaError = ChunkMetaUtils.lastException
+            if (metaError != null && versions.isEmpty()) {
+                lastNotifFetchException = metaError
+                return@withContext false
+            }
+
             val chunksToFetch = linkedSetOf<String>()
             val notifMeta = versions["notifications"] as? Map<*, *>
 
@@ -992,10 +1028,13 @@ class FirestoreRepository(private val context: Context) {
             chunksToFetch.add("notification_chunk_0")
 
             val notifMap = linkedMapOf<String, InAppNotification>()
+            var lastChunkError: Exception? = null
+            var anyChunkReadSucceeded = false
 
             for (chunkId in chunksToFetch) {
                 try {
                     val chunkDoc = firestore.collection("notification_chunks").document(chunkId).get().await()
+                    anyChunkReadSucceeded = true
                     if (chunkDoc.exists()) {
                         val items = chunkDoc.get("items") as? Map<*, *>
                         items?.forEach { (key, rawVal) ->
@@ -1007,13 +1046,16 @@ class FirestoreRepository(private val context: Context) {
                             }
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    lastChunkError = e
+                }
             }
 
             // Fallback to top-level notifications collection if chunks are empty
             if (notifMap.isEmpty()) {
                 try {
                     val snapshot = firestore.collection("notifications").get().await()
+                    anyChunkReadSucceeded = true
                     snapshot.documents.forEach { doc ->
                         val data = doc.data ?: return@forEach
                         val title = (data["title"] as? String).orEmpty()
@@ -1021,7 +1063,14 @@ class FirestoreRepository(private val context: Context) {
                             notifMap[doc.id] = parseNotificationFromMap(doc.id, data)
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    lastChunkError = e
+                }
+            }
+
+            if (!anyChunkReadSucceeded && lastChunkError != null) {
+                lastNotifFetchException = lastChunkError
+                return@withContext false
             }
 
             val allNotifs = notifMap.values.sortedByDescending {
@@ -1034,6 +1083,7 @@ class FirestoreRepository(private val context: Context) {
             true
         } catch (e: Exception) {
             e.printStackTrace()
+            lastNotifFetchException = e
             false
         }
     }
@@ -2062,10 +2112,13 @@ class FirestoreRepository(private val context: Context) {
         if (!currentUid.isNullOrBlank()) {
             safeStorage.removeItem("android_flag_synced_$currentUid")
         }
+        com.moviznow.app.data.updater.RefreshAppDataManager.stopAutoTimer()
+        com.moviznow.app.data.updater.RefreshAppDataManager.resetRetryState(context, currentUid)
+        com.moviznow.app.data.updater.RefreshAppDataManager.clearAuthRequiredPrompt()
         com.moviznow.app.data.service.MovizFirebaseMessagingService.onUserSignedOut(context, currentUid)
-        auth.signOut()
         _currentUserProfile.value = null
         safeStorage.clearCachedProfile()
+        auth.signOut()
     }
 
     suspend fun getWhitelistedPhoneRecord(phone: String): WhitelistedPhoneRecord {

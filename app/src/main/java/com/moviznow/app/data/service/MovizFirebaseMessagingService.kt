@@ -480,6 +480,37 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 false
             }
         }
+
+        fun showAuthRequiredNotification(context: Context, message: String) {
+            try {
+                val appCtx = context.applicationContext
+                ensureNotificationChannel(appCtx)
+                val loginIntent = Intent(appCtx, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    data = android.net.Uri.parse("moviznow://login")
+                }
+                val pendingIntent = PendingIntent.getActivity(
+                    appCtx,
+                    41099,
+                    loginIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification_logo)
+                    .setColor(ContextCompat.getColor(appCtx, R.color.brand_emerald))
+                    .setContentTitle("Sign in required")
+                    .setContentText(message)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setContentIntent(pendingIntent)
+                    .build()
+                val notificationManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notificationManager.notify(41099, notification)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     override fun onNewToken(token: String) {
@@ -540,18 +571,27 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             posterBitmap = posterBitmap
         )
 
-        // Synchronously wait up to 8s within FCM's background wake window so Firestore & catalog refresh complete even if app is backgrounded/closed
+        // Synchronously wait up to 10s within FCM's background wake window so Firestore & catalog refresh complete even if app is backgrounded/closed
+        var refreshSucceeded = false
         try {
-            runBlocking {
-                withTimeoutOrNull(8_000L) {
+            refreshSucceeded = runBlocking {
+                withTimeoutOrNull(10_000L) {
                     com.moviznow.app.data.updater.RefreshAppDataManager.executeFcmImmediateRefresh(
                         context = applicationContext,
-                        scopes = scopes
+                        scopes = scopes,
+                        triggerRetryOnFailure = true
                     )
-                }
+                } == true
             }
         } catch (e: Exception) {
-            Log.w(TAG, "FCM immediate refresh deferred to resume: ${e.message}")
+            Log.w(TAG, "FCM immediate refresh deferred to retry: ${e.message}")
+        }
+
+        val authMsg = com.moviznow.app.data.updater.RefreshAppDataManager.authRequiredPrompt.value
+        if (authMsg != null) {
+            showAuthRequiredNotification(applicationContext, authMsg)
+        } else if (!refreshSucceeded) {
+            com.moviznow.app.data.updater.RefreshAppDataManager.scheduleBackgroundRetry(applicationContext)
         }
     }
 
@@ -578,14 +618,25 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             "order_declined",
             "order_updated",
             "order_status",
+            "order_created",
             "account_updated",
             "user_updated",
-            "plan_updated"
+            "plan_updated",
+            "subscription_updated",
+            "vip_activated",
+            "trial_activated",
+            "renewal",
+            "payment_approved",
+            "payment_declined",
+            "assigned_content_updated",
+            "assigned_content",
+            "content_assigned"
         )
         val hasOrderSignal = msgType != "new_order" && (
             !dataMap["orderId"].isNullOrBlank() ||
             !dataMap["orderStatus"].isNullOrBlank() ||
-            !dataMap["newExpiryDate"].isNullOrBlank()
+            !dataMap["newExpiryDate"].isNullOrBlank() ||
+            !dataMap["assignedContentIds"].isNullOrBlank()
         )
         val combinedText = "$title $body".lowercase()
         val looksLikeProfilePush = combinedText.contains("membership") ||
@@ -593,14 +644,29 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             combinedText.contains("approved") ||
             combinedText.contains("declined") ||
             combinedText.contains("expired") ||
-            combinedText.contains("extended")
+            combinedText.contains("extended") ||
+            combinedText.contains("subscription") ||
+            combinedText.contains("trial") ||
+            combinedText.contains("vip") ||
+            combinedText.contains("payment") ||
+            combinedText.contains("assigned")
 
         if (isProfileType || hasOrderSignal || looksLikeProfilePush) {
             scopes.add("profile")
         }
 
-        val isCatalogType = msgType in setOf("movie", "series", "collection", "content", "new_content") ||
-            !dataMap["contentId"].isNullOrBlank()
+        val isCatalogType = msgType in setOf(
+            "movie",
+            "series",
+            "collection",
+            "content",
+            "new_content",
+            "assigned_content_updated",
+            "assigned_content",
+            "content_assigned"
+        ) ||
+            !dataMap["contentId"].isNullOrBlank() ||
+            !dataMap["assignedContentIds"].isNullOrBlank()
         if (isCatalogType) {
             scopes.add("catalog")
         }
@@ -622,7 +688,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         val orderId = dataMap["orderId"].orEmpty().trim()
         val userId = dataMap["userId"].orEmpty().trim()
-        val isOrderAlert = dataMap["type"] == "new_order" || orderId.isNotBlank()
+        val isOrderAlert = dataMap["type"] == "new_order"
 
         fun buildAdminOrderActionPendingIntent(action: String, requestCode: Int): PendingIntent {
             val appUrl = when (action) {

@@ -99,9 +99,16 @@ fun PlaybackOptionsModal(
     val sectionSpacing = if (isLandscape) 8.dp else 10.dp
 
     // Sort candidates: Pixeldrain first (Server 1), then FSLv2 (Server 2), then FSL (Server 3), then others
+    fun isSafeStreamOrLocalUrl(url: String): Boolean {
+        val trimmed = url.trim().lowercase()
+        if (trimmed.isBlank()) return false
+        if (trimmed.startsWith("file://") || trimmed.startsWith("content://")) return true
+        return HubcloudExtractor.isDirectPlayableUrl(url)
+    }
+
     val sortedCandidates = remember(candidates, streamUrl) {
-        val validCandidates = candidates.filterNot { cand ->
-            com.moviznow.app.data.extractor.HubcloudExtractor.isNonStreamableUrl(cand.url)
+        val validCandidates = candidates.filter { cand ->
+            isSafeStreamOrLocalUrl(cand.url)
         }
         val list = if (validCandidates.isNotEmpty()) {
             validCandidates.sortedBy { cand ->
@@ -114,7 +121,7 @@ fun PlaybackOptionsModal(
                     else -> 3
                 }
             }
-        } else if (streamUrl.isNotBlank() && !com.moviznow.app.data.extractor.HubcloudExtractor.isNonStreamableUrl(streamUrl)) {
+        } else if (isSafeStreamOrLocalUrl(streamUrl)) {
             listOf(CandidateLink(text = "Direct Server", url = streamUrl))
         } else {
             emptyList()
@@ -123,7 +130,10 @@ fun PlaybackOptionsModal(
     }
 
     var selectedUrl by remember(streamUrl, sortedCandidates) {
-        mutableStateOf(sortedCandidates.firstOrNull()?.url ?: streamUrl)
+        mutableStateOf(
+            sortedCandidates.firstOrNull()?.url
+                ?: if (isSafeStreamOrLocalUrl(streamUrl)) streamUrl else ""
+        )
     }
     val downloadTasks by InAppDownloadManager.getInstance(context).tasks.collectAsState()
     val existingCompletedZipTask = remember(isZip, downloadTasks, contentKey, sourceUrl, selectedUrl) {

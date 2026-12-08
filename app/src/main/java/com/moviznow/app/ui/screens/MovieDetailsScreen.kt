@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Recommend
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.download.DownloadedMediaMatcher
+import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.model.ContentItem
@@ -258,6 +260,10 @@ fun MovieDetailsScreen(
             ?: com.moviznow.app.data.context.SettingsManager(context)
     }
     val appSettings by settingsManager.settings.collectAsState()
+    val langMgr = remember {
+        (context.applicationContext as? com.moviznow.app.MovizNowApp)?.languageManager
+            ?: com.moviznow.app.data.context.LanguageManager(context)
+    }
 
     // Modal & Extraction states
     var showPosterLightbox by remember { mutableStateOf(false) }
@@ -298,6 +304,7 @@ fun MovieDetailsScreen(
     var activePlaybackIsMkv by remember { mutableStateOf(false) }
     var extractingLinkId by remember { mutableStateOf<String?>(null) }
     var isDirectPlaying by remember { mutableStateOf(false) }
+    var showExtractionErrorDialog by remember { mutableStateOf(false) }
 
     // Locked Content Dialog state
     var showLockedDialog by remember { mutableStateOf(false) }
@@ -593,7 +600,8 @@ fun MovieDetailsScreen(
             activePlaybackTitle = label
             activePlaybackLinkName = resolvedQuality
             activePlaybackLinkSize = sizeDisplay
-            activePlaybackUrl = localDirectUri ?: result?.directUrl ?: rawUrl
+            activePlaybackUrl = localDirectUri
+                ?: (if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl)
             activePlaybackSourceUrl = rawUrl
             activeCandidates = if (localDirectUri != null) emptyList() else result?.candidates.orEmpty()
             activePlaybackContentKey = contentKey
@@ -608,8 +616,10 @@ fun MovieDetailsScreen(
 
         val canCrossMatchLocal = !isZip && !isMkv && !link.isSample && link.id != "sample"
         val now = System.currentTimeMillis()
-        val cachedEntry = streamExtractionCache[rawUrl]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
-            ?: StreamExtractor.getCachedExtraction(rawUrl)
+        val cachedEntry = (
+            streamExtractionCache[rawUrl]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
+                ?: StreamExtractor.getCachedExtraction(rawUrl)
+            )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
 
         scope.launch {
             val localSources = if (canCrossMatchLocal) {
@@ -632,6 +642,11 @@ fun MovieDetailsScreen(
                 return@launch
             }
 
+            if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
+                openModalWith(cachedEntry ?: ExtractionResult(isSuccess = true, directUrl = rawUrl), localSources)
+                return@launch
+            }
+
             if (cachedEntry != null) {
                 openModalWith(cachedEntry, localSources)
                 return@launch
@@ -643,11 +658,12 @@ fun MovieDetailsScreen(
             }
             extractingLinkId = null
 
-            if (result.isSuccess && (!result.directUrl.isNullOrBlank() || result.candidates.isNotEmpty())) {
+            if (StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
                 streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
+                openModalWith(result, localSources)
+            } else {
+                showExtractionErrorDialog = true
             }
-
-            openModalWith(result, localSources)
         }
     }
 
@@ -917,8 +933,16 @@ fun MovieDetailsScreen(
                     }
                 }
 
-                val cached = StreamExtractor.getCachedExtraction(rawUrl)
-                    ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                val cached = (
+                    StreamExtractor.getCachedExtraction(rawUrl)
+                        ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                    )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+
+                if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
+                    launchDirectSeries(cached ?: ExtractionResult(isSuccess = true, directUrl = rawUrl))
+                    return@launch
+                }
+
                 if (cached != null) {
                     launchDirectSeries(cached)
                     return@launch
@@ -927,10 +951,12 @@ fun MovieDetailsScreen(
                 isDirectPlaying = true
                 val result = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
                 isDirectPlaying = false
-                if (result.isSuccess && (!result.directUrl.isNullOrBlank() || result.candidates.isNotEmpty())) {
+                if (StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
                     streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
+                    launchDirectSeries(result)
+                } else {
+                    showExtractionErrorDialog = true
                 }
-                launchDirectSeries(result)
             }
         } else {
             val chosenLink = PlaybackProgressStore.pickBestLinkForQuality(
@@ -1025,8 +1051,16 @@ fun MovieDetailsScreen(
                     }
                 }
 
-                val cached = StreamExtractor.getCachedExtraction(rawUrl)
-                    ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                val cached = (
+                    StreamExtractor.getCachedExtraction(rawUrl)
+                        ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                    )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+
+                if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
+                    launchDirectMovie(cached ?: ExtractionResult(isSuccess = true, directUrl = rawUrl))
+                    return@launch
+                }
+
                 if (cached != null) {
                     launchDirectMovie(cached)
                     return@launch
@@ -1035,10 +1069,12 @@ fun MovieDetailsScreen(
                 isDirectPlaying = true
                 val result = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
                 isDirectPlaying = false
-                if (result.isSuccess && (!result.directUrl.isNullOrBlank() || result.candidates.isNotEmpty())) {
+                if (StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
                     streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
+                    launchDirectMovie(result)
+                } else {
+                    showExtractionErrorDialog = true
                 }
-                launchDirectMovie(result)
             }
         }
     }
@@ -2513,10 +2549,97 @@ fun MovieDetailsScreen(
             }
         }
 
-        val langMgr = remember {
-            (context.applicationContext as? com.moviznow.app.MovizNowApp)?.languageManager
-                ?: com.moviznow.app.data.context.LanguageManager(context)
+        // Extraction Error Modal (matches Web MovieDetails AlertModal on failed HubCloud/HubDrive extraction)
+        AnimatedModalDialog(
+            visible = showExtractionErrorDialog,
+            onDismissRequest = { showExtractionErrorDialog = false },
+            style = ModalAnimationStyle.CONTAINER,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val configuration = LocalConfiguration.current
+            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                configuration.screenWidthDp > configuration.screenHeightDp
+            val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
+            val btnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
+            val closeBtnRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                delay(80)
+                try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .safeDrawingPadding()
+                    .padding(if (isLandscape) 10.dp else 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = if (isLandscape) 460.dp else 400.dp)
+                        .clip(RoundedCornerShape(if (isLandscape) 20.dp else 24.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f), RoundedCornerShape(if (isLandscape) 20.dp else 24.dp))
+                        .pointerInput(Unit) { detectTapGestures {} }
+                        .padding(if (isLandscape) 16.dp else 22.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(if (isLandscape) 30.dp else 36.dp)
+                        )
+                        Text(
+                            text = langMgr.t("Extraction Error"),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isLandscape) 16.sp else 18.sp
+                        )
+                        Text(
+                            text = langMgr.t("Error in extracting links, please try again"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = if (isLandscape) 13.sp else 14.sp,
+                            lineHeight = if (isLandscape) 18.sp else 20.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Button(
+                                onClick = { showExtractionErrorDialog = false },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFEF4444),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = btnHeight)
+                                    .focusRequester(closeBtnRequester)
+                                    .tvFocusTarget(
+                                        label = langMgr.t("Close"),
+                                        category = "DIALOG",
+                                        actionHint = "OK • Close",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
+                            ) {
+                                Text(
+                                    text = langMgr.t("Close"),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
+
         TelegramDownloadModal(
             isOpen = showTelegramDownloadModal,
             onClose = {

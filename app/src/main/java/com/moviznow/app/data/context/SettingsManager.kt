@@ -106,6 +106,10 @@ class SettingsManager(private val context: Context) {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    @Volatile
+    var lastException: Exception? = null
+        private set
+
     init {
         // Instant load from disk cache with zero direct Firestore startup connection
         val cached = loadCachedSettings()
@@ -160,6 +164,7 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun fetchAndApplyRemoteSettings(): Boolean = withContext(Dispatchers.IO) {
+        lastException = null
         try {
             _isLoading.value = true
             val firestore = try {
@@ -241,6 +246,7 @@ class SettingsManager(private val context: Context) {
                 false
             }
         } catch (e: Exception) {
+            lastException = e
             false
         } finally {
             _isLoading.value = false
