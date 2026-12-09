@@ -85,14 +85,15 @@ fun HomeFilters(
     hasActiveFilters: Boolean,
     onClearFilters: () -> Unit,
     autoFocusSearch: Boolean = false,
+    hideSearchInput: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     var showAdvanced by remember { mutableStateOf(false) }
 
-    LaunchedEffect(autoFocusSearch) {
-        if (autoFocusSearch) {
+    LaunchedEffect(autoFocusSearch, hideSearchInput) {
+        if (autoFocusSearch && !hideSearchInput) {
             try {
                 focusRequester.requestFocus()
             } catch (_: Exception) {}
@@ -105,64 +106,66 @@ fun HomeFilters(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Search Bar
-        OutlinedTextField(
-            value = search,
-            onValueChange = onSearchChange,
-            placeholder = {
-                Text(
-                    text = "Search movies, series, cast...",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    fontSize = 14.sp
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = {
-                if (search.isNotEmpty()) {
-                    IconButton(
-                        onClick = { onSearchChange("") },
-                        modifier = Modifier.tvFocusTarget(
-                            label = "Clear Search",
-                            category = "BUTTON",
-                            shape = CircleShape
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear",
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(18.dp)
-                        )
+        // 1. Search Bar (hidden on Home when quick search bar is rendered above)
+        if (!hideSearchInput) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = onSearchChange,
+                placeholder = {
+                    Text(
+                        text = "Search movies, series, cast...",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        fontSize = 14.sp
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                trailingIcon = {
+                    if (search.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                            modifier = Modifier.tvFocusTarget(
+                                label = "Clear Search",
+                                category = "BUTTON",
+                                shape = CircleShape
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear",
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                focusedBorderColor = Emerald500,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focusRequester)
-                .tvFocusTarget(
-                    label = "Search Movies, Series, Cast",
-                    category = "SEARCH",
-                    actionHint = "OK • Search",
-                    shape = RoundedCornerShape(14.dp),
-                    scaleOnFocus = 1.01f
-                )
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    focusedBorderColor = Emerald500,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .tvFocusTarget(
+                        label = "Search Movies, Series, Cast",
+                        category = "SEARCH",
+                        actionHint = "OK • Search",
+                        shape = RoundedCornerShape(14.dp),
+                        scaleOnFocus = 1.01f
+                    )
+            )
+        }
 
         // 2. Horizontal Scrollable Dropdowns Row
         val scrollState = rememberScrollState()

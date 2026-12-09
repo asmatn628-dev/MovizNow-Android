@@ -42,11 +42,8 @@ import androidx.compose.material.icons.filled.Recommend
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,6 +103,8 @@ import com.moviznow.app.data.util.UpcomingSubscriptionManager
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.ExtractionErrorDialog
+import com.moviznow.app.ui.components.FailedExtractionInfo
 import com.moviznow.app.ui.components.PlaybackOptionsModal
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.details.DetailsHeroBanner
@@ -305,6 +304,24 @@ fun MovieDetailsScreen(
     var extractingLinkId by remember { mutableStateOf<String?>(null) }
     var isDirectPlaying by remember { mutableStateOf(false) }
     var showExtractionErrorDialog by remember { mutableStateOf(false) }
+    var failedExtractionInfo by remember { mutableStateOf<FailedExtractionInfo?>(null) }
+    val firestoreRepo = remember {
+        (context.applicationContext as? com.moviznow.app.MovizNowApp)?.firestoreRepository
+    }
+
+    fun isLinkReported(linkId: String, linkUrl: String): Boolean {
+        val cleanUrl = linkUrl.trim()
+        val cleanId = linkId.trim()
+        val contentIdTrimmed = currentContent.id.trim()
+        val pending = com.moviznow.app.data.util.SafeStorage.getInstance(context).getPendingReportedLinks().orEmpty()
+        return (userProfile?.reported_links.orEmpty() + pending).any { r ->
+            val sameContent = r.contentId.isBlank() || contentIdTrimmed.isBlank() || r.contentId.trim() == contentIdTrimmed
+            sameContent && r.status.equals("pending", ignoreCase = true) && (
+                (r.linkId.isNotBlank() && cleanId.isNotBlank() && cleanId != "unknown" && cleanId != "sample" && r.linkId.trim() == cleanId) ||
+                    (cleanUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == cleanUrl)
+                )
+        }
+    }
 
     // Locked Content Dialog state
     var showLockedDialog by remember { mutableStateOf(false) }
@@ -451,12 +468,14 @@ fun MovieDetailsScreen(
                     updatedImdbId != currentContent.imdbId ||
                     updatedImdbUrl != currentContent.imdbUrl
                 ) {
-                    currentContent = currentContent.copy(
+                    val updatedStep1 = currentContent.copy(
                         rating = updatedRating,
                         ottPlatform = updatedOtt,
                         imdbId = updatedImdbId,
                         imdbUrl = updatedImdbUrl
                     )
+                    currentContent = updatedStep1
+                    onContentUpdated(updatedStep1)
                 }
             }
         }
@@ -480,6 +499,7 @@ fun MovieDetailsScreen(
                 if (enriched.rating.isNotBlank() && enriched.rating != imdbRating) {
                     imdbRating = enriched.rating
                 }
+                onContentUpdated(enriched)
             }
         }
     }
@@ -662,6 +682,17 @@ fun MovieDetailsScreen(
                 streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
                 openModalWith(result, localSources)
             } else {
+                failedExtractionInfo = FailedExtractionInfo(
+                    content = currentContent,
+                    linkId = stableLinkId,
+                    linkName = link.name.ifBlank { resolvedQuality },
+                    linkUrl = rawUrl,
+                    linkSize = sizeDisplay,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episode?.episodeNumber,
+                    episodeTitle = episode?.title.orEmpty(),
+                    formattedTitle = label
+                )
                 showExtractionErrorDialog = true
             }
         }
@@ -955,6 +986,17 @@ fun MovieDetailsScreen(
                     streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
                     launchDirectSeries(result)
                 } else {
+                    failedExtractionInfo = FailedExtractionInfo(
+                        content = currentContent,
+                        linkId = chosenLink.id.ifBlank { rawUrl },
+                        linkName = chosenLink.name.ifBlank { resolvedQuality },
+                        linkUrl = rawUrl,
+                        linkSize = if (chosenLink.size.isNotBlank()) "${chosenLink.size} ${chosenLink.unit}".trim() else "",
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episodeNumber = chosenEp.episodeNumber,
+                        episodeTitle = chosenEp.title,
+                        formattedTitle = playbackTitle
+                    )
                     showExtractionErrorDialog = true
                 }
             }
@@ -1073,6 +1115,14 @@ fun MovieDetailsScreen(
                     streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
                     launchDirectMovie(result)
                 } else {
+                    failedExtractionInfo = FailedExtractionInfo(
+                        content = currentContent,
+                        linkId = chosenLink.id.ifBlank { rawUrl },
+                        linkName = chosenLink.name.ifBlank { resolvedQuality },
+                        linkUrl = rawUrl,
+                        linkSize = if (chosenLink.size.isNotBlank()) "${chosenLink.size} ${chosenLink.unit}".trim() else "",
+                        formattedTitle = playbackTitle
+                    )
                     showExtractionErrorDialog = true
                 }
             }
@@ -1547,13 +1597,8 @@ fun MovieDetailsScreen(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(Color(0xFF25D366))
                                                 .clickable {
-                                                    try {
-                                                        val msg = Uri.encode("Hello Admin, I want to purchase/access ${currentContent.title} (${currentContent.year}). My email is ${userProfile?.email ?: ""}")
-                                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                        context.startActivity(intent)
-                                                    } catch (_: Exception) {}
+                                                    val msg = "Hello Admin, I want to purchase/access ${currentContent.title} (${currentContent.year}). My email is ${userProfile?.email ?: ""}"
+                                                    com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, "923416286423", msg)
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                                         ) {
@@ -2079,6 +2124,23 @@ fun MovieDetailsScreen(
                 isSeries = currentContent.type.equals("series", ignoreCase = true),
                 isZip = activePlaybackIsZip,
                 isMkv = activePlaybackIsMkv,
+                isLinkReported = isLinkReported(activePlaybackLinkId, activePlaybackSourceUrl),
+                onReportLink = {
+                    if (userProfile == null || userProfile.isGuest) {
+                        showPlaybackModal = false
+                        onLoginPrompt()
+                    } else {
+                        scope.launch {
+                            val (_, msg) = firestoreRepo?.reportBrokenLink(
+                                content = currentContent,
+                                linkId = activePlaybackLinkId,
+                                linkName = activePlaybackTitle.ifBlank { activePlaybackLinkName },
+                                linkUrl = activePlaybackSourceUrl.ifBlank { activePlaybackUrl }
+                            ) ?: (false to "Unable to submit report right now")
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
                 onDismiss = { showPlaybackModal = false },
                 onDownloadStarted = onNavigateToDownloads,
                 onPlayInApp = { url ->
@@ -2319,30 +2381,8 @@ fun MovieDetailsScreen(
                 },
                 onClose = { showTrailerPopup = false },
                 onOpenYouTube = {
-                    try {
-                        val vid = com.moviznow.app.ui.components.details.extractYouTubeVideoId(activeTrailerUrl)
-                        val appIntent = if (!vid.isNullOrBlank()) {
-                            Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$vid")).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                        } else null
-
-                        var launched = false
-                        if (appIntent != null) {
-                            try {
-                                context.startActivity(appIntent)
-                                launched = true
-                            } catch (_: Exception) {}
-                        }
-
-                        if (!launched) {
-                            val webUrl = if (!vid.isNullOrBlank()) "https://www.youtube.com/watch?v=$vid" else activeTrailerUrl
-                            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(browserIntent)
-                        }
-                    } catch (_: Exception) {
+                    val target = com.moviznow.app.ui.components.details.extractYouTubeVideoId(activeTrailerUrl) ?: activeTrailerUrl
+                    if (!com.moviznow.app.util.ExternalAppLauncher.openYouTube(context, target)) {
                         Toast.makeText(context, "Cannot open YouTube", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -2549,96 +2589,18 @@ fun MovieDetailsScreen(
             }
         }
 
-        // Extraction Error Modal (matches Web MovieDetails AlertModal on failed HubCloud/HubDrive extraction)
-        AnimatedModalDialog(
+        // Extraction Error Modal: shown when Pixeldrain, FSL & FSL2 are missing after link extraction
+        ExtractionErrorDialog(
             visible = showExtractionErrorDialog,
-            onDismissRequest = { showExtractionErrorDialog = false },
-            style = ModalAnimationStyle.CONTAINER,
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            val configuration = LocalConfiguration.current
-            val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
-                configuration.screenWidthDp > configuration.screenHeightDp
-            val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
-            val btnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
-            val closeBtnRequester = remember { FocusRequester() }
-            LaunchedEffect(Unit) {
-                delay(80)
-                try { closeBtnRequester.requestFocus() } catch (_: Exception) {}
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .safeDrawingPadding()
-                    .padding(if (isLandscape) 10.dp else 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = if (isLandscape) 460.dp else 400.dp)
-                        .clip(RoundedCornerShape(if (isLandscape) 20.dp else 24.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f), RoundedCornerShape(if (isLandscape) 20.dp else 24.dp))
-                        .pointerInput(Unit) { detectTapGestures {} }
-                        .padding(if (isLandscape) 16.dp else 22.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(if (isLandscape) 30.dp else 36.dp)
-                        )
-                        Text(
-                            text = langMgr.t("Extraction Error"),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (isLandscape) 16.sp else 18.sp
-                        )
-                        Text(
-                            text = langMgr.t("Error in extracting links, please try again"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = if (isLandscape) 13.sp else 14.sp,
-                            lineHeight = if (isLandscape) 18.sp else 20.sp
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Button(
-                                onClick = { showExtractionErrorDialog = false },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFEF4444),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .heightIn(min = btnHeight)
-                                    .focusRequester(closeBtnRequester)
-                                    .tvFocusTarget(
-                                        label = langMgr.t("Close"),
-                                        category = "DIALOG",
-                                        actionHint = "OK • Close",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.05f
-                                    )
-                            ) {
-                                Text(
-                                    text = langMgr.t("Close"),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            failedInfo = failedExtractionInfo,
+            fallbackContent = currentContent,
+            userProfile = userProfile,
+            supportNumber = appSettings.supportNumber,
+            languageManager = langMgr,
+            firestoreRepo = firestoreRepo,
+            onLoginPrompt = onLoginPrompt,
+            onDismiss = { showExtractionErrorDialog = false }
+        )
 
         TelegramDownloadModal(
             isOpen = showTelegramDownloadModal,

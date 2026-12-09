@@ -28,6 +28,8 @@ import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.ObsidianBg
+import com.moviznow.app.ui.theme.VipGold
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -117,7 +119,7 @@ fun AppHeader(
 
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isDarkTheme) Color(0xFF09090B) else Color.White,
+                            color = if (isDarkTheme) ObsidianBg else Color.White,
                             border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
                             modifier = Modifier
                                 .size(36.dp)
@@ -199,6 +201,32 @@ fun AppHeader(
                                         contentDescription = t("Clear Filters"),
                                         tint = Color(0xFFEF4444),
                                         modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onToggleTheme != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onToggleTheme,
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = if (isDarkTheme) t("Light Mode") else t("Dark Mode"),
+                                        category = "HEADER",
+                                        actionHint = "OK • Theme",
+                                        shape = CircleShape,
+                                        scaleOnFocus = 1.12f
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                        contentDescription = if (isDarkTheme) t("Switch to Light Mode") else t("Switch to Dark Mode"),
+                                        tint = if (isDarkTheme) VipGold else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -408,7 +436,7 @@ fun AppHeader(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isDarkTheme) Color(0xFF09090B) else Color.White,
+                        color = if (isDarkTheme) ObsidianBg else Color.White,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -489,6 +517,33 @@ fun AppHeader(
                                 contentDescription = t("Clear Filters"),
                                 tint = Color(0xFFEF4444),
                                 modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Theme Toggle Button (Light / Obsidian Dark)
+                if (onToggleTheme != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier.tvFocusTarget(
+                                label = if (isDarkTheme) t("Light Mode") else t("Dark Mode"),
+                                category = "HEADER",
+                                actionHint = "OK • Theme",
+                                shape = CircleShape,
+                                scaleOnFocus = 1.12f
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = if (isDarkTheme) t("Switch to Light Mode") else t("Switch to Dark Mode"),
+                                tint = if (isDarkTheme) VipGold else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

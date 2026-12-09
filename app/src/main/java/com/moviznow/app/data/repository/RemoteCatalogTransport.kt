@@ -387,6 +387,11 @@ class RemoteCatalogTransport(context: Context) {
             catalogUrl = json.optString("catalogUrl", DEFAULT_CATALOG_URL).trim(),
             collectionsUrl = json.optString("collectionsUrl", DEFAULT_COLLECTIONS_URL).trim(),
             reviewsUrl = json.optString("reviewsUrl", DEFAULT_REVIEWS_URL).trim(),
+            playStoreVersion = json.optString("playStoreVersion", "").trim(),
+            playStoreVersionCode = json.optInt("playStoreVersionCode", 0),
+            playStoreWhatsNew = json.optString("playStoreWhatsNew", "").trim(),
+            playStoreUrl = json.optString("playStoreUrl", "https://play.google.com/store/apps/details?id=com.moviznow.app").trim(),
+            playStoreUpdatedAtPkt = json.optString("playStoreUpdatedAtPkt", "").trim(),
             etag = etag,
             notModified = false
         )

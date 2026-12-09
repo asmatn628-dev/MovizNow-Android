@@ -20,6 +20,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -210,6 +211,8 @@ fun MembershipReminderBanner(
             }
         }
 
+        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -219,8 +222,8 @@ fun MembershipReminderBanner(
         ) {
             Surface(
                 shape = RoundedCornerShape(if (isLandscape) 22.dp else 28.dp),
-                color = Color(0xFF09090B),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                 shadowElevation = 24.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -266,12 +269,12 @@ fun MembershipReminderBanner(
                                     shape = CircleShape,
                                     scaleOnFocus = 1.12f
                                 )
-                                .background(Color(0xFF18181B).copy(alpha = 0.8f), CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f), CircleShape)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = t("Close"),
-                                tint = Color(0xFFA1A1AA),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -284,8 +287,8 @@ fun MembershipReminderBanner(
                         ) {
                             // Icon
                             val iconColor = when {
-                                isTrialExpired -> Color(0xFFFBBF24)
-                                isMembershipExpired -> Color(0xFFFB7185)
+                                isTrialExpired -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+                                isMembershipExpired -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
                                 else -> Emerald500
                             }
                             Surface(
@@ -340,7 +343,7 @@ fun MembershipReminderBanner(
                                 },
                                 fontSize = if (isLandscape) 15.sp else 16.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
                                 lineHeight = if (isLandscape) 19.sp else 21.sp
                             )
@@ -354,7 +357,7 @@ fun MembershipReminderBanner(
                                     else -> t("Choose a VIP or Basic plan below to unlock unlimited streaming, HD playback, and downloads.")
                                 },
                                 fontSize = 11.sp,
-                                color = Color(0xFFA1A1AA),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 lineHeight = 15.sp
                             )
@@ -364,8 +367,8 @@ fun MembershipReminderBanner(
                             // Tier Switcher Tabs (VIP vs Basic)
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF18181B),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
                                 modifier = Modifier.wrapContentSize()
                             ) {
                                 Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -389,7 +392,7 @@ fun MembershipReminderBanner(
                                             Icon(
                                                 imageVector = Icons.Default.WorkspacePremium,
                                                 contentDescription = null,
-                                                tint = if (selectedTier == "vip") Color(0xFF09090B) else Color(0xFFA1A1AA),
+                                                tint = if (selectedTier == "vip") Color(0xFF09090B) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -397,7 +400,7 @@ fun MembershipReminderBanner(
                                                 text = "VIP Plans",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (selectedTier == "vip") Color(0xFF09090B) else Color(0xFFA1A1AA)
+                                                color = if (selectedTier == "vip") Color(0xFF09090B) else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -422,7 +425,7 @@ fun MembershipReminderBanner(
                                             Icon(
                                                 imageVector = Icons.Default.Bolt,
                                                 contentDescription = null,
-                                                tint = if (selectedTier == "basic") Color.Black else Color(0xFFA1A1AA),
+                                                tint = if (selectedTier == "basic") Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -430,7 +433,7 @@ fun MembershipReminderBanner(
                                                 text = "Basic Plans",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (selectedTier == "basic") Color.Black else Color(0xFFA1A1AA)
+                                                color = if (selectedTier == "basic") Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -446,7 +449,7 @@ fun MembershipReminderBanner(
                                     "Basic: Full HD streaming of all movies & series"
                                 },
                                 fontSize = 10.sp,
-                                color = Color(0xFFA1A1AA),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 8.dp)
                             )
@@ -496,10 +499,11 @@ fun MembershipReminderBanner(
                                         }
                                         .padding(vertical = 6.dp, horizontal = 8.dp)
                                 ) {
+                                    val ctaAmber = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
                                     Icon(
                                         imageVector = Icons.Default.WorkspacePremium,
                                         contentDescription = null,
-                                        tint = Color(0xFFFBBF24),
+                                        tint = ctaAmber,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -507,12 +511,12 @@ fun MembershipReminderBanner(
                                         text = t("View All Plans & Benefits"),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFBBF24)
+                                        color = ctaAmber
                                     )
                                     Icon(
                                         imageVector = Icons.Default.ChevronRight,
                                         contentDescription = null,
-                                        tint = Color(0xFFFBBF24),
+                                        tint = ctaAmber,
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
@@ -520,7 +524,7 @@ fun MembershipReminderBanner(
                                 Text(
                                     text = t("Maybe Later"),
                                     fontSize = 11.sp,
-                                    color = Color(0xFF71717A),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .tvFocusTarget(
                                             label = t("Maybe Later"),
@@ -553,15 +557,16 @@ private fun PlanCardItem(
     languageManager: LanguageManager,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val borderColor = if (plan.saveBadge.isNotEmpty() || plan.popular) {
         if (isVip) Color(0xFFF59E0B).copy(alpha = 0.5f) else Emerald500.copy(alpha = 0.5f)
     } else {
-        Color(0xFF27272A)
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
     }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF18181B),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.9f else 0.7f),
         border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
         modifier = modifier
             .tvFocusTarget(
@@ -592,7 +597,7 @@ private fun PlanCardItem(
                         Icon(
                             imageVector = plan.icon,
                             contentDescription = null,
-                            tint = if (isVip) Color(0xFFFBBF24) else Emerald500,
+                            tint = if (isVip) (if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)) else Emerald500,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -620,7 +625,7 @@ private fun PlanCardItem(
                 text = plan.durationLabel,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
 
@@ -628,20 +633,21 @@ private fun PlanCardItem(
                 text = formatPkrPrice(plan.price),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Black,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
 
             Text(
                 text = "Rs ${plan.perMonth}/mo",
                 fontSize = 9.sp,
-                color = Color(0xFFA1A1AA)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF27272A),
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -653,13 +659,13 @@ private fun PlanCardItem(
                         text = languageManager.getString("Select"),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
                         imageVector = Icons.Default.ArrowForward,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(10.dp)
                     )
                 }

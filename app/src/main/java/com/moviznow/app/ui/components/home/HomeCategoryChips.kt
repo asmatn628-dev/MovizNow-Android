@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -89,7 +90,9 @@ fun HomeCategoryChips(
             Spacer(modifier = Modifier.weight(1f))
 
             // 4. Filters Toggle
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val isFilterActiveOrOpen = hasActiveFilters || showCatalogFilters
+            val activeFilterAmber = if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
             Box(
                 modifier = Modifier
                     .tvFocusTarget(
@@ -121,21 +124,21 @@ fun HomeCategoryChips(
                     Icon(
                         imageVector = Icons.Default.Tune,
                         contentDescription = "Filters",
-                        tint = if (isFilterActiveOrOpen) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isFilterActiveOrOpen) activeFilterAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Filters",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isFilterActiveOrOpen) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isFilterActiveOrOpen) activeFilterAmber else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (hasActiveFilters) {
                         Box(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFF59E0B))
+                                .background(activeFilterAmber)
                         )
                     }
                 }

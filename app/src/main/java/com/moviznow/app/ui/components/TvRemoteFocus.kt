@@ -529,6 +529,9 @@ fun Modifier.tvFocusTarget(
     showBorder: Boolean = true
 ): Modifier = composed {
     val controller = LocalTvFocusController.current
+    if (!controller.isTvDevice && !controller.isRemoteMode) {
+        return@composed this
+    }
     val targetId = remember(controller) { controller.nextHighlightId() }
     var isFocused by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }

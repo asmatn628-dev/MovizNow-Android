@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,23 +51,19 @@ import com.moviznow.app.ui.components.details.OttBadge
 const val DEFAULT_FALLBACK_POSTER =
     "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=400&auto=format&fit=crop&q=80"
 
-private val RainbowBrush = Brush.linearGradient(
+private val CinemaCardBorderBrush = Brush.linearGradient(
     colors = listOf(
-        Color(0xFFFF0000), // #ff0000
-        Color(0xFFEF4444), // #ef4444
-        Color(0xFFF97316), // #f97316
-        Color(0xFFFACC15), // #facc15
-        Color(0xFF4ADE80), // #4ade80
-        Color(0xFF06B6D4), // #06b6d4
-        Color(0xFF3B82F6), // #3b82f6
-        Color(0xFFA855F7)  // #a855f7
+        Color.White.copy(alpha = 0.11f),
+        Color(0xFF232836),
+        Color.White.copy(alpha = 0.06f)
     )
 )
 
-private val OuterGradientBrush = Brush.linearGradient(
+private val LightCardBorderBrush = Brush.linearGradient(
     colors = listOf(
-        Color.Black,
-        Color.White.copy(alpha = 0.20f)
+        Color(0xFFE4E4E7),
+        Color(0xFFD4D4D8).copy(alpha = 0.7f),
+        Color(0xFFE4E4E7)
     )
 )
 
@@ -76,8 +73,8 @@ private val RecentlyOpenedBrush = Brush.linearGradient(
 
 private val PosterBottomScrimBrush = Brush.verticalGradient(
     0.0f to Color.Transparent,
-    0.72f to Color.Transparent,
-    1.0f to Color.Black.copy(alpha = 0.22f)
+    0.65f to Color.Transparent,
+    1.0f to Color.Black.copy(alpha = 0.58f)
 )
 
 private val PillShape = RoundedCornerShape(50)
@@ -88,16 +85,15 @@ private val CompactTextStyle = androidx.compose.ui.text.TextStyle(
 private val CardInnerShapeNormal = RoundedCornerShape(14.5.dp)
 private val CardInnerShapeSmall = RoundedCornerShape(10.5.dp)
 
-private val WatchedBadgeBg = Color(0xFF059669).copy(alpha = 0.95f)
-private val ImdbBadgeBg = Color.Black.copy(alpha = 0.85f)
-private val ImdbBadgeBorder = Color(0xFFEAB308).copy(alpha = 0.45f)
+private val WatchedBadgeBg = Color(0xFF059669).copy(alpha = 0.92f)
+private val ImdbBadgeBg = Color(0xFF09090B).copy(alpha = 0.84f)
+private val ImdbBadgeBorder = Color(0xFFFACC15).copy(alpha = 0.45f)
 private val StarYellow = Color(0xFFFACC15)
 private val DraftBadgeBg = Color(0xFFF59E0B)
 private val ScoBadgeBg = Color(0xFFEC4899)
-private val RestrictedBadgeBg = Color(0xFFE11D48)
-private val MovieTypeBg = Color(0xFF2563EB)
-private val SeriesTypeBg = Color(0xFF9333EA)
-private val WhiteBorder25 = Color.White.copy(alpha = 0.25f)
+private val VipGoldBadgeBg = Color(0xFF09090B).copy(alpha = 0.88f)
+private val VipGoldAccent = Color(0xFFFBBF24)
+private val PendingGoldBadgeBg = Color(0xFFF59E0B)
 private val SeasonBadgeBg = Color(0xFF10B981)
 
 fun buildPosterImageRequest(
@@ -229,7 +225,9 @@ fun ContentCard(
     isWatched: Boolean = false,
     isRecentlyOpened: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
-    onToggleWatchLater: (() -> Unit)? = null
+    onToggleWatchLater: (() -> Unit)? = null,
+    playbackProgressFraction: Float? = null,
+    resumeLabel: String? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -328,11 +326,15 @@ fun ContentCard(
         buildPosterImageRequest(context, posterUrl, isSmall)
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val innerShape = if (isSmall) CardInnerShapeSmall else CardInnerShapeNormal
-    val outerBorderBrush = if (isRecentlyOpened) RecentlyOpenedBrush else OuterGradientBrush
+    val outerBorderBrush = when {
+        isRecentlyOpened -> RecentlyOpenedBrush
+        isDark -> CinemaCardBorderBrush
+        else -> LightCardBorderBrush
+    }
     val surfaceColor = MaterialTheme.colorScheme.surface
     val outerRadiusDp = if (isSmall) 12.dp else 16.dp
-    val rainbowRadiusDp = if (isSmall) 11.5.dp else 15.5.dp
     val innerRadiusDp = if (isSmall) 10.5.dp else 14.5.dp
 
     val cardCategory = if (content.type.equals("series", ignoreCase = true)) "SERIES" else "MOVIE"
@@ -340,43 +342,28 @@ fun ContentCard(
         if (content.year > 0) "$formattedTitle (${content.year})" else formattedTitle
     }
 
-    // Outer wrapper drawn in one cached pass (0.5dp outer hairline -> 1dp rainbow -> 0.5dp black gap -> surface fill)
+    // Sleek Obsidian card frame with subtle hairline accent (1dp border -> elevated surface)
     Box(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(cardWidth))
             .drawWithCache {
                 val outerCorner = CornerRadius(outerRadiusDp.toPx(), outerRadiusDp.toPx())
-                val rainbowCorner = CornerRadius(rainbowRadiusDp.toPx(), rainbowRadiusDp.toPx())
                 val innerCorner = CornerRadius(innerRadiusDp.toPx(), innerRadiusDp.toPx())
-                val inset1 = 0.5.dp.toPx()
-                val inset2 = 1.5.dp.toPx()
-                val inset3 = 2.dp.toPx()
+                val strokePx = if (isRecentlyOpened) 1.5.dp.toPx() else 1.dp.toPx()
                 onDrawBehind {
                     drawRoundRect(
                         brush = outerBorderBrush,
                         cornerRadius = outerCorner
                     )
                     drawRoundRect(
-                        brush = RainbowBrush,
-                        topLeft = Offset(inset1, inset1),
-                        size = Size(size.width - inset1 * 2f, size.height - inset1 * 2f),
-                        cornerRadius = rainbowCorner
-                    )
-                    drawRoundRect(
-                        color = Color.Black,
-                        topLeft = Offset(inset2, inset2),
-                        size = Size(size.width - inset2 * 2f, size.height - inset2 * 2f),
-                        cornerRadius = innerCorner
-                    )
-                    drawRoundRect(
                         color = surfaceColor,
-                        topLeft = Offset(inset3, inset3),
-                        size = Size(size.width - inset3 * 2f, size.height - inset3 * 2f),
+                        topLeft = Offset(strokePx, strokePx),
+                        size = Size(size.width - strokePx * 2f, size.height - strokePx * 2f),
                         cornerRadius = innerCorner
                     )
                 }
             }
-            .padding(2.dp)
+            .padding(if (isRecentlyOpened) 1.5.dp else 1.dp)
             .tvFocusTarget(
                 label = cardFocusLabel,
                 category = cardCategory,
@@ -552,12 +539,17 @@ fun ContentCard(
                         }
                     }
 
-                    // 5. Pending / Restricted Lock Badge
+                    // 5. VIP / Pending Aspirational Badge (replaces negative red RESTRICTED pill)
                     if (isLocked) {
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(if (isPending) DraftBadgeBg else RestrictedBadgeBg, pillShape)
+                                .background(if (isPending) PendingGoldBadgeBg else VipGoldBadgeBg, pillShape)
+                                .border(
+                                    0.8.dp,
+                                    if (isPending) Color.Transparent else VipGoldAccent.copy(alpha = 0.65f),
+                                    pillShape
+                                )
                                 .padding(
                                     horizontal = if (isSmall) 5.5.dp else 6.5.dp,
                                     vertical = if (isSmall) 2.dp else 2.5.dp
@@ -567,19 +559,20 @@ fun ContentCard(
                             Row(
                                 modifier = Modifier.wrapContentSize(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = null,
-                                    tint = if (isPending) Color.Black else Color.White,
+                                    tint = if (isPending) Color.Black else VipGoldAccent,
                                     modifier = Modifier.size(if (isSmall) 7.5.dp else 8.5.dp)
                                 )
                                 Text(
-                                    text = if (isPending) "PENDING" else "RESTRICTED",
-                                    color = if (isPending) Color.Black else Color.White,
+                                    text = if (isPending) "UNLOCK" else "VIP",
+                                    color = if (isPending) Color.Black else VipGoldAccent,
                                     fontSize = if (isSmall) 6.5.sp else 7.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.3.sp,
                                     maxLines = 1,
                                     style = compactTextStyle
                                 )
@@ -588,7 +581,7 @@ fun ContentCard(
                     }
                 }
 
-                // TOP-RIGHT BADGES: Type, OTT Platform, Quality, Matching Season (Perfect Chip Bubbles wrapping exact text)
+                // TOP-RIGHT BADGES: Clean maximum of Quality + OTT (or Season filter badge) to keep poster art unobstructed
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -596,41 +589,7 @@ fun ContentCard(
                     verticalArrangement = Arrangement.spacedBy(3.5.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    // 1. Content Type Chip Bubble: Movie (Blue-600) vs Series (Purple-600)
-                    val typeBgColor = if (content.type.equals("movie", ignoreCase = true)) MovieTypeBg else SeriesTypeBg
-                    Box(
-                        modifier = Modifier
-                            .wrapContentSize()
-                            .background(typeBgColor, pillShape)
-                            .border(0.5.dp, WhiteBorder25, pillShape)
-                            .padding(
-                                horizontal = if (isSmall) 6.dp else 7.dp,
-                                vertical = if (isSmall) 2.dp else 2.5.dp
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = content.type.trim().uppercase(),
-                            color = Color.White,
-                            fontSize = if (isSmall) 6.5.sp else 7.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.2.sp,
-                            maxLines = 1,
-                            style = compactTextStyle
-                        )
-                    }
-
-                    // 2. OTT Platform Chip Bubble (Exact label only, no extra icon)
-                    if (effectiveOttPlatform.isNotBlank()) {
-                        OttBadge(
-                            platform = effectiveOttPlatform,
-                            isSmall = true,
-                            showName = true,
-                            showIcon = false
-                        )
-                    }
-
-                    // 3. Quality Chip Bubble (Exact label + exact color from catalog JSON metadata.qualities)
+                    // 1. Quality Chip Bubble
                     if (!qualityLabel.isNullOrBlank()) {
                         val (qBgColor, qTextColor) = remember(qualityLabel, content.qualityColor) {
                             getQualityPillColors(qualityLabel, content.qualityColor)
@@ -658,7 +617,17 @@ fun ContentCard(
                         }
                     }
 
-                    // 4. Matching Season Chip Bubble (only when filtering by selectedYear)
+                    // 2. OTT Platform Chip Bubble (shown on normal cards to keep small cards clean)
+                    if (effectiveOttPlatform.isNotBlank() && !isSmall) {
+                        OttBadge(
+                            platform = effectiveOttPlatform,
+                            isSmall = true,
+                            showName = true,
+                            showIcon = false
+                        )
+                    }
+
+                    // 3. Matching Season Chip Bubble (only when filtering by selectedYear)
                     if (matchingSeasonBadgeText != null) {
                         Box(
                             modifier = Modifier
@@ -682,12 +651,37 @@ fun ContentCard(
                     }
                 }
 
+                // BOTTOM-LEFT OVERLAY: Continue Watching Resume Pill (when playbackProgressFraction or resumeLabel is present)
+                if (!resumeLabel.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = if (isSmall) 5.dp else 6.dp, bottom = if (playbackProgressFraction != null) 8.dp else 6.dp)
+                            .background(Color(0xFF09090B).copy(alpha = 0.86f), pillShape)
+                            .border(0.8.dp, SeasonBadgeBg.copy(alpha = 0.7f), pillShape)
+                            .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                    ) {
+                        Text(
+                            text = resumeLabel,
+                            color = Color(0xFF34D399),
+                            fontSize = if (isSmall) 7.sp else 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            style = compactTextStyle
+                        )
+                    }
+                }
+
                 // BOTTOM-RIGHT OVERLAY: Compact Favorite & Watch Later Action Icons
                 if (onToggleFavorite != null || onToggleWatchLater != null) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(if (isSmall) 4.dp else 6.dp),
+                            .padding(
+                                start = if (isSmall) 4.dp else 6.dp,
+                                end = if (isSmall) 4.dp else 6.dp,
+                                bottom = if (playbackProgressFraction != null) 8.dp else if (isSmall) 4.dp else 6.dp
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (onToggleFavorite != null) {
@@ -747,6 +741,25 @@ fun ContentCard(
                         }
                     }
                 }
+
+                // BOTTOM EDGE PROGRESS BAR (for Continue Watching)
+                if (playbackProgressFraction != null && playbackProgressFraction > 0f) {
+                    val clamped = playbackProgressFraction.coerceIn(0.04f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(clamped)
+                                .background(SeasonBadgeBg)
+                        )
+                    }
+                }
             }
 
             // Card Footer matching web ContentCard.tsx (compact padding in landscape so full card fits vertically)
@@ -769,41 +782,54 @@ fun ContentCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Year & Runtime row with circular dot separator
-                if (content.year > 0 || formattedRuntime.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(top = 1.dp)
-                    ) {
-                        if (content.year > 0) {
-                            Text(
-                                text = content.year.toString(),
-                                fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                // Type, Year & Runtime row with circular dot separator (keeps type clear without cluttering poster)
+                val typeTag = if (content.type.equals("series", ignoreCase = true)) "Series" else "Movie"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(top = 1.dp)
+                ) {
+                    Text(
+                        text = typeTag,
+                        fontSize = if (useCompactFooter) 9.5.sp else 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (content.type.equals("series", ignoreCase = true)) {
+                            if (isDark) Color(0xFFC084FC) else Color(0xFF9333EA)
+                        } else {
+                            if (isDark) Color(0xFF34D399) else Color(0xFF059669)
                         }
+                    )
 
-                        if (content.year > 0 && formattedRuntime.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(3.5.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.outline)
-                            )
-                        }
+                    if (content.year > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outline)
+                        )
+                        Text(
+                            text = content.year.toString(),
+                            fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
-                        if (formattedRuntime.isNotBlank()) {
-                            Text(
-                                text = formattedRuntime,
-                                fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    if (formattedRuntime.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outline)
+                        )
+                        Text(
+                            text = formattedRuntime,
+                            fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -831,7 +857,7 @@ fun ContentCard(
                             text = languagesText,
                             fontSize = if (useCompactFooter) 10.sp else 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF10B981),
+                            color = if (isDark) Color(0xFF10B981) else Color(0xFF059669),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

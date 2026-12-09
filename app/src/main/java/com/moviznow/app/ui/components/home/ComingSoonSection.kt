@@ -356,9 +356,7 @@ fun ComingSoonSection(
             } else {
                 val typeLabel = if (item.mediaType == "tv") "Series" else "Movie"
                 val searchUrl = "https://www.youtube.com/results?search_query=${Uri.encode("${item.title} $typeLabel official trailer")}"
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)))
-                } catch (_: Exception) {
+                if (!com.moviznow.app.util.ExternalAppLauncher.openYouTube(context, searchUrl)) {
                     Toast.makeText(context, "No official trailer available yet", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -1437,9 +1435,7 @@ fun ComingSoonSection(
         onClose = { activeTrailerKey = null },
         onOpenYouTube = {
             if (ytUrl.isNotBlank()) {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ytUrl)))
-                } catch (_: Exception) {}
+                com.moviznow.app.util.ExternalAppLauncher.openYouTube(context, ytUrl)
             }
         }
     )

@@ -96,12 +96,19 @@ object SyncUserDataManager {
             }
             if (pendingReported != null && pendingReported.isNotEmpty()) {
                 updatesToPush["reported_links"] = pendingReported.map { r ->
-                    mapOf(
-                        "contentTitle" to r.contentTitle,
-                        "linkName" to (r.linkName ?: ""),
-                        "linkUrl" to (r.linkUrl ?: ""),
-                        "status" to r.status
-                    )
+                    buildMap<String, Any> {
+                        if (r.id.isNotBlank()) put("id", r.id)
+                        if (r.userId.isNotBlank()) put("userId", r.userId)
+                        if (r.userName.isNotBlank()) put("userName", r.userName)
+                        if (r.contentId.isNotBlank()) put("contentId", r.contentId)
+                        put("contentTitle", r.contentTitle)
+                        if (r.contentType.isNotBlank()) put("contentType", r.contentType)
+                        if (r.linkId.isNotBlank()) put("linkId", r.linkId)
+                        put("linkName", r.linkName ?: "")
+                        put("linkUrl", r.linkUrl ?: "")
+                        put("status", r.status)
+                        if (r.createdAt.isNotBlank()) put("createdAt", r.createdAt)
+                    }
                 }
             }
             if (pendingRequests != null && pendingRequests.isNotEmpty()) {

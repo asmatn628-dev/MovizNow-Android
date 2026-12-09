@@ -41,17 +41,26 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -132,6 +141,9 @@ import com.moviznow.app.ui.components.player.extractAudioTrackOptions
 import com.moviznow.app.ui.components.player.extractSubtitleTrackOptions
 import com.moviznow.app.ui.components.player.extractVideoTrackOptions
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.ObsidianBorder
+import com.moviznow.app.ui.theme.ObsidianElevated
+import com.moviznow.app.ui.theme.VipGold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -499,12 +511,20 @@ private fun InAppPlayerContent(
     var resumedBannerMs by remember(initialContentKey) {
         mutableStateOf(initialSavedProgress?.positionMs?.takeIf { it > 3_000L })
     }
-    var isSubtitlesManuallyOff by remember(initialContentKey) { mutableStateOf(false) }
+    var isSubtitlesManuallyOff by remember {
+        mutableStateOf(!PlaybackProgressStore.getSubtitlesEnabled(context))
+    }
     var lastLoadedContentKey by remember { mutableStateOf("") }
+    var failedSubtitleTrackKeys by remember(currentUrl) { mutableStateOf<Set<String>>(emptySet()) }
+    var hasAppliedGlobalAudioForUrl by remember(currentUrl) { mutableStateOf(false) }
+    var hasAppliedGlobalSubtitleForUrl by remember(currentUrl) { mutableStateOf(false) }
+    var seenSubtitleCueForCurrentTrack by remember { mutableStateOf(false) }
 
     // Speed state (supports both popup multi-speed choice and hold-to-2x)
-    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-    var speedBeforeHold by remember { mutableFloatStateOf(1.0f) }
+    var playbackSpeed by remember {
+        mutableFloatStateOf(PlaybackProgressStore.getPreferredPlaybackSpeed(context))
+    }
+    var speedBeforeHold by remember { mutableFloatStateOf(playbackSpeed) }
     var isHolding2x by remember { mutableStateOf(false) }
 
     // Resize / aspect ratio mode
@@ -795,6 +815,14 @@ private fun InAppPlayerContent(
             if (clean != null) "S${sTag}E${eTag} • $clean" else "S${sTag}E${eTag}"
         }.orEmpty()
     }
+    var upNextDismissedForKey by remember { mutableStateOf(false) }
+    var upNextEndedWaiting by remember { mutableStateOf(false) }
+    var upNextEndedCountdownSec by remember { mutableIntStateOf(4) }
+    LaunchedEffect(currentContentKey) {
+        upNextDismissedForKey = false
+        upNextEndedWaiting = false
+        upNextEndedCountdownSec = 4
+    }
 
     fun switchToEpisode(
         targetSeason: SeasonItem,
@@ -1011,7 +1039,8 @@ private fun InAppPlayerContent(
             currentPositionMs = 0L
             durationMs = savedEpProg?.durationMs ?: 0L
             bufferedPositionMs = 0L
-            isSubtitlesManuallyOff = false
+            isSubtitlesManuallyOff = !PlaybackProgressStore.getSubtitlesEnabled(context)
+            seenSubtitleCueForCurrentTrack = false
             errorMessage = null
 
             val epTitle = ContentFormatters.formatSeriesEpisodePlaybackTitle(
@@ -1118,7 +1147,7 @@ private fun InAppPlayerContent(
             val extracted = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
             if (HubcloudExtractor.isExtractablePageUrl(rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, rawUrl)) {
                 isSwitchingEpisode = false
-                showShortcutFeedback("Error in extracting links, please try again")
+                showShortcutFeedback("Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)")
                 return@launch
             }
             val sortedCands = StreamExtractor.sortStreamCandidates(extracted.candidates)
@@ -1202,8 +1231,10 @@ private fun InAppPlayerContent(
                     )
                     maybeMarkCurrentEpisodeWatched(dur, dur, isEnded = true)
                     val upcoming = latestNextEpisodePair
-                    if (upcoming != null) {
-                        switchToEpisode(upcoming.first, upcoming.second, isAutoNext = true)
+                    if (upcoming != null && !upNextDismissedForKey) {
+                        upNextEndedCountdownSec = 4
+                        upNextEndedWaiting = true
+                        controlsVisible = true
                     } else {
                         controlsVisible = true
                     }
@@ -1313,16 +1344,19 @@ private fun InAppPlayerContent(
 
         if (lastLoadedContentKey != currentContentKey) {
             lastLoadedContentKey = currentContentKey
-            isSubtitlesManuallyOff = false
+            val subsEnabledGlobally = PlaybackProgressStore.getSubtitlesEnabled(context)
+            isSubtitlesManuallyOff = !subsEnabledGlobally
+            seenSubtitleCueForCurrentTrack = false
             MovizPlaybackService.clearCues()
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subsEnabledGlobally)
                 .build()
         } else {
+            seenSubtitleCueForCurrentTrack = false
             MovizPlaybackService.clearCues()
         }
 
@@ -1830,7 +1864,7 @@ private fun InAppPlayerContent(
             }
             if (HubcloudExtractor.isExtractablePageUrl(option.rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, option.rawUrl)) {
                 isSwitchingQuality = false
-                showShortcutFeedback("Error in extracting links, please try again")
+                showShortcutFeedback("Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)")
                 return@launch
             }
             val sortedCandidates = StreamExtractor.sortStreamCandidates(extracted.candidates)
@@ -1864,6 +1898,116 @@ private fun InAppPlayerContent(
         }
         builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackOption.trackIndex))
         player.trackSelectionParameters = builder.build()
+    }
+
+    val currentCueGroup by MovizPlaybackService.currentCues.collectAsState()
+    val currentSelectedSubtitleOption = remember(subtitleTrackOptions) {
+        subtitleTrackOptions.firstOrNull { it.isSelected }
+    }
+    val currentSelectedSubKey = currentSelectedSubtitleOption?.let { "${it.groupIndex}:${it.trackIndex}" }.orEmpty()
+
+    LaunchedEffect(currentSelectedSubKey) {
+        seenSubtitleCueForCurrentTrack = false
+    }
+
+    LaunchedEffect(currentCueGroup, currentSelectedSubKey) {
+        if (currentSelectedSubKey.isNotBlank() && currentCueGroup.cues.any { !it.text.isNullOrBlank() }) {
+            seenSubtitleCueForCurrentTrack = true
+        }
+    }
+
+    // Apply remembered global audio language once audio tracks are discovered for this stream
+    LaunchedEffect(activePlayer, currentUrl, audioTrackOptions) {
+        val player = activePlayer ?: return@LaunchedEffect
+        if (hasAppliedGlobalAudioForUrl || audioTrackOptions.isEmpty()) return@LaunchedEffect
+        hasAppliedGlobalAudioForUrl = true
+        val prefAudioLang = PlaybackProgressStore.getPreferredAudioLanguage(context)
+        if (prefAudioLang.isBlank()) return@LaunchedEffect
+        val matchedAudio = audioTrackOptions.firstOrNull {
+            it.languageKey.equals(prefAudioLang, ignoreCase = true) ||
+                it.label.equals(prefAudioLang, ignoreCase = true)
+        }
+        if (matchedAudio != null && !matchedAudio.isSelected) {
+            applyTrackOverride(matchedAudio, enableTrackType = C.TRACK_TYPE_AUDIO)
+        }
+    }
+
+    // Apply remembered global subtitles state + language (preferring text subtitle formats over bitmap PGS/VobSub)
+    LaunchedEffect(activePlayer, currentUrl, subtitleTrackOptions, isSubtitlesManuallyOff) {
+        val player = activePlayer ?: return@LaunchedEffect
+        if (hasAppliedGlobalSubtitleForUrl || subtitleTrackOptions.isEmpty()) return@LaunchedEffect
+        if (isSubtitlesManuallyOff || !PlaybackProgressStore.getSubtitlesEnabled(context)) {
+            hasAppliedGlobalSubtitleForUrl = true
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+            return@LaunchedEffect
+        }
+        hasAppliedGlobalSubtitleForUrl = true
+        val prefSubLang = PlaybackProgressStore.getPreferredSubtitleLanguage(context)
+        val candidates = subtitleTrackOptions.filterNot {
+            failedSubtitleTrackKeys.contains("${it.groupIndex}:${it.trackIndex}")
+        }
+        val preferredMatches = if (prefSubLang.isNotBlank()) {
+            candidates.filter {
+                it.languageKey.equals(prefSubLang, ignoreCase = true) ||
+                    it.label.equals(prefSubLang, ignoreCase = true)
+            }
+        } else emptyList()
+
+        val chosen = preferredMatches.sortedByDescending { it.isTextFormat }.firstOrNull()
+            ?: candidates.sortedByDescending { it.isTextFormat }.firstOrNull()
+
+        if (chosen != null) {
+            lastSelectedSubtitleTrack = chosen
+            if (!chosen.isSelected) {
+                applyTrackOverride(chosen, enableTrackType = C.TRACK_TYPE_TEXT)
+            }
+        }
+    }
+
+    // Detect empty/non-producing subtitle track during active playback and auto-switch to a working same-language track
+    LaunchedEffect(
+        activePlayer,
+        currentSelectedSubKey,
+        seenSubtitleCueForCurrentTrack,
+        isPlaying,
+        isBuffering,
+        isSubtitlesManuallyOff,
+        subtitleTrackOptions
+    ) {
+        val activeTrack = currentSelectedSubtitleOption ?: return@LaunchedEffect
+        if (isSubtitlesManuallyOff || seenSubtitleCueForCurrentTrack || !isPlaying || isBuffering) return@LaunchedEffect
+
+        val sameLanguageAlternatives = subtitleTrackOptions.filter { cand ->
+            val candKey = "${cand.groupIndex}:${cand.trackIndex}"
+            candKey != currentSelectedSubKey &&
+                !failedSubtitleTrackKeys.contains(candKey) &&
+                (cand.languageKey.equals(activeTrack.languageKey, ignoreCase = true) ||
+                    cand.label.equals(activeTrack.label, ignoreCase = true))
+        }.sortedByDescending { it.isTextFormat }
+
+        if (sameLanguageAlternatives.isEmpty()) return@LaunchedEffect
+
+        // Give text tracks ~12s (or ~16s during very first studio intro) to emit at least one cue
+        val thresholdMs = if (currentPositionMs < 20_000L) 16_000L else 11_000L
+        var elapsed = 0L
+        while (elapsed < thresholdMs) {
+            delay(500L)
+            if (seenSubtitleCueForCurrentTrack || isSubtitlesManuallyOff) return@LaunchedEffect
+            if (isPlaying && !isBuffering) elapsed += 500L
+        }
+
+        if (!seenSubtitleCueForCurrentTrack && !isSubtitlesManuallyOff) {
+            val nextWorking = sameLanguageAlternatives.firstOrNull() ?: return@LaunchedEffect
+            failedSubtitleTrackKeys = failedSubtitleTrackKeys + currentSelectedSubKey
+            seenSubtitleCueForCurrentTrack = false
+            lastSelectedSubtitleTrack = nextWorking
+            applyTrackOverride(nextWorking, enableTrackType = C.TRACK_TYPE_TEXT)
+            showShortcutFeedback("Subtitles: Switched to working ${nextWorking.label} track")
+        }
     }
 
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
@@ -1939,6 +2083,7 @@ private fun InAppPlayerContent(
         if (currentlySelected != null) {
             lastSelectedSubtitleTrack = currentlySelected
             isSubtitlesManuallyOff = true
+            PlaybackProgressStore.setSubtitlesEnabled(context, false)
             MovizPlaybackService.clearCues()
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
@@ -1947,13 +2092,29 @@ private fun InAppPlayerContent(
                 .build()
             showShortcutFeedback("Subtitles: Off")
         } else {
+            val prefLang = PlaybackProgressStore.getPreferredSubtitleLanguage(context)
             val preferred = lastSelectedSubtitleTrack?.let { prev ->
                 subtitleTrackOptions.firstOrNull {
                     it.groupIndex == prev.groupIndex && it.trackIndex == prev.trackIndex
                 }
-            } ?: subtitleTrackOptions.firstOrNull()
+            } ?: prefLang.takeIf { it.isNotBlank() }?.let { lang ->
+                subtitleTrackOptions
+                    .filter { !failedSubtitleTrackKeys.contains("${it.groupIndex}:${it.trackIndex}") }
+                    .filter { it.languageKey.equals(lang, ignoreCase = true) || it.label.equals(lang, ignoreCase = true) }
+                    .sortedByDescending { it.isTextFormat }
+                    .firstOrNull()
+            } ?: subtitleTrackOptions
+                .filter { !failedSubtitleTrackKeys.contains("${it.groupIndex}:${it.trackIndex}") }
+                .sortedByDescending { it.isTextFormat }
+                .firstOrNull()
             if (preferred != null) {
                 isSubtitlesManuallyOff = false
+                seenSubtitleCueForCurrentTrack = false
+                PlaybackProgressStore.setSubtitlesEnabled(context, true)
+                PlaybackProgressStore.savePreferredSubtitleLanguage(
+                    context,
+                    preferred.languageKey.ifBlank { preferred.label }
+                )
                 applyTrackOverride(preferred, enableTrackType = C.TRACK_TYPE_TEXT)
                 lastSelectedSubtitleTrack = preferred
                 showShortcutFeedback("Subtitles: ${preferred.label}")
@@ -1969,6 +2130,7 @@ private fun InAppPlayerContent(
         val nextIdx = (currentIdx + direction).coerceIn(0, PLAYER_SPEED_OPTIONS.lastIndex)
         val nextSpeed = PLAYER_SPEED_OPTIONS[nextIdx]
         playbackSpeed = nextSpeed
+        PlaybackProgressStore.savePreferredPlaybackSpeed(context, nextSpeed)
         activePlayer?.setPlaybackSpeed(nextSpeed)
         showShortcutFeedback(if (nextSpeed == 1.0f) "Speed: 1.0x (Normal)" else "Speed: ${nextSpeed}x")
     }
@@ -2823,6 +2985,7 @@ private fun InAppPlayerContent(
                 },
                 onSelectSpeed = { speed ->
                     playbackSpeed = speed
+                    PlaybackProgressStore.savePreferredPlaybackSpeed(context, speed)
                     activePlayer?.setPlaybackSpeed(speed)
                 },
                 onSelectQualityOption = { opt -> handleSelectQualityOption(opt) },
@@ -2844,11 +3007,16 @@ private fun InAppPlayerContent(
                     applyTrackOverride(track)
                 },
                 onSelectAudioTrack = { track ->
+                    PlaybackProgressStore.savePreferredAudioLanguage(
+                        context,
+                        track.languageKey.ifBlank { track.label }
+                    )
                     applyTrackOverride(track, enableTrackType = C.TRACK_TYPE_AUDIO)
                 },
                 onDisableSubtitles = {
                     val player = activePlayer ?: return@PlayerPopupOverlay
                     isSubtitlesManuallyOff = true
+                    PlaybackProgressStore.setSubtitlesEnabled(context, false)
                     MovizPlaybackService.clearCues()
                     player.trackSelectionParameters = player.trackSelectionParameters
                         .buildUpon()
@@ -2857,8 +3025,16 @@ private fun InAppPlayerContent(
                         .build()
                 },
                 onSelectSubtitleTrack = { track ->
+                    val key = "${track.groupIndex}:${track.trackIndex}"
+                    failedSubtitleTrackKeys = failedSubtitleTrackKeys - key
                     isSubtitlesManuallyOff = false
+                    seenSubtitleCueForCurrentTrack = false
                     lastSelectedSubtitleTrack = track
+                    PlaybackProgressStore.setSubtitlesEnabled(context, true)
+                    PlaybackProgressStore.savePreferredSubtitleLanguage(
+                        context,
+                        track.languageKey.ifBlank { track.label }
+                    )
                     applyTrackOverride(track, enableTrackType = C.TRACK_TYPE_TEXT)
                 },
                 onDismiss = {
@@ -2866,6 +3042,161 @@ private fun InAppPlayerContent(
                     activePopup = PlayerPopupMode.NONE
                 }
             )
+
+            // Netflix-style Up Next auto-play countdown (final 10s of episode or short grace timer on end)
+            LaunchedEffect(upNextEndedWaiting, upNextDismissedForKey, currentContentKey, nextEpisodePair) {
+                val upcoming = nextEpisodePair
+                if (upNextEndedWaiting && !upNextDismissedForKey && upcoming != null) {
+                    var remaining = 4
+                    upNextEndedCountdownSec = remaining
+                    while (remaining > 0 && upNextEndedWaiting && !upNextDismissedForKey) {
+                        delay(1000L)
+                        remaining -= 1
+                        upNextEndedCountdownSec = remaining
+                    }
+                    if (upNextEndedWaiting && !upNextDismissedForKey) {
+                        upNextEndedWaiting = false
+                        switchToEpisode(upcoming.first, upcoming.second, isAutoNext = true)
+                    }
+                }
+            }
+
+            val remainingBeforeEndMs = if (durationMs > 30_000L && currentPositionMs > 0L) {
+                durationMs - currentPositionMs
+            } else {
+                Long.MAX_VALUE
+            }
+            val inFinalWindow = !upNextEndedWaiting && remainingBeforeEndMs in 1L..10_000L
+            val upcomingForPrompt = nextEpisodePair
+            val showUpNextPrompt = upcomingForPrompt != null &&
+                !upNextDismissedForKey &&
+                !isLocked &&
+                activePopup == PlayerPopupMode.NONE &&
+                errorMessage == null &&
+                !isSwitchingEpisode &&
+                (upNextEndedWaiting || inFinalWindow)
+
+            val promptSecondsLeft = when {
+                upNextEndedWaiting -> upNextEndedCountdownSec.coerceAtLeast(1)
+                inFinalWindow -> (((remainingBeforeEndMs + 999L) / 1000L).toInt()).coerceIn(1, 10)
+                else -> 10
+            }
+
+            AnimatedVisibility(
+                visible = showUpNextPrompt,
+                enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = 18.dp,
+                        bottom = if (controlsVisible && !isLocked) 108.dp else 22.dp
+                    )
+            ) {
+                Surface(
+                    color = ObsidianElevated.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.widthIn(min = 250.dp, max = 320.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "UP NEXT IN ${promptSecondsLeft}s",
+                                color = VipGold,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.8.sp
+                            )
+                            Text(
+                                text = "Auto-Play",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = nextEpisodeLabel.ifBlank { "Next Episode" },
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    upNextDismissedForKey = true
+                                    upNextEndedWaiting = false
+                                    markControlInteraction()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .height(36.dp)
+                                    .tvFocusTarget(focusShape = RoundedCornerShape(10.dp))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Cancel",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    upNextEndedWaiting = false
+                                    markControlInteraction()
+                                    upcomingForPrompt?.let { (ns, ne) ->
+                                        switchToEpisode(ns, ne, isAutoNext = false)
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Emerald500,
+                                    contentColor = Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .height(36.dp)
+                                    .tvFocusTarget(focusShape = RoundedCornerShape(10.dp))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Play Now",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

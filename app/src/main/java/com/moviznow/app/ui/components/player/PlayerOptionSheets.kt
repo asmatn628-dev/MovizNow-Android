@@ -71,7 +71,9 @@ data class PlayerTrackOption(
     val trackIndex: Int,
     val label: String,
     val sublabel: String = "",
-    val isSelected: Boolean = false
+    val isSelected: Boolean = false,
+    val languageKey: String = "",
+    val isTextFormat: Boolean = true
 )
 
 val PLAYER_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
@@ -246,12 +248,17 @@ fun extractAudioTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
                 val fmt = group.getTrackFormat(tIdx)
                 val title = resolveCleanTrackLanguageName(fmt, "Audio Track $counter")
                 val meta = formatAudioCodecAndChannels(fmt)
+                val langKey = PlaybackProgressStore.normalizeLanguageKey(fmt.language)
+                    .ifBlank { PlaybackProgressStore.normalizeLanguageKey(title) }
+                    .ifBlank { title.lowercase(Locale.ROOT) }
                 result += PlayerTrackOption(
                     groupIndex = gIdx,
                     trackIndex = tIdx,
                     label = title,
                     sublabel = meta,
-                    isSelected = group.isTrackSelected(tIdx)
+                    isSelected = group.isTrackSelected(tIdx),
+                    languageKey = langKey,
+                    isTextFormat = true
                 )
                 counter++
             }
@@ -260,9 +267,26 @@ fun extractAudioTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
     return result
 }
 
+private fun formatSubtitleMimeInfo(format: Format): Pair<String, Boolean> {
+    val mime = format.sampleMimeType.orEmpty().lowercase(Locale.ROOT)
+    return when {
+        mime.contains("pgs") -> "PGS" to false
+        mime.contains("vobsub") || mime.contains("dvd") -> "VobSub" to false
+        mime.contains("dvb") -> "DVB" to false
+        mime.contains("subrip") -> "SRT" to true
+        mime.contains("vtt") -> "VTT" to true
+        mime.contains("ssa") || mime.contains("ass") -> "ASS" to true
+        mime.contains("ttml") -> "TTML" to true
+        mime.contains("cea") -> "CC" to true
+        mime.contains("tx3g") -> "TX3G" to true
+        mime.isNotBlank() -> mime.substringAfter('/').uppercase(Locale.ROOT) to true
+        else -> "" to true
+    }
+}
+
 @OptIn(UnstableApi::class)
 fun extractSubtitleTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
-    val result = mutableListOf<PlayerTrackOption>()
+    val rawEntries = mutableListOf<PlayerTrackOption>()
     var counter = 1
     tracks.groups.forEachIndexed { gIdx, group ->
         if (group.type == C.TRACK_TYPE_TEXT) {
@@ -270,18 +294,37 @@ fun extractSubtitleTrackOptions(tracks: Tracks): List<PlayerTrackOption> {
                 if (!group.isTrackSupported(tIdx)) continue
                 val fmt = group.getTrackFormat(tIdx)
                 val title = resolveCleanTrackLanguageName(fmt, "Subtitle $counter")
-                result += PlayerTrackOption(
+                val langKey = PlaybackProgressStore.normalizeLanguageKey(fmt.language)
+                    .ifBlank { PlaybackProgressStore.normalizeLanguageKey(title) }
+                    .ifBlank { title.lowercase(Locale.ROOT) }
+                val (fmtLabel, isText) = formatSubtitleMimeInfo(fmt)
+                rawEntries += PlayerTrackOption(
                     groupIndex = gIdx,
                     trackIndex = tIdx,
                     label = title,
-                    sublabel = "",
-                    isSelected = group.isTrackSelected(tIdx)
+                    sublabel = fmtLabel,
+                    isSelected = group.isTrackSelected(tIdx),
+                    languageKey = langKey,
+                    isTextFormat = isText
                 )
                 counter++
             }
         }
     }
-    return result
+
+    val countsByLang = rawEntries.groupingBy { it.languageKey }.eachCount()
+    val indexByLang = mutableMapOf<String, Int>()
+    return rawEntries.map { entry ->
+        val total = countsByLang[entry.languageKey] ?: 1
+        if (total > 1) {
+            val occ = (indexByLang[entry.languageKey] ?: 0) + 1
+            indexByLang[entry.languageKey] = occ
+            val subTag = if (entry.sublabel.isNotBlank()) "Track $occ • ${entry.sublabel}" else "Track $occ"
+            entry.copy(sublabel = subTag)
+        } else {
+            entry
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)

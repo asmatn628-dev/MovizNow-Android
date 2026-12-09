@@ -60,12 +60,7 @@ fun FreeMoviesScreen(
         }
         val cleanPhone = rawPhone.replace("+", "").replace("-", "").trim()
         val msg = "Assalam O Alaikum! I want to get a movie for PKR 50."
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encode(msg)}"))
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, cleanPhone, msg)
     }
 
     val sortedFreeMovies = remember(freeMovies, userProfile) {

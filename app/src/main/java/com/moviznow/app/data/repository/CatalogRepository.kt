@@ -73,9 +73,123 @@ class CatalogRepository(private val context: Context) {
     private val _lastExportedAtPkt = MutableStateFlow(prefs.getString("last_exported_at_pkt", "") ?: "")
     val lastExportedAtPkt: StateFlow<String> = _lastExportedAtPkt.asStateFlow()
 
+    private val _playStoreUpdateInfo = MutableStateFlow<PlayStoreUpdateInfo?>(null)
+    val playStoreUpdateInfo: StateFlow<PlayStoreUpdateInfo?> = _playStoreUpdateInfo.asStateFlow()
+
+    @Volatile
+    private var dismissedPlayStoreKey: String? = null
+
     private val cacheFile = java.io.File(context.filesDir, "catalog_cache.json")
     private val collectionsCacheFile = java.io.File(context.filesDir, "collections_cache.json")
     private val reviewsCacheFile = java.io.File(context.filesDir, "reviews_cache.json")
+
+    fun isTestBuild(): Boolean {
+        return com.moviznow.app.BuildConfig.IS_TEST_BUILD ||
+            com.moviznow.app.BuildConfig.DEBUG ||
+            !com.moviznow.app.BuildConfig.APPLICATION_ID.equals("com.moviznow.app", ignoreCase = true) ||
+            com.moviznow.app.BuildConfig.VERSION_NAME.contains("test", ignoreCase = true) ||
+            com.moviznow.app.BuildConfig.VERSION_NAME.contains("debug", ignoreCase = true) ||
+            com.moviznow.app.BuildConfig.VERSION_NAME.contains("dev", ignoreCase = true)
+    }
+
+    private fun compareSemver(remoteRaw: String, localRaw: String): Int {
+        val cleanRemote = remoteRaw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore("-").substringBefore("+")
+        val cleanLocal = localRaw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore("-").substringBefore("+")
+        if (cleanRemote.isBlank() || cleanLocal.isBlank()) return 0
+        val rParts = cleanRemote.split(".").map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        val lParts = cleanLocal.split(".").map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r != l) return r.compareTo(l)
+        }
+        return 0
+    }
+
+    private fun evaluatePlayStoreUpdateFromPrefsOrVersion(remoteVersion: ContentVersionInfo? = null) {
+        if (isTestBuild()) {
+            _playStoreUpdateInfo.value = null
+            return
+        }
+
+        val psVersion: String
+        val psCode: Int
+        val psWhatsNew: String
+        val psUrl: String
+        val psUpdatedAtPkt: String
+
+        if (remoteVersion != null && !remoteVersion.notModified) {
+            psVersion = remoteVersion.playStoreVersion.trim()
+            psCode = remoteVersion.playStoreVersionCode
+            psWhatsNew = remoteVersion.playStoreWhatsNew.trim()
+            psUrl = remoteVersion.playStoreUrl.trim()
+                .ifBlank { "https://play.google.com/store/apps/details?id=com.moviznow.app" }
+            psUpdatedAtPkt = remoteVersion.playStoreUpdatedAtPkt.trim()
+
+            prefs.edit()
+                .putString("play_store_version", psVersion)
+                .putInt("play_store_version_code", psCode)
+                .putString("play_store_whats_new", psWhatsNew)
+                .putString("play_store_url", psUrl)
+                .putString("play_store_updated_at_pkt", psUpdatedAtPkt)
+                .apply()
+        } else {
+            psVersion = (prefs.getString("play_store_version", "") ?: "").trim()
+            psCode = prefs.getInt("play_store_version_code", 0)
+            psWhatsNew = (prefs.getString("play_store_whats_new", "") ?: "").trim()
+            psUrl = (prefs.getString("play_store_url", "") ?: "").trim()
+                .ifBlank { "https://play.google.com/store/apps/details?id=com.moviznow.app" }
+            psUpdatedAtPkt = (prefs.getString("play_store_updated_at_pkt", "") ?: "").trim()
+        }
+
+        if (psVersion.isBlank() && psCode <= 0) {
+            _playStoreUpdateInfo.value = null
+            return
+        }
+
+        val installedVersion = com.moviznow.app.BuildConfig.VERSION_NAME.trim()
+        val installedCode = com.moviznow.app.BuildConfig.VERSION_CODE
+
+        val isNewer = when {
+            psVersion.isNotBlank() -> {
+                val cmp = compareSemver(psVersion, installedVersion)
+                cmp > 0 || (cmp == 0 && psCode > installedCode)
+            }
+            else -> psCode > installedCode
+        }
+
+        if (!isNewer) {
+            _playStoreUpdateInfo.value = null
+            return
+        }
+
+        val updateKey = "$psVersion|$psCode"
+        if (dismissedPlayStoreKey == updateKey) {
+            _playStoreUpdateInfo.value = null
+            return
+        }
+
+        _playStoreUpdateInfo.value = PlayStoreUpdateInfo(
+            installedVersion = installedVersion,
+            installedVersionCode = installedCode,
+            playStoreVersion = psVersion.ifBlank { installedVersion },
+            playStoreVersionCode = psCode,
+            whatsNew = psWhatsNew,
+            playStoreUrl = psUrl,
+            updatedAtPkt = psUpdatedAtPkt
+        )
+    }
+
+    fun dismissPlayStoreUpdatePrompt() {
+        val current = _playStoreUpdateInfo.value
+        if (current != null) {
+            dismissedPlayStoreKey = "${current.playStoreVersion}|${current.playStoreVersionCode}"
+        }
+        _playStoreUpdateInfo.value = null
+    }
 
     private fun hasSignedInUser(): Boolean {
         if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null) return true
@@ -109,11 +223,6 @@ class CatalogRepository(private val context: Context) {
         if (!hasSignedInUser()) {
             return@withContext
         }
-        // Do not load or fetch content.json for role 'user' with status 'pending'
-        if (isPendingStandardUser()) {
-            clearCatalogForPendingUser()
-            return@withContext
-        }
         if (_isLoaded.value && _contentItems.value.isNotEmpty()) return@withContext
 
         try {
@@ -134,6 +243,7 @@ class CatalogRepository(private val context: Context) {
             }
 
             // 2. If not cached on disk (or collections/reviews cache missing), immediately fetch all files from GitHub
+            evaluatePlayStoreUpdateFromPrefsOrVersion(null)
             if (!loadedFromCache || !collectionsCacheFile.exists() || !reviewsCacheFile.exists()) {
                 checkAndSyncCatalog(force = true)
             }
@@ -260,7 +370,12 @@ class CatalogRepository(private val context: Context) {
                 val obj = contentArr.getJSONObject(i)
                 val item = parseContentItem(obj, genreMap, langMap, qualityMap, qualityColorMap)
                 if (item != null) {
-                    parsedItems.add(item)
+                    val unifiedItem = com.moviznow.app.data.util.AutoMetadataEnricher.applyCachedEnrichment(
+                        context = context,
+                        content = item,
+                        updateAccessTimestamp = false
+                    )
+                    parsedItems.add(unifiedItem)
                 }
             }
 
@@ -432,14 +547,6 @@ class CatalogRepository(private val context: Context) {
         if (!hasSignedInUser()) {
             return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, 0, "Sign in required")
         }
-        if (isPendingStandardUser()) {
-            clearCatalogForPendingUser()
-            return@withContext com.moviznow.app.data.model.CatalogSyncResult(
-                false,
-                0,
-                "Account is pending. Please subscribe to a membership or order any content."
-            )
-        }
         // For background checks, skip cleanly if a sync is already running; for forced checks, wait for mutex and run fresh!
         if (!force && syncMutex.isLocked) {
             return@withContext com.moviznow.app.data.model.CatalogSyncResult(false, _contentItems.value.size, "Sync already in progress")
@@ -474,6 +581,9 @@ class CatalogRepository(private val context: Context) {
                     bypassEtag = force || !hasCompleteLocalCache
                 )
                 val remoteVersion = remoteVersionResult.getOrNull()
+                if (remoteVersion != null) {
+                    evaluatePlayStoreUpdateFromPrefsOrVersion(remoteVersion)
+                }
 
                 // Fast-path: GitHub returned 304 Not Modified and local disk+memory cache is complete
                 if (!force && remoteVersion?.notModified == true && hasCompleteLocalCache) {
@@ -1388,13 +1498,39 @@ class CatalogRepository(private val context: Context) {
     }
 
     fun updateContentItem(updatedItem: ContentItem) {
+        val existing = contentMap[updatedItem.id]
         contentMap[updatedItem.id] = updatedItem
         com.moviznow.app.data.util.AutoMetadataEnricher.saveEnrichedContentToCache(context, updatedItem)
+        if (updatedItem.rating.isNotBlank() || updatedItem.ottPlatform.isNotBlank() || updatedItem.imdbId.isNotBlank()) {
+            ImdbRatingRepository.saveCachedRating(
+                context = context,
+                contentId = updatedItem.id,
+                rating = updatedItem.rating,
+                imdbId = updatedItem.imdbId.takeIf { it.isNotBlank() },
+                ottPlatform = updatedItem.ottPlatform.takeIf { it.isNotBlank() }
+            )
+        }
+        if (existing == updatedItem) return
         val currentList = _contentItems.value.toMutableList()
         val index = currentList.indexOfFirst { it.id == updatedItem.id }
         if (index >= 0) {
             currentList[index] = updatedItem
             _contentItems.value = currentList
+        }
+    }
+
+    suspend fun enrichCarouselItemsOnce(items: List<ContentItem>) = withContext(Dispatchers.IO) {
+        items.forEach { item ->
+            val latest = contentMap[item.id] ?: item
+            if (com.moviznow.app.data.util.AutoMetadataEnricher.needsCarouselMetadataFetch(context, latest)) {
+                val enriched = com.moviznow.app.data.util.AutoMetadataEnricher.fetchCarouselMissingMetadataOnce(
+                    context = context,
+                    item = latest
+                )
+                if (enriched != null && enriched != latest) {
+                    updateContentItem(enriched)
+                }
+            }
         }
     }
 }

@@ -20,6 +20,16 @@ val Zinc200 = Color(0xFFE4E4E7)
 val Zinc100 = Color(0xFFF4F4F5)
 val Zinc50  = Color(0xFFFAFAFA)
 
+// Luxury Cinema Surfaces & VIP Gold Accents
+val ObsidianBg = Color(0xFF08090C)
+val ObsidianSurface = Color(0xFF101218)
+val ObsidianElevated = Color(0xFF161A22)
+val ObsidianBorder = Color(0xFF232836)
+val PorcelainBg = Color(0xFFF8FAFC)
+val VipGold = Color(0xFFF59E0B)
+val VipGoldLight = Color(0xFFFBBF24)
+val VipGoldDark = Color(0xFFD97706)
+
 val PureBlack = Color(0xFF000000)
 val PureWhite = Color(0xFFFFFFFF)
 

@@ -82,11 +82,15 @@ object AutoMetadataEnricher {
     const val CONTENT_METADATA_TTL_MS = 3 * 24 * 60 * 60 * 1000L // 3 days if unused
     private const val CLIENT_CACHE_TTL_MS = 15 * 60 * 1000L // 15 minutes in-memory TMDB response cache
     private const val META_PREFS_NAME = "moviznow_enriched_meta_cache_v2"
+    private const val LEGACY_CAROUSEL_PREFS_NAME = "moviznow_carousel_meta_v1"
 
     private val tmdbClientCache = ConcurrentHashMap<String, Pair<Long, String>>()
     private val kinocheckCache = ConcurrentHashMap<String, String>()
     private val inMemoryEnrichedCache = ConcurrentHashMap<String, JSONObject>()
     private val inMemoryGalleryCache = ConcurrentHashMap<String, List<String>>()
+
+    @Volatile
+    private var isEnrichedPrefsPreloaded = false
 
     private val AUX_KEYWORDS = listOf(
         "podcast", "aftershow", "behind the scenes", "making of", "recap",
@@ -103,14 +107,315 @@ object AutoMetadataEnricher {
         return context.applicationContext.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    private fun stripHtmlAndWhitespace(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.replace(Regex("""<[^>]*>"""), " ").replace(Regex("""\s+"""), " ").trim()
+    }
+
+    fun preloadEnrichedCache(context: Context) {
+        if (isEnrichedPrefsPreloaded) return
+        synchronized(this) {
+            if (isEnrichedPrefsPreloaded) return
+            try {
+                val prefs = getMetaPrefs(context)
+                val now = System.currentTimeMillis()
+                var expiredCleanupEditor: SharedPreferences.Editor? = null
+
+                for ((key, value) in prefs.all) {
+                    if (!key.startsWith("movie_details_")) continue
+                    val raw = value as? String ?: continue
+                    val contentId = key.removePrefix("movie_details_")
+                    try {
+                        val parsed = JSONObject(raw)
+                        val lastUsed = prefs.getLong(
+                            "cache_access_ts_meta_$contentId",
+                            parsed.optLong("timestamp", 0L)
+                        )
+                        if (lastUsed > 0L && now - lastUsed >= CONTENT_METADATA_TTL_MS) {
+                            if (expiredCleanupEditor == null) expiredCleanupEditor = prefs.edit()
+                            expiredCleanupEditor.remove(key).remove("cache_access_ts_meta_$contentId")
+                        } else {
+                            inMemoryEnrichedCache[contentId] = parsed
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                // One-time transparent migration from legacy `moviznow_carousel_meta_v1`
+                val legacyPrefs = context.applicationContext.getSharedPreferences(
+                    LEGACY_CAROUSEL_PREFS_NAME,
+                    Context.MODE_PRIVATE
+                )
+                val legacyEntries = legacyPrefs.all
+                if (legacyEntries.isNotEmpty()) {
+                    val migrationEditor = expiredCleanupEditor ?: prefs.edit()
+                    var migratedAny = false
+                    for ((key, value) in legacyEntries) {
+                        if (!key.startsWith("carousel_meta_v1_")) continue
+                        val raw = value as? String ?: continue
+                        val contentId = key.removePrefix("carousel_meta_v1_")
+                        if (contentId.isBlank()) continue
+                        try {
+                            val legacyJson = JSONObject(raw)
+                            val targetJson = inMemoryEnrichedCache[contentId]?.let { JSONObject(it.toString()) }
+                                ?: JSONObject()
+                            if (targetJson.optString("runtime").isBlank()) {
+                                val rt = legacyJson.optString("runtime").trim()
+                                if (rt.isNotBlank()) targetJson.put("runtime", rt)
+                            }
+                            if (stripHtmlAndWhitespace(targetJson.optString("description")).isBlank()) {
+                                val desc = stripHtmlAndWhitespace(legacyJson.optString("description"))
+                                if (desc.isNotBlank()) targetJson.put("description", desc)
+                            }
+                            if (targetJson.optString("rating").isBlank()) {
+                                val r = legacyJson.optString("rating").trim()
+                                if (r.isNotBlank()) targetJson.put("rating", r)
+                            }
+                            val existingCast = targetJson.optJSONArray("cast")
+                            val legacyCast = legacyJson.optJSONArray("cast")
+                            if ((existingCast == null || existingCast.length() == 0) &&
+                                legacyCast != null && legacyCast.length() > 0
+                            ) {
+                                targetJson.put("cast", legacyCast)
+                            }
+                            if (legacyJson.optBoolean("attempted", false)) {
+                                targetJson.put("carouselAttempted", true)
+                            }
+                            if (!targetJson.has("timestamp")) {
+                                targetJson.put("timestamp", legacyJson.optLong("fetchedAt", now))
+                            }
+                            inMemoryEnrichedCache[contentId] = targetJson
+                            migrationEditor
+                                .putString("movie_details_$contentId", targetJson.toString())
+                                .putLong("cache_access_ts_meta_$contentId", now)
+                            migratedAny = true
+                        } catch (_: Exception) {}
+                    }
+                    if (migratedAny || expiredCleanupEditor != null) {
+                        migrationEditor.apply()
+                    }
+                    legacyPrefs.edit().clear().apply()
+                } else {
+                    expiredCleanupEditor?.apply()
+                }
+            } catch (_: Exception) {
+            } finally {
+                isEnrichedPrefsPreloaded = true
+            }
+        }
+    }
+
+    fun isCarouselMetadataAttempted(context: Context, contentId: String): Boolean {
+        if (contentId.isBlank()) return false
+        preloadEnrichedCache(context)
+        return inMemoryEnrichedCache[contentId]?.optBoolean("carouselAttempted", false) == true
+    }
+
+    fun needsCarouselMetadataFetch(context: Context, item: ContentItem): Boolean {
+        if (item.id.isBlank()) return false
+        if (isCarouselMetadataAttempted(context, item.id)) return false
+        val merged = applyCachedEnrichment(context, item, updateAccessTimestamp = false)
+        val hasCast = merged.cast.isNotEmpty()
+        val hasRuntime = merged.runtime.isNotBlank()
+        val hasDescription = stripHtmlAndWhitespace(merged.description).isNotBlank()
+        return !hasCast || !hasRuntime || !hasDescription
+    }
+
     /**
-     * Executes a TMDB API request with 15-minute in-memory caching and multi-key fallback
-     * matching `tmdbClient.ts`.
+     * Fetches missing metadata (`cast`, `runtime`, `description`, plus rating/OTT/backdrop when missing)
+     * once from TMDB and persists it into the unified app-wide storage (`moviznow_enriched_meta_cache_v2`
+     * + `ImdbRatingRepository`), returning the updated [ContentItem] if enriched.
      */
-    suspend fun fetchTmdbJson(
+    suspend fun fetchCarouselMissingMetadataOnce(
+        context: Context,
+        item: ContentItem
+    ): ContentItem? = withContext(Dispatchers.IO) {
+        if (item.id.isBlank()) return@withContext null
+        val base = applyCachedEnrichment(context, item, updateAccessTimestamp = true)
+        if (isCarouselMetadataAttempted(context, base.id)) {
+            return@withContext if (base != item) base else null
+        }
+
+        val hasCast = base.cast.isNotEmpty()
+        val hasRuntime = base.runtime.isNotBlank()
+        val hasDesc = stripHtmlAndWhitespace(base.description).isNotBlank()
+        if (hasCast && hasRuntime && hasDesc) {
+            saveEnrichedContentToCache(context, base, carouselAttempted = true)
+            return@withContext if (base != item) base else null
+        }
+
+        var resolvedCast = base.cast
+        var resolvedRuntime = base.runtime
+        var resolvedDesc = stripHtmlAndWhitespace(base.description)
+        var resolvedRating = base.rating
+        var resolvedOtt = base.ottPlatform
+        var resolvedBackdrop = base.backdropUrl
+        var resolvedPoster = base.posterUrl
+        var resolvedImdbId = base.imdbId
+        var resolvedImdbUrl = base.imdbUrl
+        var resolvedReleaseDate = base.releaseDate
+        var resolvedCountry = base.country
+
+        var hadNetworkError = false
+        try {
+            val forceType = if (base.type.equals("series", ignoreCase = true)) "tv" else "movie"
+            val cleanImdb = base.imdbId.takeIf { it.startsWith("tt") }
+                ?: Regex("""tt\d+""").find(base.imdbUrl)?.value
+
+            var candidate: TmdbSearchCandidate? = null
+            if (!cleanImdb.isNullOrBlank()) {
+                val (findJson, findErr) = fetchTmdbJsonWithStatus(
+                    "find/$cleanImdb",
+                    mapOf("external_source" to "imdb_id")
+                )
+                if (findErr) hadNetworkError = true
+                if (findJson != null) {
+                    val primaryKey = if (forceType == "tv") "tv_results" else "movie_results"
+                    val secondaryKey = if (forceType == "tv") "movie_results" else "tv_results"
+                    val pArr = findJson.optJSONArray(primaryKey)
+                    val sArr = findJson.optJSONArray(secondaryKey)
+                    candidate = when {
+                        pArr != null && pArr.length() > 0 -> parseCandidate(pArr.getJSONObject(0), forceType)
+                        sArr != null && sArr.length() > 0 -> parseCandidate(
+                            sArr.getJSONObject(0),
+                            if (forceType == "tv") "movie" else "tv"
+                        )
+                        else -> null
+                    }
+                }
+            }
+            if (candidate == null && (base.title.isNotBlank() || base.secondTitle.isNotBlank())) {
+                val yearStr = if (base.year > 1900) base.year.toString() else ""
+                val results = searchTMDBByTitle(
+                    searchTitle = base.title,
+                    searchYear = yearStr,
+                    forceType = forceType,
+                    searchSecondTitle = base.secondTitle
+                )
+                candidate = results.firstOrNull()
+                if (candidate == null) {
+                    val (_, pingErr) = fetchTmdbJsonWithStatus(
+                        if (forceType == "tv") "search/tv" else "search/movie",
+                        mapOf("query" to cleanQueryTitle(base.title.ifBlank { base.secondTitle }))
+                    )
+                    if (pingErr) hadNetworkError = true
+                } else {
+                    hadNetworkError = false
+                }
+            }
+
+            if (candidate != null) {
+                val normType = if (candidate.type == "series" || candidate.type == "tv") "tv" else "movie"
+                val (details, detailErr) = fetchTmdbJsonWithStatus(
+                    "$normType/${candidate.id}",
+                    mapOf("append_to_response" to "credits,external_ids,watch/providers")
+                )
+                if (detailErr) hadNetworkError = true
+                if (details != null) {
+                    hadNetworkError = false
+                    if (resolvedCast.isEmpty()) {
+                        val cArr = details.optJSONObject("credits")?.optJSONArray("cast")
+                        if (cArr != null) {
+                            resolvedCast = (0 until min(5, cArr.length()))
+                                .mapNotNull { cArr.optJSONObject(it)?.optString("name")?.trim()?.takeIf { n -> n.isNotBlank() } }
+                        }
+                    }
+                    if (resolvedRuntime.isBlank()) {
+                        val rMin = details.optInt("runtime", 0)
+                        if (rMin > 0) {
+                            resolvedRuntime = "$rMin min"
+                        } else {
+                            val epArr = details.optJSONArray("episode_run_time")
+                            val epMin = if (epArr != null && epArr.length() > 0) epArr.optInt(0, 0) else 0
+                            if (epMin > 0) resolvedRuntime = "$epMin min/episode"
+                        }
+                    }
+                    if (resolvedDesc.isBlank()) {
+                        resolvedDesc = stripHtmlAndWhitespace(details.optString("overview"))
+                    }
+                    if (resolvedRating.isBlank()) {
+                        val vote = details.optDouble("vote_average", 0.0)
+                        if (vote > 0.0) resolvedRating = String.format(java.util.Locale.US, "%.1f", vote)
+                    }
+                    if (resolvedImdbId.isBlank()) {
+                        val extImdb = details.optJSONObject("external_ids")?.optString("imdb_id").orEmpty()
+                        if (extImdb.isNotBlank()) {
+                            resolvedImdbId = extImdb
+                            if (resolvedImdbUrl.isBlank()) {
+                                resolvedImdbUrl = "https://www.imdb.com/title/$extImdb"
+                            }
+                        }
+                    }
+                    if (resolvedBackdrop.isBlank()) {
+                        val bp = details.optString("backdrop_path").takeIf { it != "null" && it.isNotBlank() }
+                        if (!bp.isNullOrBlank()) resolvedBackdrop = "https://image.tmdb.org/t/p/w1280$bp"
+                    }
+                    if (resolvedPoster.isBlank()) {
+                        val pp = details.optString("poster_path").takeIf { it != "null" && it.isNotBlank() }
+                        if (!pp.isNullOrBlank()) resolvedPoster = "https://image.tmdb.org/t/p/w500$pp"
+                    }
+                    if (resolvedReleaseDate.isBlank()) {
+                        resolvedReleaseDate = details.optString("release_date").ifBlank { details.optString("first_air_date") }
+                    }
+                    if (resolvedCountry.isBlank()) {
+                        val cList = mutableListOf<String>()
+                        details.optJSONArray("production_countries")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { cList.add(it) }
+                            }
+                        }
+                        if (cList.isEmpty()) {
+                            details.optJSONArray("origin_country")?.let { arr ->
+                                for (i in 0 until arr.length()) {
+                                    arr.optString(i).takeIf { it.isNotBlank() }?.let { cList.add(it) }
+                                }
+                            }
+                        }
+                        if (cList.isNotEmpty()) resolvedCountry = cList.joinToString(", ")
+                    }
+                    if (resolvedOtt.isBlank()) {
+                        resolvedOtt = extractOttPlatformFromTMDBDetails(details).orEmpty()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            hadNetworkError = true
+        }
+
+        val enriched = base.copy(
+            cast = resolvedCast,
+            runtime = resolvedRuntime,
+            description = resolvedDesc.ifBlank { base.description },
+            rating = resolvedRating,
+            ottPlatform = resolvedOtt,
+            backdropUrl = resolvedBackdrop,
+            posterUrl = resolvedPoster,
+            imdbId = resolvedImdbId,
+            imdbUrl = resolvedImdbUrl,
+            releaseDate = resolvedReleaseDate,
+            country = resolvedCountry
+        )
+
+        val hasUsefulUpdates = enriched != base
+        if (!hadNetworkError || hasUsefulUpdates) {
+            saveEnrichedContentToCache(context, enriched, carouselAttempted = !hadNetworkError)
+            if (resolvedRating.isNotBlank() || resolvedOtt.isNotBlank() || resolvedImdbId.isNotBlank()) {
+                ImdbRatingRepository.saveCachedRating(
+                    context = context,
+                    contentId = enriched.id,
+                    rating = resolvedRating,
+                    imdbId = resolvedImdbId.takeIf { it.isNotBlank() },
+                    ottPlatform = resolvedOtt.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+
+        if (enriched != item) enriched else null
+    }
+
+    private suspend fun fetchTmdbJsonWithStatus(
         endpointPath: String,
         queryParams: Map<String, String?> = emptyMap()
-    ): JSONObject? = withContext(Dispatchers.IO) {
+    ): Pair<JSONObject?, Boolean> = withContext(Dispatchers.IO) {
         val cleanPath = endpointPath.trimStart('/')
         val sortedParams = queryParams.entries
             .filter { !it.value.isNullOrBlank() && it.key != "api_key" }
@@ -124,32 +429,47 @@ object AutoMetadataEnricher {
         val cached = tmdbClientCache[cacheKey]
         if (cached != null && now - cached.first < CLIENT_CACHE_TTL_MS) {
             return@withContext try {
-                JSONObject(cached.second)
+                JSONObject(cached.second) to false
             } catch (_: Exception) {
-                null
+                null to false
             }
         }
 
+        var sawHttpResponse = false
         for (apiKey in TMDB_API_KEYS) {
             try {
                 val sep = if (sortedParams.isNotEmpty()) "&" else ""
                 val fullUrl = "$TMDB_BASE/$cleanPath?${sortedParams}${sep}api_key=$apiKey"
                 val req = Request.Builder().url(fullUrl).build()
-                val resp = httpClient.newCall(req).execute()
-                if (resp.isSuccessful) {
-                    val body = resp.body?.string().orEmpty()
-                    if (body.isNotBlank()) {
-                        if (tmdbClientCache.size > 300) {
-                            tmdbClientCache.keys.firstOrNull()?.let { tmdbClientCache.remove(it) }
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        sawHttpResponse = true
+                        val body = resp.body?.string().orEmpty()
+                        if (body.isNotBlank()) {
+                            if (tmdbClientCache.size > 300) {
+                                tmdbClientCache.keys.firstOrNull()?.let { tmdbClientCache.remove(it) }
+                            }
+                            tmdbClientCache[cacheKey] = now to body
+                            return@withContext JSONObject(body) to false
                         }
-                        tmdbClientCache[cacheKey] = now to body
-                        return@withContext JSONObject(body)
+                    } else if (resp.code == 404) {
+                        sawHttpResponse = true
+                        return@withContext null to false
                     }
                 }
             } catch (_: Exception) {}
         }
-        null
+        null to !sawHttpResponse
     }
+
+    /**
+     * Executes a TMDB API request with 15-minute in-memory caching and multi-key fallback
+     * matching `tmdbClient.ts`.
+     */
+    suspend fun fetchTmdbJson(
+        endpointPath: String,
+        queryParams: Map<String, String?> = emptyMap()
+    ): JSONObject? = fetchTmdbJsonWithStatus(endpointPath, queryParams).first
 
     fun touchMetadataUsage(context: Context, contentId: String) {
         if (contentId.isBlank()) return
@@ -160,33 +480,45 @@ object AutoMetadataEnricher {
     }
 
     /**
-     * Synchronously applies any cached 3-day `movie_details_<id>` enrichment to `content`
-     * so opening a previously enriched movie or series renders all fields on Frame 1.
+     * Synchronously applies any cached 3-day `movie_details_<id>` enrichment + 5-day IMDb/OTT cache
+     * to `content` so Home, Carousel, Cards, Search, and Details share the exact same metadata.
      */
-    fun applyCachedEnrichment(context: Context, content: ContentItem): ContentItem {
+    fun applyCachedEnrichment(
+        context: Context,
+        content: ContentItem,
+        updateAccessTimestamp: Boolean = true
+    ): ContentItem {
         if (content.id.isBlank()) return content
         try {
-            val json = inMemoryEnrichedCache[content.id] ?: run {
-                val prefs = getMetaPrefs(context)
-                val raw = prefs.getString("movie_details_${content.id}", null) ?: return content
-                val parsed = JSONObject(raw)
-                val lastUsed = prefs.getLong(
-                    "cache_access_ts_meta_${content.id}",
-                    parsed.optLong("timestamp", 0L)
-                )
-                if (lastUsed > 0L && System.currentTimeMillis() - lastUsed >= CONTENT_METADATA_TTL_MS) {
-                    prefs.edit()
-                        .remove("movie_details_${content.id}")
-                        .remove("cache_access_ts_meta_${content.id}")
-                        .apply()
-                    return content
+            preloadEnrichedCache(context)
+            var merged = content
+            val json = inMemoryEnrichedCache[content.id]
+            if (json != null) {
+                if (updateAccessTimestamp) {
+                    touchMetadataUsage(context, content.id)
                 }
-                inMemoryEnrichedCache[content.id] = parsed
-                parsed
+                merged = mergeEnrichedJsonIntoContent(merged, json)
             }
 
-            touchMetadataUsage(context, content.id)
-            return mergeEnrichedJsonIntoContent(content, json)
+            val cachedRating = ImdbRatingRepository.getCachedRating(context, content.id)
+            if (cachedRating != null) {
+                val r = merged.rating.ifBlank { cachedRating.rating }
+                val ott = merged.ottPlatform.ifBlank { cachedRating.ottPlatform.orEmpty() }
+                val imdbId = merged.imdbId.ifBlank { cachedRating.imdbId.orEmpty() }
+                val imdbUrl = merged.imdbUrl.ifBlank {
+                    if (imdbId.isNotBlank()) "https://www.imdb.com/title/$imdbId" else ""
+                }
+                if (r != merged.rating || ott != merged.ottPlatform || imdbId != merged.imdbId || imdbUrl != merged.imdbUrl) {
+                    merged = merged.copy(
+                        rating = r,
+                        ottPlatform = ott,
+                        imdbId = imdbId,
+                        imdbUrl = imdbUrl
+                    )
+                }
+            }
+
+            return merged
         } catch (_: Exception) {
             return content
         }
@@ -230,12 +562,21 @@ object AutoMetadataEnricher {
         } catch (_: Exception) {}
     }
 
-    fun saveEnrichedContentToCache(context: Context, content: ContentItem) {
+    fun saveEnrichedContentToCache(
+        context: Context,
+        content: ContentItem,
+        carouselAttempted: Boolean? = null
+    ) {
         if (content.id.isBlank()) return
         try {
+            preloadEnrichedCache(context)
             val now = System.currentTimeMillis()
+            val effectiveAttempted = carouselAttempted
+                ?: inMemoryEnrichedCache[content.id]?.optBoolean("carouselAttempted", false)
+                ?: (content.cast.isNotEmpty() && content.runtime.isNotBlank() && stripHtmlAndWhitespace(content.description).isNotBlank())
             val json = JSONObject().apply {
                 put("timestamp", now)
+                put("carouselAttempted", effectiveAttempted)
                 put("secondTitle", content.secondTitle)
                 put("description", content.description)
                 put("releaseDate", content.releaseDate)

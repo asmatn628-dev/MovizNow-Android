@@ -14,23 +14,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.ui.components.ContentCard
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.Emerald500
 
 @Composable
 fun RecentlyViewedSection(
@@ -52,20 +57,22 @@ fun RecentlyViewedSection(
 ) {
     if (recentlyViewed.isEmpty()) return
 
+    val context = LocalContext.current
+    val progressRev by PlaybackProgressStore.progressRevision.collectAsState()
+    val episodeRev by PlaybackProgressStore.seriesEpisodeRevision.collectAsState()
+
     val displayedItems = remember(recentlyViewed, limit) {
         recentlyViewed.distinctBy { it.id }.take(limit)
     }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
+        modifier = modifier.fillMaxWidth()
     ) {
         // Section Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -77,27 +84,27 @@ fun RecentlyViewedSection(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF6366F1).copy(alpha = 0.15f))
-                        .border(1.dp, Color(0xFF6366F1).copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                        .background(Emerald500.copy(alpha = 0.15f))
+                        .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.AccessTime,
+                        imageVector = Icons.Default.PlayCircle,
                         contentDescription = null,
-                        tint = Color(0xFF818CF8),
-                        modifier = Modifier.size(18.dp)
+                        tint = Emerald500,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
                 Column {
                     Text(
-                        text = "Recently Viewed",
+                        text = "Continue Watching",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Continue where you left off",
+                        text = "Pick up right where you left off",
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -109,7 +116,7 @@ fun RecentlyViewedSection(
                 modifier = Modifier
                     .size(32.dp)
                     .tvFocusTarget(
-                        label = if (isVisible) "Collapse Recently Viewed" else "Expand Recently Viewed",
+                        label = if (isVisible) "Collapse Continue Watching" else "Expand Continue Watching",
                         category = "ACTION",
                         actionHint = if (isVisible) "OK • Hide" else "OK • Show",
                         shape = androidx.compose.foundation.shape.CircleShape,
@@ -129,14 +136,41 @@ fun RecentlyViewedSection(
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
             ) {
                 items(
                     items = displayedItems,
                     key = { it.id },
                     contentType = { "small_content_card" }
                 ) { item ->
+                    val (progressFraction, resumeLabel) = remember(item.id, item.type, progressRev, episodeRev) {
+                        if (item.type.equals("series", ignoreCase = true)) {
+                            val lastEp = PlaybackProgressStore.getLastSeriesEpisode(context, item.id)
+                            if (lastEp != null) {
+                                val epProgress = PlaybackProgressStore.getProgress(
+                                    context,
+                                    PlaybackProgressStore.episodeKey(item.id, lastEp.seasonNumber, lastEp.episodeNumber)
+                                )
+                                val frac = if (epProgress != null && epProgress.durationMs > 0L) {
+                                    (epProgress.positionMs.toFloat() / epProgress.durationMs.toFloat()).coerceIn(0.05f, 0.98f)
+                                } else null
+                                frac to "S${lastEp.seasonNumber} E${lastEp.episodeNumber}"
+                            } else null to null
+                        } else {
+                            val movieProgress = PlaybackProgressStore.getProgress(
+                                context,
+                                PlaybackProgressStore.movieKey(item.id)
+                            )
+                            if (movieProgress != null && movieProgress.durationMs > 0L) {
+                                val frac = (movieProgress.positionMs.toFloat() / movieProgress.durationMs.toFloat()).coerceIn(0.05f, 0.98f)
+                                val remainingMin = ((movieProgress.durationMs - movieProgress.positionMs) / 60_000L).coerceAtLeast(1L)
+                                frac to "${remainingMin}m left"
+                            } else null to null
+                        }
+                    }
+
                     val onItemClick = remember(item.id, onContentClick) { { onContentClick(item.id) } }
                     val onItemFav = remember(item.id, onToggleFavorite) { { onToggleFavorite(item.id) } }
                     val onItemWatchLater = remember(item.id, onToggleWatchLater) { { onToggleWatchLater(item.id) } }
@@ -150,7 +184,9 @@ fun RecentlyViewedSection(
                         isWatched = if (watchedSet.isNotEmpty()) watchedSet.contains(item.id) else watched.contains(item.id),
                         isRecentlyOpened = lastOpenedContentId == item.id,
                         onToggleFavorite = onItemFav,
-                        onToggleWatchLater = onItemWatchLater
+                        onToggleWatchLater = onItemWatchLater,
+                        playbackProgressFraction = progressFraction,
+                        resumeLabel = resumeLabel
                     )
                 }
             }

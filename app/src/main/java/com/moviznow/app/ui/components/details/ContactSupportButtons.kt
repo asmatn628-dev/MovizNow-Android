@@ -472,26 +472,14 @@ private fun openWhatsAppSupport(context: Context, content: ContentItem?, user: U
         }
     }
 
-    try {
-        val encoded = URLEncoder.encode(msg, "UTF-8")
-        val uri = Uri.parse("https://wa.me/$phone?text=$encoded")
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        val uri = Uri.parse("https://api.whatsapp.com/send?phone=$phone")
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+    if (!com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, phone, msg)) {
+        com.moviznow.app.util.ExternalAppLauncher.openUrl(
+            context,
+            "https://api.whatsapp.com/send?phone=$phone"
+        )
     }
 }
 
 private fun openUrl(context: Context, url: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {}
+    com.moviznow.app.util.ExternalAppLauncher.openUrl(context, url)
 }

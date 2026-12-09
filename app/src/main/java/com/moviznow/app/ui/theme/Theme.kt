@@ -20,15 +20,15 @@ private val DarkColorScheme = darkColorScheme(
     onPrimary = PureBlack,
     primaryContainer = Emerald700,
     onPrimaryContainer = PureWhite,
-    secondary = Emerald500,
+    secondary = VipGold,
     onSecondary = PureBlack,
-    background = Zinc950,
+    background = ObsidianBg,
     onBackground = Zinc50,
-    surface = Zinc950,
+    surface = ObsidianSurface,
     onSurface = Zinc50,
-    surfaceVariant = Zinc900,
+    surfaceVariant = ObsidianElevated,
     onSurfaceVariant = Zinc400,
-    outline = Zinc800
+    outline = ObsidianBorder
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -38,13 +38,13 @@ private val LightColorScheme = lightColorScheme(
     onPrimaryContainer = PureBlack,
     secondary = Emerald600,
     onSecondary = PureWhite,
-    background = PureWhite,
+    background = PorcelainBg,
     onBackground = Zinc950,
     surface = PureWhite,
     onSurface = Zinc950,
     surfaceVariant = Zinc100,
     onSurfaceVariant = Zinc600,
-    outline = Zinc300
+    outline = Zinc200
 )
 
 @Composable

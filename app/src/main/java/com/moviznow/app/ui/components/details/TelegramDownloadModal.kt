@@ -89,31 +89,15 @@ fun TelegramDownloadModal(
     fun openTelegramOrBrowser(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
-        return try {
-            val uri = Uri.parse(trimmed)
-            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        } catch (e: Exception) {
-            val httpsFallback = HubcloudExtractor.toHttpsTelegramUrl(trimmed)
-            if (!httpsFallback.isNullOrBlank() && httpsFallback != trimmed) {
-                try {
-                    val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(httpsFallback)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(fallbackIntent)
-                    return true
-                } catch (_: Exception) {}
-            }
+        val launched = com.moviznow.app.util.ExternalAppLauncher.openTelegram(context, trimmed)
+        if (!launched) {
             Toast.makeText(
                 context,
                 t("Failed to resolve Telegram link"),
                 Toast.LENGTH_SHORT
             ).show()
-            false
         }
+        return launched
     }
 
     fun handleResolveAndDownload(id: String, link: StreamLink, closeOnSuccess: Boolean = false) {

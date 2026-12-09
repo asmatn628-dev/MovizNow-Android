@@ -4,6 +4,11 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -18,16 +23,23 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.FocusRequester
@@ -41,6 +53,8 @@ import com.moviznow.app.ui.components.tvFocusTarget
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun PosterLightboxModal(
@@ -68,10 +82,27 @@ fun PosterLightboxModal(
     val thumbListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var justDownloadedPage by remember { mutableStateOf<Int?>(null) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var stageSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(candidate: Offset, scale: Float): Offset {
+        if (scale <= 1.02f || stageSize.width <= 0 || stageSize.height <= 0) return Offset.Zero
+        val maxX = ((stageSize.width * (scale - 1f)) / 2f).coerceAtLeast(0f)
+        val maxY = ((stageSize.height * (scale - 1f)) / 2f).coerceAtLeast(0f)
+        return Offset(
+            x = candidate.x.coerceIn(-maxX, maxX),
+            y = candidate.y.coerceIn(-maxY, maxY)
+        )
+    }
 
     LaunchedEffect(visible, safeInitial) {
-        if (visible && pagerState.currentPage != safeInitial) {
-            pagerState.scrollToPage(safeInitial)
+        if (visible) {
+            zoomScale = 1f
+            panOffset = Offset.Zero
+            if (pagerState.currentPage != safeInitial) {
+                pagerState.scrollToPage(safeInitial)
+            }
         }
     }
 
@@ -83,6 +114,8 @@ fun PosterLightboxModal(
     }
 
     LaunchedEffect(pagerState.currentPage) {
+        zoomScale = 1f
+        panOffset = Offset.Zero
         thumbListState.animateScrollToItem(pagerState.currentPage)
     }
 
@@ -189,6 +222,59 @@ fun PosterLightboxModal(
                         }
                     }
 
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .background(Color(0xFF27272A), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val next = (zoomScale - 0.5f).coerceIn(1f, 4f)
+                                zoomScale = next
+                                panOffset = clampOffset(panOffset, next)
+                            },
+                            enabled = zoomScale > 1.01f,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomOut,
+                                contentDescription = "Zoom Out",
+                                tint = if (zoomScale > 1.01f) Color.White else Color(0xFF71717A),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "${(zoomScale * 10f).roundToInt() / 10f}x".replace(".0x", "x"),
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable {
+                                    zoomScale = 1f
+                                    panOffset = Offset.Zero
+                                }
+                                .padding(horizontal = 4.dp)
+                        )
+                        IconButton(
+                            onClick = {
+                                val next = (zoomScale + 0.5f).coerceIn(1f, 4f)
+                                zoomScale = next
+                                panOffset = clampOffset(panOffset, next)
+                            },
+                            enabled = zoomScale < 3.99f,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomIn,
+                                contentDescription = "Zoom In",
+                                tint = if (zoomScale < 3.99f) Color.White else Color(0xFF71717A),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = animateAndDismiss,
                         modifier = Modifier
@@ -212,7 +298,7 @@ fun PosterLightboxModal(
                 }
             }
 
-            // Full-Screen Horizontal Pager for Images
+            // Full-Screen Horizontal Pager for Zoomable Images
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -222,13 +308,57 @@ fun PosterLightboxModal(
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    userScrollEnabled = zoomScale <= 1.02f,
                     modifier = Modifier.fillMaxSize(),
                     pageSpacing = 12.dp
                 ) { page ->
+                    val isCurrentPage = page == pagerState.currentPage
+                    val activeScale = if (isCurrentPage) zoomScale else 1f
+                    val activeOffset = if (isCurrentPage) panOffset else Offset.Zero
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .onSizeChanged { if (isCurrentPage) stageSize = it }
+                            .pointerInput(isCurrentPage) {
+                                if (!isCurrentPage) return@pointerInput
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (zoomScale > 1.05f) {
+                                            zoomScale = 1f
+                                            panOffset = Offset.Zero
+                                        } else {
+                                            zoomScale = 2.5f
+                                            panOffset = Offset.Zero
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(isCurrentPage) {
+                                if (!isCurrentPage) return@pointerInput
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pointerCount = event.changes.count { it.pressed }
+                                        if (pointerCount >= 2) {
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                            zoomScale = nextScale
+                                            panOffset = clampOffset(panOffset + panChange, nextScale)
+                                            event.changes.forEach { it.consume() }
+                                        } else if (zoomScale > 1.02f) {
+                                            val panChange = event.calculatePan()
+                                            if (abs(panChange.x) > 0.1f || abs(panChange.y) > 0.1f) {
+                                                panOffset = clampOffset(panOffset + panChange, zoomScale)
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         AsyncImage(
@@ -236,7 +366,12 @@ fun PosterLightboxModal(
                             contentDescription = "$title gallery image ${page + 1}",
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp)),
+                                .graphicsLayer {
+                                    scaleX = activeScale
+                                    scaleY = activeScale
+                                    translationX = activeOffset.x
+                                    translationY = activeOffset.y
+                                },
                             contentScale = ContentScale.Fit
                         )
                     }

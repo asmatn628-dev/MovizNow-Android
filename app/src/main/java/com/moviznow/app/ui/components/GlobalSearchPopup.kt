@@ -39,8 +39,8 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.home.HomeFilters
 import com.moviznow.app.ui.screens.HomeUiState
-import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 
 @Composable
 fun GlobalSearchPopup(
@@ -290,7 +290,7 @@ fun GlobalSearchPopup(
                         },
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Emerald400
+                        color = Emerald500
                     )
 
                     Row(
@@ -546,16 +546,18 @@ private fun MinimalSearchResultRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val (qBgColor, qTextColor) = remember(qualityText, item.qualityColor) {
+                        getQualityPillColors(qualityText, item.qualityColor)
+                    }
                     Surface(
-                        color = Emerald500.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(0.5.dp, Emerald500.copy(alpha = 0.4f))
+                        color = qBgColor,
+                        shape = RoundedCornerShape(4.dp)
                     ) {
                         Text(
                             text = qualityText,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Emerald400,
+                            fontWeight = FontWeight.Black,
+                            color = qTextColor,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
@@ -576,7 +578,7 @@ private fun MinimalSearchResultRow(
             Icon(
                 imageVector = Icons.Default.PlayArrow,
                 contentDescription = null,
-                tint = Emerald400.copy(alpha = 0.8f),
+                tint = Emerald500,
                 modifier = Modifier.size(16.dp)
             )
         }

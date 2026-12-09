@@ -20,20 +20,54 @@ object StreamExtractor {
     private val cache = ConcurrentHashMap<String, Pair<ExtractionResult, Long>>()
     private const val CACHE_TTL_MS = 15 * 60 * 1000L // 15 minutes
 
+    fun isPrimaryServerCandidate(label: String, url: String): Boolean {
+        val t = label.trim().lowercase()
+        val u = HubcloudExtractor.cleanHref(url).lowercase()
+        if (u.isBlank() || HubcloudExtractor.isNonStreamableUrl(u) || HubcloudExtractor.isExtractablePageUrl(u)) {
+            return false
+        }
+        val isPixeldrain =
+            t.contains("pixeldrain") ||
+                t.contains("pixelserver") ||
+                u.contains("pixeldrain") ||
+                u.contains("pixeldra.in") ||
+                u.contains("pixel.drain") ||
+                u.contains("pixelserver")
+        val isFsl =
+            t.contains("fslv2") ||
+                t.contains("fsl v2") ||
+                t.contains("fsl2") ||
+                t.contains("fsl") ||
+                t.contains("fastserver") ||
+                t.contains("fast server") ||
+                u.contains("fslv2") ||
+                u.contains("fsl2") ||
+                u.contains("fsl") ||
+                u.contains("fastserver") ||
+                u.contains("r2.cloudflarestorage") ||
+                u.contains(".r2.") ||
+                u.contains("r2.dev")
+        return isPixeldrain || isFsl
+    }
+
     fun hasValidExtractedStream(result: ExtractionResult?, originalUrl: String = ""): Boolean {
         if (result == null || !result.isSuccess) return false
         val cleanOriginal = HubcloudExtractor.cleanHref(originalUrl)
+        val requiresPrimaryServer = cleanOriginal.isBlank() || HubcloudExtractor.isExtractablePageUrl(cleanOriginal)
+
         val hasDirectCandidate = result.candidates.any { cand ->
             val u = HubcloudExtractor.cleanHref(cand.url)
             u.isNotBlank() &&
                 u != cleanOriginal &&
-                HubcloudExtractor.isDirectPlayableUrl(u)
+                HubcloudExtractor.isDirectPlayableUrl(u) &&
+                (!requiresPrimaryServer || isPrimaryServerCandidate(cand.text, u))
         }
         if (hasDirectCandidate) return true
         val topUrl = result.directUrl?.let { HubcloudExtractor.cleanHref(it) }.orEmpty()
         return topUrl.isNotBlank() &&
             topUrl != cleanOriginal &&
-            HubcloudExtractor.isDirectPlayableUrl(topUrl)
+            HubcloudExtractor.isDirectPlayableUrl(topUrl) &&
+            (!requiresPrimaryServer || isPrimaryServerCandidate("", topUrl))
     }
 
     suspend fun extractStream(rawUrl: String, force: Boolean = false): ExtractionResult = withContext(Dispatchers.IO) {

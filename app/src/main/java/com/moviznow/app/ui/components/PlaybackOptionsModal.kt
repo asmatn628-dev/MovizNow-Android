@@ -559,9 +559,12 @@ fun PlaybackOptionsModal(
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable(enabled = !reportedLocal) {
-                                reportedLocal = true
-                                onReportLink?.invoke()
-                                Toast.makeText(context, "Link reported to admin for verification", Toast.LENGTH_SHORT).show()
+                                if (onReportLink != null) {
+                                    onReportLink.invoke()
+                                } else {
+                                    reportedLocal = true
+                                    Toast.makeText(context, "Link reported to admin for verification", Toast.LENGTH_SHORT).show()
+                                }
                             }
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
@@ -872,20 +875,8 @@ private fun copyToClipboard(context: Context, text: String) {
 }
 
 private fun launchTelegram(context: Context, streamUrl: String, title: String) {
-    try {
-        val telegramIntent = Intent(Intent.ACTION_VIEW).apply {
-            data = Uri.parse("https://t.me/share/url?url=${Uri.encode(streamUrl)}&text=${Uri.encode("🎬 $title — MovizNow High-Speed Direct Stream")}")
-            setPackage("org.telegram.messenger")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        context.startActivity(telegramIntent)
-    } catch (e: Exception) {
-        try {
-            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/share/url?url=${Uri.encode(streamUrl)}&text=${Uri.encode("🎬 $title — MovizNow High-Speed Direct Stream")}"))
-            webIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            context.startActivity(webIntent)
-        } catch (e2: Exception) {
-            Toast.makeText(context, "Telegram not installed", Toast.LENGTH_SHORT).show()
-        }
+    val tgUrl = "https://t.me/share/url?url=${Uri.encode(streamUrl)}&text=${Uri.encode("🎬 $title — MovizNow High-Speed Direct Stream")}"
+    if (!com.moviznow.app.util.ExternalAppLauncher.openTelegram(context, tgUrl)) {
+        Toast.makeText(context, "Telegram not installed", Toast.LENGTH_SHORT).show()
     }
 }

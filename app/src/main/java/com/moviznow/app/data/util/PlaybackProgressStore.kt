@@ -176,6 +176,68 @@ object PlaybackProgressStore {
     private const val QUALITY_PREFIX = "qual_"
     private const val EPISODE_PREFIX = "last_ep_"
     private const val KEY_PLAYER_SHOW_REMAINING_TIME = "player_show_remaining_time"
+    private const val KEY_GLOBAL_QUALITY_NAME = "global_preferred_quality_name"
+    private const val KEY_GLOBAL_QUALITY_LINK_ID = "global_preferred_quality_link_id"
+    private const val KEY_GLOBAL_QUALITY_AT = "global_preferred_quality_at"
+    private const val KEY_GLOBAL_AUDIO_LANG = "global_preferred_audio_lang"
+    private const val KEY_GLOBAL_SUBTITLES_ENABLED = "global_subtitles_enabled"
+    private const val KEY_GLOBAL_SUBTITLE_LANG = "global_preferred_subtitle_lang"
+    private const val KEY_GLOBAL_PLAYBACK_SPEED = "global_preferred_playback_speed"
+
+    private val LANG_NORMALIZE_MAP = mapOf(
+        "eng" to "en", "en" to "en", "english" to "en",
+        "hin" to "hi", "hi" to "hi", "hindi" to "hi",
+        "urd" to "ur", "ur" to "ur", "urdu" to "ur",
+        "tam" to "ta", "ta" to "ta", "tamil" to "ta",
+        "tel" to "te", "te" to "te", "telugu" to "te",
+        "mal" to "ml", "ml" to "ml", "malayalam" to "ml",
+        "kan" to "kn", "kn" to "kn", "kannada" to "kn",
+        "ben" to "bn", "bn" to "bn", "bengali" to "bn",
+        "mar" to "mr", "mr" to "mr", "marathi" to "mr",
+        "guj" to "gu", "gu" to "gu", "gujarati" to "gu",
+        "pan" to "pa", "pa" to "pa", "punjabi" to "pa",
+        "spa" to "es", "es" to "es", "spanish" to "es",
+        "fre" to "fr", "fra" to "fr", "fr" to "fr", "french" to "fr",
+        "ger" to "de", "deu" to "de", "de" to "de", "german" to "de",
+        "ita" to "it", "it" to "it", "italian" to "it",
+        "ara" to "ar", "ar" to "ar", "arabic" to "ar",
+        "rus" to "ru", "ru" to "ru", "russian" to "ru",
+        "por" to "pt", "pob" to "pt", "pt" to "pt", "portuguese" to "pt",
+        "tur" to "tr", "tr" to "tr", "turkish" to "tr",
+        "kor" to "ko", "ko" to "ko", "korean" to "ko",
+        "jpn" to "ja", "ja" to "ja", "japanese" to "ja",
+        "chi" to "zh", "zho" to "zh", "zh" to "zh", "chinese" to "zh",
+        "ind" to "id", "id" to "id", "indonesian" to "id",
+        "per" to "fa", "fas" to "fa", "fa" to "fa", "persian" to "fa",
+        "tha" to "th", "th" to "th", "thai" to "th",
+        "vie" to "vi", "vi" to "vi", "vietnamese" to "vi",
+        "pol" to "pl", "pl" to "pl", "polish" to "pl",
+        "dut" to "nl", "nld" to "nl", "nl" to "nl", "dutch" to "nl",
+        "ukr" to "uk", "uk" to "uk", "ukrainian" to "uk"
+    )
+
+    fun normalizeLanguageKey(raw: String?): String {
+        val cleaned = raw.orEmpty()
+            .trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), " ")
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .trim()
+        if (cleaned.isBlank() ||
+            cleaned == "und" ||
+            cleaned == "unknown" ||
+            cleaned == "none" ||
+            cleaned == "default"
+        ) {
+            return ""
+        }
+        val tokens = cleaned.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        for (token in tokens) {
+            LANG_NORMALIZE_MAP[token]?.let { return it }
+        }
+        return tokens.firstOrNull().orEmpty()
+    }
 
     fun getPlayerShowRemainingTime(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -189,6 +251,64 @@ object PlaybackProgressStore {
             .apply()
     }
 
+    fun savePreferredAudioLanguage(context: Context, language: String) {
+        val norm = normalizeLanguageKey(language).ifBlank { language.trim().lowercase(Locale.ROOT) }
+        if (norm.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_GLOBAL_AUDIO_LANG, norm)
+            .apply()
+    }
+
+    fun getPreferredAudioLanguage(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_GLOBAL_AUDIO_LANG, "")
+            .orEmpty()
+            .trim()
+    }
+
+    fun setSubtitlesEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_GLOBAL_SUBTITLES_ENABLED, enabled)
+            .apply()
+    }
+
+    fun getSubtitlesEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GLOBAL_SUBTITLES_ENABLED, false)
+    }
+
+    fun savePreferredSubtitleLanguage(context: Context, language: String) {
+        val norm = normalizeLanguageKey(language).ifBlank { language.trim().lowercase(Locale.ROOT) }
+        if (norm.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_GLOBAL_SUBTITLE_LANG, norm)
+            .apply()
+    }
+
+    fun getPreferredSubtitleLanguage(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_GLOBAL_SUBTITLE_LANG, "")
+            .orEmpty()
+            .trim()
+    }
+
+    fun savePreferredPlaybackSpeed(context: Context, speed: Float) {
+        if (speed !in 0.25f..4.0f) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_GLOBAL_PLAYBACK_SPEED, speed)
+            .apply()
+    }
+
+    fun getPreferredPlaybackSpeed(context: Context): Float {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_GLOBAL_PLAYBACK_SPEED, 1.0f)
+        return if (raw in 0.25f..4.0f) raw else 1.0f
+    }
+
     fun savePreferredQuality(
         context: Context,
         contentId: String,
@@ -197,34 +317,64 @@ object PlaybackProgressStore {
     ) {
         val cleanId = contentId.trim()
         val cleanQual = ContentFormatters.resolvePlaybackQuality(qualityName).ifBlank { qualityName.trim() }
-        if (cleanId.isBlank() || cleanQual.isBlank()) return
-        val obj = JSONObject().apply {
-            put("q", cleanQual)
-            put("id", linkId.trim())
-            put("at", System.currentTimeMillis())
+        if (cleanQual.isBlank()) return
+        val now = System.currentTimeMillis()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .putString(KEY_GLOBAL_QUALITY_NAME, cleanQual)
+            .putString(KEY_GLOBAL_QUALITY_LINK_ID, linkId.trim())
+            .putLong(KEY_GLOBAL_QUALITY_AT, now)
+        if (cleanId.isNotBlank()) {
+            val obj = JSONObject().apply {
+                put("q", cleanQual)
+                put("id", linkId.trim())
+                put("at", now)
+            }
+            editor.putString("$QUALITY_PREFIX$cleanId", obj.toString())
         }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString("$QUALITY_PREFIX$cleanId", obj.toString())
-            .apply()
+        editor.apply()
+    }
+
+    fun getGlobalPreferredQuality(context: Context): SavedQualityPref? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val q = prefs.getString(KEY_GLOBAL_QUALITY_NAME, "").orEmpty().trim()
+        if (q.isBlank()) return null
+        return SavedQualityPref(
+            qualityName = q,
+            linkId = prefs.getString(KEY_GLOBAL_QUALITY_LINK_ID, "").orEmpty().trim(),
+            updatedAtMs = prefs.getLong(KEY_GLOBAL_QUALITY_AT, 0L)
+        )
     }
 
     fun getPreferredQuality(context: Context, contentId: String): SavedQualityPref? {
         val cleanId = contentId.trim()
-        if (cleanId.isBlank()) return null
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString("$QUALITY_PREFIX$cleanId", null) ?: return null
-        return try {
-            val obj = JSONObject(raw)
-            val q = obj.optString("q", "").trim()
-            if (q.isBlank()) return null
-            SavedQualityPref(
-                qualityName = q,
-                linkId = obj.optString("id", "").trim(),
-                updatedAtMs = obj.optLong("at", 0L)
-            )
-        } catch (_: Exception) {
-            null
+        val globalPref = getGlobalPreferredQuality(context)
+        val perContentPref = if (cleanId.isNotBlank()) {
+            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("$QUALITY_PREFIX$cleanId", null)
+            if (raw != null) {
+                try {
+                    val obj = JSONObject(raw)
+                    val q = obj.optString("q", "").trim()
+                    if (q.isNotBlank()) {
+                        SavedQualityPref(
+                            qualityName = q,
+                            linkId = obj.optString("id", "").trim(),
+                            updatedAtMs = obj.optLong("at", 0L)
+                        )
+                    } else null
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+        } else null
+
+        return when {
+            globalPref != null && perContentPref != null -> {
+                if (globalPref.updatedAtMs > perContentPref.updatedAtMs) globalPref else perContentPref
+            }
+            globalPref != null -> globalPref
+            else -> perContentPref
         }
     }
 
@@ -243,9 +393,8 @@ object PlaybackProgressStore {
     }
 
     /**
-     * Picks the link matching the user's last played quality for [contentId].
-     * If that exact quality or link ID is missing, falls back to matching resolution (e.g. 720p),
-     * then to the first available playable link.
+     * Picks the link matching the user's preferred quality across the app (or per contentId).
+     * Matches exact resolution tier (and HEVC preference if saved), else best adjacent resolution.
      */
     fun pickBestLinkForQuality(
         context: Context,
@@ -257,7 +406,7 @@ object PlaybackProgressStore {
         if (valid.isEmpty()) return null
         val saved = getPreferredQuality(context, contentId) ?: return valid.first()
 
-        // 1. Exact link ID match (if quality still roughly matches or same item)
+        // 1. Exact link ID match (same item)
         if (saved.linkId.isNotBlank()) {
             valid.firstOrNull { it.id == saved.linkId }?.let { return it }
         }
@@ -273,13 +422,22 @@ object PlaybackProgressStore {
 
         // 3. Resolution tier match (e.g. "720p HEVC" -> "720p WEB-DL")
         val targetRes = extractResolutionTag(savedNorm)
+        val prefersHevc = savedNorm.contains("hevc", ignoreCase = true) || savedNorm.contains("x265", ignoreCase = true)
         if (targetRes.isNotBlank()) {
-            valid.firstOrNull { lk ->
+            val sameRes = valid.filter { lk ->
                 extractResolutionTag(lk.name).equals(targetRes, ignoreCase = true)
-            }?.let { return it }
+            }
+            if (sameRes.isNotEmpty()) {
+                val hevcMatch = if (prefersHevc) {
+                    sameRes.firstOrNull { it.name.contains("hevc", ignoreCase = true) || it.name.contains("x265", ignoreCase = true) }
+                } else {
+                    sameRes.firstOrNull { !it.name.contains("hevc", ignoreCase = true) && !it.name.contains("x265", ignoreCase = true) }
+                }
+                return hevcMatch ?: sameRes.first()
+            }
         }
 
-        // 4. Graceful fallback when last played quality is missing
+        // 4. Graceful fallback when preferred quality is missing
         return valid.first()
     }
 

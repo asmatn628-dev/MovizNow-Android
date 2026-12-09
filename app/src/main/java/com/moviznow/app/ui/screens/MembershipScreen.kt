@@ -62,10 +62,7 @@ fun MembershipScreen(
 
     fun openWhatsApp(plan: String, price: String) {
         val msg = "Assalam O Alaikum! I want to get the $plan plan for $price."
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            data = Uri.parse("https://wa.me/$adminPhone?text=${Uri.encode(msg)}")
-        }
-        context.startActivity(intent)
+        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, adminPhone, msg)
     }
 
     val listState = rememberLazyListState()

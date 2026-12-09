@@ -1150,10 +1150,17 @@ class FirestoreRepository(private val context: Context) {
         val reportedLinks = (data["reported_links"] as? List<*>)?.mapNotNull { item ->
             (item as? Map<*, *>)?.let { m ->
                 ReportedLinkRecord(
+                    id = (m["id"] as? String).orEmpty(),
+                    userId = (m["userId"] as? String).orEmpty(),
+                    userName = (m["userName"] as? String).orEmpty(),
+                    contentId = (m["contentId"] as? String).orEmpty(),
                     contentTitle = (m["contentTitle"] as? String).orEmpty(),
+                    contentType = (m["contentType"] as? String) ?: "movie",
+                    linkId = (m["linkId"] as? String).orEmpty(),
                     linkName = m["linkName"] as? String,
                     linkUrl = m["linkUrl"] as? String,
-                    status = (m["status"] as? String) ?: "pending"
+                    status = (m["status"] as? String) ?: "pending",
+                    createdAt = (m["createdAt"] as? String).orEmpty()
                 )
             }
         } ?: emptyList()
@@ -1394,6 +1401,92 @@ class FirestoreRepository(private val context: Context) {
             currentProfile = profile,
             reason = reason
         )
+    }
+
+    suspend fun reportBrokenLink(
+        content: ContentItem,
+        linkId: String,
+        linkName: String,
+        linkUrl: String
+    ): Pair<Boolean, String> {
+        val profile = _currentUserProfile.value
+        if (profile == null || profile.isGuest || profile.uid.isBlank()) {
+            return false to "Please sign in to report broken links"
+        }
+
+        val cleanUrl = linkUrl.trim()
+        val cleanContentId = content.id.trim()
+        val cleanLinkId = linkId.trim().ifBlank { cleanUrl }
+        val existingPending = safeStorage.getPendingReportedLinks().orEmpty()
+        val mergedCurrent = (profile.reported_links + existingPending).distinctBy {
+            "${it.contentId.trim()}|${it.linkId.trim()}|${it.linkUrl.orEmpty().trim()}"
+        }
+
+        val alreadyReported = mergedCurrent.any { r ->
+            val sameContent = r.contentId.isBlank() || cleanContentId.isBlank() || r.contentId.trim() == cleanContentId
+            sameContent && r.status.equals("pending", ignoreCase = true) && (
+                (r.linkId.isNotBlank() && cleanLinkId.isNotBlank() && cleanLinkId != "unknown" && cleanLinkId != "sample" && r.linkId.trim() == cleanLinkId) ||
+                    (cleanUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == cleanUrl)
+                )
+        }
+        if (alreadyReported) {
+            return true to "You have already reported this link. We are working on it!"
+        }
+
+        val pendingCount = mergedCurrent.count { it.status.equals("pending", ignoreCase = true) }
+        if (pendingCount >= 10) {
+            return false to "You can only have 10 pending reported links at a time."
+        }
+
+        val nowIso = ChunkMetaUtils.getUtcVersion()
+        val reportId = (10000000..99999999).random().toString()
+        val isSeries = content.type.equals("series", ignoreCase = true) || content.seasons.isNotEmpty()
+        val newReport = ReportedLinkRecord(
+            id = reportId,
+            userId = profile.uid,
+            userName = profile.displayName.ifBlank { profile.email.ifBlank { profile.phone.ifBlank { "Android User" } } },
+            contentId = content.id,
+            contentTitle = content.title,
+            contentType = if (isSeries) "series" else "movie",
+            linkId = cleanLinkId,
+            linkName = linkName.ifBlank { "Link" },
+            linkUrl = cleanUrl,
+            status = "pending",
+            createdAt = nowIso
+        )
+
+        val updatedReports = mergedCurrent + newReport
+        val updatedProfile = profile.copy(reported_links = updatedReports)
+        _currentUserProfile.value = updatedProfile
+        safeStorage.setCachedProfile(updatedProfile)
+        safeStorage.setPendingReportedLinks(updatedReports)
+        safeStorage.setNeedsUserSync(true)
+
+        val synced = withContext(Dispatchers.IO) {
+            com.moviznow.app.data.updater.SyncUserDataManager.executeSyncUserData(
+                context = context,
+                currentUserUid = profile.uid,
+                currentProfile = updatedProfile,
+                reason = "report_link"
+            )
+        }
+
+        if (!synced) {
+            val syncEx = com.moviznow.app.data.updater.SyncUserDataManager.lastSyncException
+            if (syncEx is SecurityException) {
+                _currentUserProfile.value = profile
+                safeStorage.setCachedProfile(profile)
+                if (existingPending.isEmpty()) {
+                    safeStorage.clearPendingReportedLinks()
+                } else {
+                    safeStorage.setPendingReportedLinks(existingPending)
+                }
+                return false to "Please sign in again to report broken links"
+            }
+            return true to "Report saved! It will sync to admin automatically when online."
+        }
+
+        return true to "Broken link reported! Admin will check and update it soon."
     }
 
     fun toggleUpcomingSubscription(contentId: String) {

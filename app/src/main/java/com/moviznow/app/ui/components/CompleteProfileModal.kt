@@ -24,7 +24,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -34,9 +33,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -131,12 +128,10 @@ fun CompleteProfileModal(
 
     AnimatedModalDialog(
         visible = visible,
-        onDismissRequest = {
-            if (!isSaving) onDismiss()
-        },
+        onDismissRequest = {},
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(
-            dismissOnBackPress = !isSaving,
+            dismissOnBackPress = false,
             dismissOnClickOutside = false,
             usePlatformDefaultWidth = false
         ),
@@ -232,25 +227,6 @@ fun CompleteProfileModal(
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    if (!isSaving) {
-                        IconButton(
-                            onClick = { animateAndDismiss() },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .tvFocusTarget(
-                                    label = "Close",
-                                    category = "BUTTON",
-                                    shape = CircleShape
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
                 }
 
@@ -420,62 +396,37 @@ fun CompleteProfileModal(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = { submitDetails() },
+                    enabled = !isSaving,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Emerald500,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusTarget(
+                            label = "Save & Continue",
+                            category = "BUTTON",
+                            actionHint = "OK • Save",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.03f
+                        )
                 ) {
-                    OutlinedButton(
-                        onClick = { animateAndDismiss() },
-                        enabled = !isSaving,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 13.dp),
-                        modifier = Modifier
-                            .weight(0.38f)
-                            .tvFocusTarget(
-                                label = "Later",
-                                category = "BUTTON",
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                    ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            color = Color.Black,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
                         Text(
-                            text = "Later",
-                            fontWeight = FontWeight.SemiBold,
+                            text = "Save & Continue",
+                            fontWeight = FontWeight.Black,
                             fontSize = 14.sp
                         )
-                    }
-
-                    Button(
-                        onClick = { submitDetails() },
-                        enabled = !isSaving,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Emerald500,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 13.dp),
-                        modifier = Modifier
-                            .weight(0.62f)
-                            .tvFocusTarget(
-                                label = "Save & Continue",
-                                category = "BUTTON",
-                                actionHint = "OK • Save",
-                                shape = RoundedCornerShape(14.dp),
-                                scaleOnFocus = 1.03f
-                            )
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                color = Color.Black,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Text(
-                                text = "Save & Continue",
-                                fontWeight = FontWeight.Black,
-                                fontSize = 14.sp
-                            )
-                        }
                     }
                 }
             }

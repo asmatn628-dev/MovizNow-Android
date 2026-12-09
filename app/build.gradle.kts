@@ -17,12 +17,18 @@ android {
     namespace = "com.moviznow.app"
     compileSdk = 36
 
+    val fastTest = providers.gradleProperty("fastTest")
+        .map { it.equals("true", ignoreCase = true) }
+        .getOrElse(false)
+
     defaultConfig {
         applicationId = "com.moviznow.app"
         minSdk = 24
         targetSdk = 36
         versionCode = 15
         versionName = "1.0.14"
+
+        buildConfigField("boolean", "IS_TEST_BUILD", fastTest.toString())
 
         val productionBuildTimePkt: String = providers.gradleProperty("productionBuildTimePkt")
             .getOrElse(
@@ -47,12 +53,9 @@ android {
         }
     }
 
-    val fastTest = providers.gradleProperty("fastTest")
-        .map { it.equals("true", ignoreCase = true) }
-        .getOrElse(false)
-
     buildTypes {
         debug {
+            buildConfigField("boolean", "IS_TEST_BUILD", "true")
             if (fastTest) {
                 applicationIdSuffix = "test"
                 isMinifyEnabled = true
@@ -65,6 +68,7 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
+            buildConfigField("boolean", "IS_TEST_BUILD", fastTest.toString())
             if (fastTest) {
                 applicationIdSuffix = "test"
             }

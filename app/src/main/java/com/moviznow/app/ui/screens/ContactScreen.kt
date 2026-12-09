@@ -55,24 +55,14 @@ fun ContactScreen(
         }
         val cleanPhone = rawPhone.replace("+", "").replace("-", "").trim()
         val msg = "Assalam O Alaikum! I need some help."
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encode(msg)}"))
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, cleanPhone, msg)
     }
 
     val handleWhatsappChannelClick = {
         val channelUrl = settings?.whatsappChannelLink?.ifBlank {
             "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n"
         } ?: "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n"
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(channelUrl))
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        com.moviznow.app.util.ExternalAppLauncher.openUrl(context, channelUrl)
     }
 
     Scaffold(
@@ -373,8 +363,7 @@ fun ContactScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I"))
-                                    try { context.startActivity(intent) } catch (e: Exception) {}
+                                    com.moviznow.app.util.ExternalAppLauncher.openUrl(context, "https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, whatsappChannelPurple.copy(alpha = 0.4f)),
@@ -391,8 +380,7 @@ fun ContactScreen(
                                 onClick = {
                                     val clipsUrl = settings?.whatsappClipsLink?.ifBlank { "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ" }
                                         ?: "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ"
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(clipsUrl))
-                                    try { context.startActivity(intent) } catch (e: Exception) {}
+                                    com.moviznow.app.util.ExternalAppLauncher.openUrl(context, clipsUrl)
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEC4899).copy(alpha = 0.4f)),

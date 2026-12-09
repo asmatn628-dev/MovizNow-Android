@@ -87,10 +87,13 @@ fun LoginScreen(
     appSettings: AppSettings?,
     onGoogleSignInClick: () -> Unit,
     onLoginSuccess: () -> Unit,
+    isDarkTheme: Boolean = true,
+    onToggleTheme: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     var currentStep by remember {
         mutableStateOf(
@@ -335,15 +338,16 @@ fun LoginScreen(
                 )
         )
 
-        // Top Navigation Bar (Back button only on sub-steps)
-        if (currentStep != LoginStep.SOCIAL && currentStep != LoginStep.RESET_PASSWORD) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // Top Navigation Bar (Back button on sub-steps + Theme Toggle on top-right)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            if (currentStep != LoginStep.SOCIAL && currentStep != LoginStep.RESET_PASSWORD) {
                 IconButton(
                     onClick = {
                         errorMessage = null
@@ -366,6 +370,37 @@ fun LoginScreen(
                         contentDescription = "Back",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(40.dp))
+            }
+
+            if (onToggleTheme != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier.tvFocusTarget(
+                            label = if (isDarkTheme) "Light Mode" else "Dark Mode",
+                            category = "BUTTON",
+                            shape = CircleShape,
+                            scaleOnFocus = 1.12f
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = if (isDarkTheme) "Switch to Light Mode" else "Switch to Dark Mode",
+                            tint = if (isDarkTheme) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -396,7 +431,6 @@ fun LoginScreen(
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(20.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
                         Image(
                             painter = painterResource(
                                 id = if (isDarkSurface) R.drawable.ic_moviznow_logo_dark else R.drawable.ic_moviznow_logo_light
@@ -419,7 +453,7 @@ fun LoginScreen(
 
                     Text(
                         text = when (currentStep) {
-                            LoginStep.SOCIAL -> "Welcome to MovizNow"
+                            LoginStep.SOCIAL -> "Cinema in 4K. Anywhere."
                             LoginStep.IDENTIFIER -> "WhatsApp Login"
                             LoginStep.PASSWORD -> "Enter Password"
                             LoginStep.CREATE_PASSWORD -> "Set Up Password"
@@ -433,8 +467,8 @@ fun LoginScreen(
 
                     Text(
                         text = when (currentStep) {
-                            LoginStep.SOCIAL -> "Your ultimate movies & web series destination"
-                            LoginStep.IDENTIFIER -> "Enter your authorized WhatsApp number"
+                            LoginStep.SOCIAL -> "Sign in to explore the full 4K catalog, trailers & instant VIP activation"
+                            LoginStep.IDENTIFIER -> "Enter your WhatsApp number"
                             LoginStep.PASSWORD -> "Log in to continue streaming"
                             LoginStep.CREATE_PASSWORD -> "Create a password for your account"
                             LoginStep.RESET_PASSWORD -> "Your password was reset by Admin"
@@ -517,12 +551,13 @@ fun LoginScreen(
                 }
             }
 
-            // Unauthorized Phone Notice with Contact Admin Button
+            // Unregistered WhatsApp Number Notice with Instant Google & Activation CTA
             if (!unauthorizedPhone.isNullOrBlank()) {
                 item {
-                    Card(
+                    Surface(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -530,15 +565,16 @@ fun LoginScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "This WhatsApp number is not authorized.",
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                text = "New WhatsApp Number ($unauthorizedPhone)",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309),
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "Your number ($unauthorizedPhone) has not been whitelisted by the administration.",
+                                text = "Sign in instantly with Google to browse the catalog right away, or request WhatsApp number activation from Admin.",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 17.sp
                             )
 
                             Button(
@@ -554,7 +590,7 @@ fun LoginScreen(
                                         scaleOnFocus = 1.03f
                                     )
                             ) {
-                                Text("Use Google (Recommended)", fontWeight = FontWeight.Bold)
+                                Text("Continue with Google (Instant)", fontWeight = FontWeight.ExtraBold)
                             }
 
                             if (appSettings?.isAdminContactEnabled != false) {
@@ -564,22 +600,20 @@ fun LoginScreen(
                                         if (supportPhone.startsWith("92")) supportPhone = supportPhone.substring(2)
                                         if (supportPhone.startsWith("0")) supportPhone = supportPhone.substring(1)
                                         val adminPhone = "92$supportPhone"
-                                        val message = "Assalam O Alaikum! Admin,\n\nI need help logging in to MovizNow.\nPhone: $unauthorizedPhone"
-                                        val url = "https://wa.me/$adminPhone?text=${URLEncoder.encode(message, "UTF-8")}"
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                        context.startActivity(intent)
+                                        val message = "Assalam O Alaikum! Admin,\n\nI want to activate my MovizNow account.\nPhone: $unauthorizedPhone"
+                                        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, adminPhone, message)
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .tvFocusTarget(
-                                            label = "Contact Admin on WhatsApp",
+                                            label = "Request WhatsApp Activation",
                                             category = "BUTTON",
                                             shape = RoundedCornerShape(12.dp),
                                             scaleOnFocus = 1.03f
                                         )
                                 ) {
-                                    Text("Contact Admin on WhatsApp", fontWeight = FontWeight.SemiBold)
+                                    Text("Request WhatsApp Activation", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -588,7 +622,7 @@ fun LoginScreen(
             }
 
             // ==========================================
-            // STEP 1: SOCIAL (Entry Choice)
+            // STEP 1: SOCIAL (Entry Choice + Value Showcase)
             // ==========================================
             if (currentStep == LoginStep.SOCIAL) {
                 item {
@@ -596,6 +630,63 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        // Paid Membership Value Highlights Card
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val vipAmber = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = vipAmber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "INCLUDED WITH MOVIZNOW VIP",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.8.sp,
+                                        color = vipAmber
+                                    )
+                                }
+
+                                listOf(
+                                    Icons.Default.HighQuality to "4K HDR, Dual Audio & Ad-Free In-App Player",
+                                    Icons.Default.Download to "High-Speed Offline Downloads & Season ZIPs",
+                                    Icons.Default.NotificationsActive to "Instant Alerts for New Releases & Requests"
+                                ).forEach { (icon, text) ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = Emerald500,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = text,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // Google Sign-In Button
                         Button(
                             onClick = onGoogleSignInClick,
@@ -616,7 +707,7 @@ fun LoginScreen(
                         ) {
                             Icon(imageVector = Icons.Default.Login, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = "Continue with Google", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(text = "Continue with Google (Fastest)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                         }
 
                         // WhatsApp Number Button
@@ -646,12 +737,20 @@ fun LoginScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Continue with WhatsApp Number",
+                                    text = "Login with WhatsApp Number",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                             }
                         }
+
+                        Text(
+                            text = "Browse full catalog & trailers free after sign-in • Syncs Watchlist across Android & Web",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                        )
                     }
                 }
             }
@@ -1342,9 +1441,7 @@ fun LoginScreen(
                         val adminPhone = "92$supportPhone"
                         val contactName = resolvedRecord?.phoneUser?.displayName ?: identifier
                         val message = "Assalam O Alaikum! Admin,\n\nName: $contactName\nPhone: $identifier\nRole: ${resolvedRecord?.phoneUser?.role ?: "User"}\n\nI forgot my password for MovizNow and need help resetting it."
-                        val url = "https://wa.me/$adminPhone?text=${URLEncoder.encode(message, "UTF-8")}"
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        context.startActivity(intent)
+                        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, adminPhone, message)
                     }
 
                     if (isLandscape) {

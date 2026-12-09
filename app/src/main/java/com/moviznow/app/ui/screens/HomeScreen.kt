@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
@@ -34,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +68,7 @@ import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -173,14 +178,21 @@ fun HomeScreen(
     onNavigateToMembership: () -> Unit = {},
     onNavigateToReviews: () -> Unit = {},
     onNavigate: (String) -> Unit = {},
+    onOpenSearch: (() -> Unit)? = null,
+    onSubmitMovieRequest: ((String, String, String, (Boolean, String?) -> Unit) -> Unit)? = null,
     onClearBackStack: () -> Unit = {},
     reviews: List<ReviewItem> = emptyList(),
     lastExportedAtPkt: String = "",
     newContentAddedVersion: Long = 0L,
     homeUiState: HomeUiState = remember { HomeUiState() },
+    onEnrichHeroItems: (suspend (List<ContentItem>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var showEmptyRequestDialog by remember { mutableStateOf(false) }
+    var emptyRequestTitle by remember { mutableStateOf("") }
+    var emptyRequestType by remember { mutableStateOf("movie") }
+    var emptyRequestSubmitting by remember { mutableStateOf(false) }
 
     val effectiveUserStatus = userProfile?.effectiveStatus?.lowercase()?.trim()
     val statusPrefs = remember(context) {
@@ -726,7 +738,7 @@ fun HomeScreen(
     val rowKeyToIndex = remember(gridRows) {
         HashMap<String, Int>(gridRows.size).apply {
             gridRows.forEachIndexed { idx, row ->
-                put("grid_row_${row.joinToString("_") { it.id }}", idx)
+                put("grid_row_${row.first().id}_${row.size}", idx)
             }
         }
     }
@@ -747,11 +759,7 @@ fun HomeScreen(
     val isPendingStandardUser = userProfile?.isPendingStandardUser == true
 
     // Load TMDB Coming Soon items above LazyColumn so scrolling never triggers re-fetch or height jumps
-    LaunchedEffect(homeUiState.comingSoonFilterType, isPendingStandardUser) {
-        if (isPendingStandardUser) {
-            homeUiState.isComingSoonLoading = false
-            return@LaunchedEffect
-        }
+    LaunchedEffect(homeUiState.comingSoonFilterType) {
         val targetFilter = homeUiState.comingSoonFilterType
         if (homeUiState.comingSoonLoadedFilter == targetFilter &&
             (homeUiState.comingSoonItems.isNotEmpty() || homeUiState.comingSoonError != null)
@@ -845,10 +853,11 @@ fun HomeScreen(
             if (maxRow >= 0) minRow to maxRow else -1 to -1
         }
             .distinctUntilChanged()
-            .collect { (firstVisibleRow, lastVisibleRow) ->
+            .collectLatest { (firstVisibleRow, lastVisibleRow) ->
                 if (lastVisibleRow >= 0) {
+                    delay(45)
                     val downStart = (lastVisibleRow + 1).coerceAtMost(gridRows.lastIndex)
-                    val downEnd = (lastVisibleRow + 6).coerceAtMost(gridRows.lastIndex)
+                    val downEnd = (lastVisibleRow + 3).coerceAtMost(gridRows.lastIndex)
                     for (idx in downStart..downEnd) {
                         gridRows[idx].forEach { item ->
                             val url = item.posterUrl.trim()
@@ -858,7 +867,7 @@ fun HomeScreen(
                         }
                     }
                     if (firstVisibleRow > 0) {
-                        val upStart = (firstVisibleRow - 4).coerceAtLeast(0)
+                        val upStart = (firstVisibleRow - 2).coerceAtLeast(0)
                         val upEnd = (firstVisibleRow - 1).coerceAtLeast(0)
                         for (idx in upStart..upEnd) {
                             gridRows[idx].forEach { item ->
@@ -872,6 +881,8 @@ fun HomeScreen(
                 }
             }
     }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     Column(
         modifier = modifier
@@ -894,150 +905,233 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // User Welcome Banner (with role color, status, expiry & refresh data button)
+            // User Welcome Banner (with role color, status, expiry, refresh & quick Upgrade CTA)
             item(key = "home_welcome_banner", contentType = "welcome_banner") {
                 UserWelcomeBanner(
                     userProfile = userProfile,
                     onRefresh = onRefresh,
                     isRefreshing = isRefreshing,
-                    isProfileSyncing = isProfileSyncing
+                    isProfileSyncing = isProfileSyncing,
+                    onNavigateToMembership = onNavigateToMembership
                 )
             }
 
-            if (isPendingStandardUser) {
-                item(key = "home_pending_standard_user_gate", contentType = "pending_gate") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(22.dp),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.5.dp,
-                            Color(0xFFD97706).copy(alpha = 0.45f)
-                        ),
+            // Persistent Quick-Search Pill Bar (instant access to global search without hunting header icon)
+            item(key = "home_quick_search_bar", contentType = "quick_search") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .tvFocusTarget(
+                            label = "Search Movies & Series",
+                            category = "SEARCH",
+                            actionHint = "OK • Search",
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.02f
+                        )
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (onOpenSearch != null) {
+                                onOpenSearch()
+                            } else {
+                                homeUiState.showCatalogFilters = true
+                            }
+                        }
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 22.dp, vertical = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFD97706).copy(alpha = 0.18f))
-                                    .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.4f), CircleShape),
-                                contentAlignment = Alignment.Center
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = Emerald500,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = if (search.isNotBlank()) "Searching: \"$search\"" else "Search movies, series, 4K, actors, OTT...",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (search.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (search.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    homeUiState.search = ""
+                                    homeUiState.currentPage = 1
+                                },
+                                modifier = Modifier.size(24.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = "Account Pending",
-                                    tint = Color(0xFFFBBF24),
-                                    modifier = Modifier.size(32.dp)
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear Search",
+                                    tint = Color(0xFFEF4444),
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-
-                            Text(
-                                text = "Account is Pending",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFFBBF24),
-                                textAlign = TextAlign.Center
-                            )
-
-                            Text(
-                                text = "Your account status is currently pending. Please subscribe to a membership or order any content to unlock and stream movies & series.",
-                                fontSize = 13.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 20.sp
-                            )
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            Button(
-                                onClick = onNavigateToMembership,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Emerald500,
-                                    contentColor = Color.Black
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvFocusTarget(
-                                        label = "Subscribe Membership",
-                                        category = "BUTTON",
-                                        actionHint = "OK • Subscribe",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.04f
-                                    )
+                        } else if (allContent.isNotEmpty()) {
+                            Surface(
+                                color = Emerald500.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    text = "Subscribe Membership",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    val userDetails = if (userProfile != null && !userProfile.isGuest) {
-                                        "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
-                                    } else ""
-                                    val msg = Uri.encode("Hi, my MovizNow account is pending. I want to subscribe to a membership or order any content.$userDetails")
-                                    try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")))
-                                    } catch (_: Exception) {}
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvFocusTarget(
-                                        label = "Order Content via WhatsApp",
-                                        category = "BUTTON",
-                                        actionHint = "OK • WhatsApp",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.04f
-                                    )
-                            ) {
-                                Text(
-                                    text = "Order Any Content (WhatsApp)",
-                                    fontSize = 13.5.sp,
+                                    text = "${allContent.size} titles",
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF25D366)
-                                )
-                            }
-
-                            TextButton(
-                                onClick = onRefresh,
-                                enabled = !isRefreshing,
-                                modifier = Modifier.tvFocusTarget(
-                                    label = "Refresh Account Status",
-                                    category = "BUTTON",
-                                    actionHint = "OK • Refresh",
-                                    shape = RoundedCornerShape(10.dp),
-                                    scaleOnFocus = 1.04f
-                                )
-                            ) {
-                                Text(
-                                    text = if (isRefreshing) "Checking Status..." else "Already Subscribed? Refresh Status",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = Emerald500,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
                 }
-            } else {
-            // 4. Pending / Expired Account Alerts (delayed so freshly signed-in users never see transient status flashes)
-            if (showAccountStatusAlert && !isProfileSyncing && userProfile != null && !userProfile.isGuest) {
+            }
+
+            // Non-Blocking Pending VIP Activation Card (lets pending users browse posters, qualities & trailers while pushing upgrade)
+            if (isPendingStandardUser) {
+                item(key = "home_pending_vip_banner", contentType = "pending_banner") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.2.dp,
+                            Color(0xFFF59E0B).copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                    val pendingAmber = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = "VIP Activation",
+                                            tint = pendingAmber,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Browse Free • Activate VIP to Stream",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = pendingAmber
+                                        )
+                                        Text(
+                                            text = "Preview the full 4K library and trailers below. Activate a plan or order via WhatsApp to unlock instant playback.",
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onNavigateToMembership,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Emerald500,
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .tvFocusTarget(
+                                            label = "Activate VIP Plan",
+                                            category = "BUTTON",
+                                            actionHint = "OK • Plans",
+                                            shape = RoundedCornerShape(10.dp),
+                                            scaleOnFocus = 1.04f
+                                        )
+                                ) {
+                                    Text(
+                                        text = "Activate VIP",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val userDetails = if (userProfile != null && !userProfile.isGuest) {
+                                            "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
+                                        } else ""
+                                        val msg = "Hi, my MovizNow account is pending. I want to subscribe to a membership or order content.$userDetails"
+                                        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, "923416286423", msg)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF25D366).copy(alpha = 0.6f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .tvFocusTarget(
+                                            label = "Order via WhatsApp",
+                                            category = "BUTTON",
+                                            actionHint = "OK • WhatsApp",
+                                            shape = RoundedCornerShape(10.dp),
+                                            scaleOnFocus = 1.04f
+                                        )
+                                ) {
+                                    Text(
+                                        text = "WhatsApp Pay",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF25D366)
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = onRefresh,
+                                    enabled = !isRefreshing,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.height(38.dp)
+                                ) {
+                                    Text(
+                                        text = if (isRefreshing) "..." else "Refresh",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (showAccountStatusAlert && !isProfileSyncing && userProfile != null && !userProfile.isGuest) {
             if (effectiveUserStatus == "pending") {
                 item(key = "home_pending_alert", contentType = "alert") {
                     Surface(
@@ -1053,6 +1147,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            val alertAmber = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1060,10 +1155,10 @@ fun HomeScreen(
                                     .background(Color(0xFFD97706).copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = alertAmber, modifier = Modifier.size(20.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Account Pending Approval", fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24), fontSize = 13.5.sp)
+                                Text("Account Pending Approval", fontWeight = FontWeight.Bold, color = alertAmber, fontSize = 13.5.sp)
                                 Text("Your subscription request is being reviewed by the team. Access will unlock shortly.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
                             }
                             IconButton(
@@ -1081,7 +1176,7 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Dismiss",
-                                    tint = Color(0xFFFBBF24),
+                                    tint = alertAmber,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1103,6 +1198,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            val expiredRed = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1110,10 +1206,10 @@ fun HomeScreen(
                                     .background(Color(0xFFDC2626).copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = expiredRed, modifier = Modifier.size(20.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Subscription Expired", fontWeight = FontWeight.Bold, color = Color(0xFFF87171), fontSize = 13.5.sp)
+                                Text("Subscription Expired", fontWeight = FontWeight.Bold, color = expiredRed, fontSize = 13.5.sp)
                                 Text("Your plan has ended. Renew your plan to continue high-speed streaming.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
                             }
                             Button(
@@ -1146,7 +1242,7 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Dismiss",
-                                    tint = Color(0xFFF87171),
+                                    tint = expiredRed,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1229,7 +1325,8 @@ fun HomeScreen(
                     qualities = qualities,
                     uniqueYears = uniqueYears,
                     hasActiveFilters = hasActiveFilters,
-                    onClearFilters = { clearAllFilters() }
+                    onClearFilters = { clearAllFilters() },
+                    hideSearchInput = true
                 )
             }
         }
@@ -1237,6 +1334,8 @@ fun HomeScreen(
         // 7. Search Matching Collection Banner
         if (matchingCollections.isNotEmpty()) {
             item(key = "home_matching_collections", contentType = "matching_collections") {
+                val matchPurpleIcon = if (isDark) Color(0xFFC084FC) else Color(0xFF7E22CE)
+                val matchPurpleText = if (isDark) Color(0xFFE9D5FF) else Color(0xFF6B21A8)
                 matchingCollections.forEach { matchCol ->
                     Surface(
                         color = Color(0xFF9333EA).copy(alpha = 0.15f),
@@ -1265,12 +1364,12 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color(0xFFC084FC), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = matchPurpleIcon, modifier = Modifier.size(20.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Matching Collection: ${matchCol.title}", fontWeight = FontWeight.Bold, color = Color(0xFFE9D5FF), fontSize = 12.5.sp)
+                                Text("Matching Collection: ${matchCol.title}", fontWeight = FontWeight.Bold, color = matchPurpleText, fontSize = 12.5.sp)
                                 Text("Tap to explore collection.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                             }
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color(0xFFC084FC), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = matchPurpleIcon, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -1279,23 +1378,52 @@ fun HomeScreen(
 
         // 8. Editorial Content Sections (Only shown on Page 1 when not actively filtering)
         if (!hasActiveFilters && currentPage == 1) {
-            // A. Recently Viewed
-            item(key = "home_recently_viewed", contentType = "editorial_row") {
-                RecentlyViewedSection(
-                    recentlyViewed = recentlyViewedItems,
-                    isVisible = homeUiState.isRecentlyViewedVisible,
-                    onToggleVisibility = { homeUiState.isRecentlyViewedVisible = !homeUiState.isRecentlyViewedVisible },
-                    onContentClick = handleContentOpen,
-                    favorites = favorites,
-                    watchLater = watchLater,
-                    watched = watchedList,
-                    onToggleFavorite = onToggleFavorite,
-                    onToggleWatchLater = onToggleWatchLater,
-                    userProfile = userProfile,
-                    listState = homeUiState.recentlyViewedListState,
-                    watchedSet = watchedSet,
-                    lastOpenedContentId = homeUiState.lastOpenedContentId
-                )
+            // 0. Featured Hero Carousel (Top 5 Trending / Newly Added highlights)
+            val featuredHeroItems = remember(trendingItems, newlyAddedItems, permittedContentList) {
+                (trendingItems + newlyAddedItems + permittedContentList)
+                    .distinctBy { it.id }
+                    .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+                    .take(5)
+            }
+            if (featuredHeroItems.isNotEmpty()) {
+                item(key = "home_hero_carousel", contentType = "hero_carousel") {
+                    HomeHeroCarousel(
+                        featuredItems = featuredHeroItems,
+                        userProfile = userProfile,
+                        watchLater = watchLater,
+                        onContentClick = handleContentOpen,
+                        onToggleWatchLater = onToggleWatchLater,
+                        onUnlockClick = {
+                            if (userProfile != null && !userProfile.isGuest) {
+                                onNavigate("top_up")
+                            } else {
+                                onNavigateToMembership()
+                            }
+                        },
+                        onEnrichFeaturedItems = onEnrichHeroItems
+                    )
+                }
+            }
+
+            // A. Continue Watching (Recently Viewed with Progress Bars)
+            if (recentlyViewedItems.isNotEmpty()) {
+                item(key = "home_recently_viewed", contentType = "editorial_row") {
+                    RecentlyViewedSection(
+                        recentlyViewed = recentlyViewedItems,
+                        isVisible = homeUiState.isRecentlyViewedVisible,
+                        onToggleVisibility = { homeUiState.isRecentlyViewedVisible = !homeUiState.isRecentlyViewedVisible },
+                        onContentClick = handleContentOpen,
+                        favorites = favorites,
+                        watchLater = watchLater,
+                        watched = watchedList,
+                        onToggleFavorite = onToggleFavorite,
+                        onToggleWatchLater = onToggleWatchLater,
+                        userProfile = userProfile,
+                        listState = homeUiState.recentlyViewedListState,
+                        watchedSet = watchedSet,
+                        lastOpenedContentId = homeUiState.lastOpenedContentId
+                    )
+                }
             }
 
             // B. Trending Now Row
@@ -1532,19 +1660,51 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text("No titles found", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("Try adjusting your search query or removing filters.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center)
-                        Button(
-                            onClick = { clearAllFilters() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Clear All Filters",
-                                category = "FILTER",
-                                actionHint = "OK • Clear",
-                                shape = RoundedCornerShape(20.dp),
-                                scaleOnFocus = 1.06f
-                            )
-                        ) {
-                            Text("Clear All Filters")
+                        Text(
+                            text = "Can't find what you want? Request it and we'll notify you as soon as it's uploaded.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (onSubmitMovieRequest != null && userProfile != null && !userProfile.isGuest) {
+                                Button(
+                                    onClick = {
+                                        emptyRequestTitle = search.trim()
+                                        emptyRequestType = if (selectedType == "series") "series" else "movie"
+                                        showEmptyRequestDialog = true
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFF59E0B),
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.tvFocusTarget(
+                                        label = "Request This Title",
+                                        category = "ACTION",
+                                        actionHint = "OK • Request",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.05f
+                                    )
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Request Title", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { clearAllFilters() },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.tvFocusTarget(
+                                    label = "Clear All Filters",
+                                    category = "FILTER",
+                                    actionHint = "OK • Clear",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.05f
+                                )
+                            ) {
+                                Text("Reset Filters")
+                            }
                         }
                     }
                 }
@@ -1552,7 +1712,7 @@ fun HomeScreen(
         } else {
             items(
                 items = gridRows,
-                key = { row -> "grid_row_${row.joinToString("_") { it.id }}" },
+                key = { row -> "grid_row_${row.first().id}_${row.size}" },
                 contentType = { "catalog_grid_row" }
             ) { row ->
                 Row(
@@ -1672,7 +1832,6 @@ fun HomeScreen(
                 }
             }
         }
-        }
 
         // 12. Unified Support, WhatsApp Channels, Reviews & Version Footer (matching web Home.tsx)
         item(key = "home_support_footer", contentType = "footer") {
@@ -1722,10 +1881,8 @@ fun HomeScreen(
                             val userDetails = if (userProfile != null && !userProfile.isGuest) {
                                 "\n\nMy Details:\nName: ${userProfile.displayName.ifBlank { "N/A" }}\nEmail: ${userProfile.email.ifBlank { "N/A" }}\nPhone: ${userProfile.phone.ifBlank { "N/A" }}"
                             } else ""
-                            val msg = Uri.encode("Hi, I need help with MovizNow.$userDetails")
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")))
-                            } catch (_: Exception) {}
+                            val msg = "Hi, I need help with MovizNow.$userDetails"
+                            com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, "923416286423", msg)
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
@@ -1744,9 +1901,7 @@ fun HomeScreen(
                             scaleOnFocus = 1.05f
                         )
                         .clickable {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")))
-                            } catch (_: Exception) {}
+                            com.moviznow.app.util.ExternalAppLauncher.openUrl(context, "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n")
                         }
                 ) {
                     Row(
@@ -1786,9 +1941,7 @@ fun HomeScreen(
                                 scaleOnFocus = 1.06f
                             )
                             .clickable {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")))
-                                } catch (_: Exception) {}
+                                com.moviznow.app.util.ExternalAppLauncher.openUrl(context, "https://whatsapp.com/channel/0029VbBU43bHFxOwOghfmD1I")
                             }
                     ) {
                         Text(
@@ -1813,9 +1966,7 @@ fun HomeScreen(
                                 scaleOnFocus = 1.06f
                             )
                             .clickable {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")))
-                                } catch (_: Exception) {}
+                                com.moviznow.app.util.ExternalAppLauncher.openUrl(context, "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ")
                             }
                     ) {
                         Text(
@@ -1996,6 +2147,74 @@ fun HomeScreen(
         isOpen = homeUiState.isVersionModalOpen,
         onClose = { homeUiState.isVersionModalOpen = false }
     )
+
+    if (showEmptyRequestDialog && onSubmitMovieRequest != null) {
+        AlertDialog(
+            onDismissRequest = { if (!emptyRequestSubmitting) showEmptyRequestDialog = false },
+            title = {
+                Text(
+                    text = "Request Movie or Series",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Submit a request and we'll send you a push notification as soon as it's uploaded.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = emptyRequestTitle,
+                        onValueChange = { emptyRequestTitle = it },
+                        label = { Text("Title Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("movie" to "Movie", "series" to "Web Series").forEach { (typeVal, label) ->
+                            FilterChip(
+                                selected = emptyRequestType == typeVal,
+                                onClick = { emptyRequestType = typeVal },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = emptyRequestTitle.isNotBlank() && !emptyRequestSubmitting,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Emerald500,
+                        contentColor = Color.Black
+                    ),
+                    onClick = {
+                        emptyRequestSubmitting = true
+                        onSubmitMovieRequest(emptyRequestTitle.trim(), emptyRequestType, "") { ok, err ->
+                            emptyRequestSubmitting = false
+                            if (ok) {
+                                showEmptyRequestDialog = false
+                                Toast.makeText(context, "Request submitted! We'll alert you once added.", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(context, err ?: "Unable to submit request", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (emptyRequestSubmitting) "Sending..." else "Submit Request", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !emptyRequestSubmitting,
+                    onClick = { showEmptyRequestDialog = false }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 private suspend fun LazyListState.scrollToIndexSafely(targetIndex: Int = 0) {

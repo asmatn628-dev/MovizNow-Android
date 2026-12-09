@@ -312,10 +312,17 @@ class SafeStorage private constructor(context: Context) {
                 val obj = jsonArray.getJSONObject(i)
                 list.add(
                     ReportedLinkRecord(
-                        contentTitle = obj.optString("contentTitle"),
-                        linkName = obj.optString("linkName"),
-                        linkUrl = obj.optString("linkUrl"),
-                        status = obj.optString("status", "pending")
+                        id = obj.optString("id", ""),
+                        userId = obj.optString("userId", ""),
+                        userName = obj.optString("userName", ""),
+                        contentId = obj.optString("contentId", ""),
+                        contentTitle = obj.optString("contentTitle", ""),
+                        contentType = obj.optString("contentType", "movie"),
+                        linkId = obj.optString("linkId", ""),
+                        linkName = if (obj.has("linkName") && !obj.isNull("linkName")) obj.optString("linkName") else null,
+                        linkUrl = if (obj.has("linkUrl") && !obj.isNull("linkUrl")) obj.optString("linkUrl") else null,
+                        status = obj.optString("status", "pending"),
+                        createdAt = obj.optString("createdAt", "")
                     )
                 )
             }
@@ -329,10 +336,17 @@ class SafeStorage private constructor(context: Context) {
         val jsonArray = JSONArray()
         for (r in reports) {
             val obj = JSONObject()
+            if (r.id.isNotBlank()) obj.put("id", r.id)
+            if (r.userId.isNotBlank()) obj.put("userId", r.userId)
+            if (r.userName.isNotBlank()) obj.put("userName", r.userName)
+            if (r.contentId.isNotBlank()) obj.put("contentId", r.contentId)
             obj.put("contentTitle", r.contentTitle)
+            if (r.contentType.isNotBlank()) obj.put("contentType", r.contentType)
+            if (r.linkId.isNotBlank()) obj.put("linkId", r.linkId)
             obj.put("linkName", r.linkName)
             obj.put("linkUrl", r.linkUrl)
             obj.put("status", r.status)
+            if (r.createdAt.isNotBlank()) obj.put("createdAt", r.createdAt)
             jsonArray.put(obj)
         }
         setItem("pending_reported_links", jsonArray.toString())
@@ -544,10 +558,17 @@ class SafeStorage private constructor(context: Context) {
         val rlArr = JSONArray()
         p.reported_links.forEach { rl ->
             val o = JSONObject()
+            if (rl.id.isNotBlank()) o.put("id", rl.id)
+            if (rl.userId.isNotBlank()) o.put("userId", rl.userId)
+            if (rl.userName.isNotBlank()) o.put("userName", rl.userName)
+            if (rl.contentId.isNotBlank()) o.put("contentId", rl.contentId)
             o.put("contentTitle", rl.contentTitle)
+            if (rl.contentType.isNotBlank()) o.put("contentType", rl.contentType)
+            if (rl.linkId.isNotBlank()) o.put("linkId", rl.linkId)
             if (rl.linkName != null) o.put("linkName", rl.linkName)
             if (rl.linkUrl != null) o.put("linkUrl", rl.linkUrl)
             o.put("status", rl.status)
+            if (rl.createdAt.isNotBlank()) o.put("createdAt", rl.createdAt)
             rlArr.put(o)
         }
         json.put("reported_links", rlArr)
@@ -641,10 +662,17 @@ class SafeStorage private constructor(context: Context) {
                 val o = rlArr.getJSONObject(i)
                 rlList.add(
                     ReportedLinkRecord(
+                        id = o.optString("id", ""),
+                        userId = o.optString("userId", ""),
+                        userName = o.optString("userName", ""),
+                        contentId = o.optString("contentId", ""),
                         contentTitle = o.optString("contentTitle", ""),
+                        contentType = o.optString("contentType", "movie"),
+                        linkId = o.optString("linkId", ""),
                         linkName = if (o.has("linkName") && !o.isNull("linkName")) o.optString("linkName") else null,
                         linkUrl = if (o.has("linkUrl") && !o.isNull("linkUrl")) o.optString("linkUrl") else null,
-                        status = o.optString("status", "pending")
+                        status = o.optString("status", "pending"),
+                        createdAt = o.optString("createdAt", "")
                     )
                 )
             }

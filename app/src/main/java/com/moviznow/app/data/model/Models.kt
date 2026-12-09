@@ -212,10 +212,17 @@ data class MovieRequestRecord(
 
 @Serializable
 data class ReportedLinkRecord(
+    val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val contentId: String = "",
     val contentTitle: String = "",
+    val contentType: String = "movie",
+    val linkId: String = "",
     val linkName: String? = null,
     val linkUrl: String? = null,
-    val status: String = "pending"
+    val status: String = "pending",
+    val createdAt: String = ""
 )
 
 @Serializable
@@ -339,8 +346,24 @@ data class ContentVersionInfo(
     val catalogUrl: String = "",
     val collectionsUrl: String = "",
     val reviewsUrl: String = "",
+    val playStoreVersion: String = "",
+    val playStoreVersionCode: Int = 0,
+    val playStoreWhatsNew: String = "",
+    val playStoreUrl: String = "",
+    val playStoreUpdatedAtPkt: String = "",
     val etag: String = "",
     val notModified: Boolean = false
+)
+
+@Immutable
+data class PlayStoreUpdateInfo(
+    val installedVersion: String = "",
+    val installedVersionCode: Int = 0,
+    val playStoreVersion: String = "",
+    val playStoreVersionCode: Int = 0,
+    val whatsNew: String = "",
+    val playStoreUrl: String = "https://play.google.com/store/apps/details?id=com.moviznow.app",
+    val updatedAtPkt: String = ""
 )
 
 

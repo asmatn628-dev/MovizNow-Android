@@ -378,12 +378,7 @@ private fun copyLink(context: Context, url: String) {
 }
 
 private fun openBrowserUrl(context: Context, url: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {}
+    com.moviznow.app.util.ExternalAppLauncher.openUrl(context, url)
 }
 
 private fun downloadFile(context: Context, url: String, fileName: String) {

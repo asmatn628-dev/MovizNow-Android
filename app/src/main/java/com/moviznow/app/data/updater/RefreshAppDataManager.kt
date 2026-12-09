@@ -448,22 +448,16 @@ object RefreshAppDataManager {
             // =========================================================================
             // STEP 3: SYNC CATALOG IF NEW VERSION ON GITHUB
             // =========================================================================
-            val refreshedProfile = safeStorage.getCachedProfile() ?: latestProfile
             var catalogOk = true
             try {
-                if (refreshedProfile?.isPendingStandardUser == true) {
-                    app?.catalogRepository?.clearCatalogForPendingUser()
+                app?.catalogRepository?.loadCatalog()
+                val catalogEmpty = app?.catalogRepository?.contentItems?.value?.isEmpty() == true
+                val forceCat = isManualTrigger || ("catalog" in pendingFcmScopes) || is10HourPassed || catalogEmpty
+                val catRes = app?.catalogRepository?.checkAndSyncCatalog(force = forceCat)
+                if (catRes != null && catRes.isSuccess) {
                     safeStorage.clearFcmDirtyScopes(setOf("catalog"))
-                } else {
-                    app?.catalogRepository?.loadCatalog()
-                    val catalogEmpty = app?.catalogRepository?.contentItems?.value?.isEmpty() == true
-                    val forceCat = isManualTrigger || ("catalog" in pendingFcmScopes) || is10HourPassed || catalogEmpty
-                    val catRes = app?.catalogRepository?.checkAndSyncCatalog(force = forceCat)
-                    if (catRes != null && catRes.isSuccess) {
-                        safeStorage.clearFcmDirtyScopes(setOf("catalog"))
-                    } else if (forceCat) {
-                        catalogOk = false
-                    }
+                } else if (forceCat) {
+                    catalogOk = false
                 }
             } catch (_: Exception) {
                 if (isManualTrigger || "catalog" in pendingFcmScopes || is10HourPassed) {
@@ -479,7 +473,7 @@ object RefreshAppDataManager {
                 if (isManualTrigger) {
                     _syncStatus.value = SyncStatus.Error("Sync failed. Please retry.")
                 }
-                scheduleRetry(context, currentUserUid, refreshedProfile, isFcm = hasPendingFcm)
+                scheduleRetry(context, currentUserUid, latestProfile, isFcm = hasPendingFcm)
                 return@withContext false
             }
 
@@ -619,9 +613,7 @@ object RefreshAppDataManager {
                     }
 
                     // Ensure catalog unlocks/updates immediately when role/status/assignedContent changes (e.g. pending -> vip/order approved)
-                    if (latestProfile?.isPendingStandardUser == true) {
-                        app.catalogRepository.clearCatalogForPendingUser()
-                    } else if (latestProfile != null && "catalog" !in effectiveScopes) {
+                    if (latestProfile != null && "catalog" !in effectiveScopes) {
                         val becameActive = prevProfile?.isPendingStandardUser == true && !latestProfile.isPendingStandardUser
                         val membershipChanged = prevProfile?.role != latestProfile.role ||
                             prevProfile.status != latestProfile.status ||
@@ -673,10 +665,7 @@ object RefreshAppDataManager {
 
             if ("catalog" in effectiveScopes) {
                 val latestProfile = app.firestoreRepository.currentUserProfile.value ?: safeStorage.getCachedProfile()
-                if (latestProfile == null || latestProfile.isPendingStandardUser) {
-                    if (latestProfile?.isPendingStandardUser == true) {
-                        app.catalogRepository.clearCatalogForPendingUser()
-                    }
+                if (latestProfile == null) {
                     completed.add("catalog")
                 } else {
                     val catOk = runCatching {

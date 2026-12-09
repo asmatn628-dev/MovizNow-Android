@@ -33,9 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -91,15 +89,13 @@ fun CollectionRow(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
+        modifier = modifier.fillMaxWidth()
     ) {
         // Row Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -240,20 +236,10 @@ fun CollectionRow(
         // Horizontal LazyRow: takes first 5 items matching web
         if (isVisible) {
             val previewItems = remember(items) { items.distinctBy { it.id }.take(5) }
-            val density = LocalDensity.current
-            val cardHeightsPx = remember(previewItems) { mutableStateMapOf<String, Int>() }
-            val maxCardHeightPx = cardHeightsPx.values.maxOrNull() ?: 0
-            val viewAllContainerHeight = remember(maxCardHeightPx, density) {
-                if (maxCardHeightPx > 0) {
-                    with(density) { maxCardHeightPx.toDp() }.coerceAtLeast(180.dp)
-                } else {
-                    340.dp
-                }
-            }
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
@@ -275,20 +261,15 @@ fun CollectionRow(
                         isWatched = if (watchedSet.isNotEmpty()) watchedSet.contains(item.id) else watched.contains(item.id),
                         isRecentlyOpened = lastOpenedContentId == item.id,
                         onToggleFavorite = onItemFav,
-                        onToggleWatchLater = onItemWatchLater,
-                        modifier = Modifier.onSizeChanged { size ->
-                            if (size.height > 0 && cardHeightsPx[item.id] != size.height) {
-                                cardHeightsPx[item.id] = size.height
-                            }
-                        }
+                        onToggleWatchLater = onItemWatchLater
                     )
                 }
 
-                // Trailing "View All" Card when more than 5 items (vertically centered against content cards)
+                // Trailing "View All" Card when more than 5 items
                 if (items.size > 5) {
                     item(key = "collection_view_all_card", contentType = "view_all_card") {
                         Box(
-                            modifier = Modifier.height(viewAllContainerHeight),
+                            modifier = Modifier.height(268.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(

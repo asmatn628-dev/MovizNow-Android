@@ -880,13 +880,8 @@ private fun SeasonHeaderAndSummaryCard(
                                 .background(Color(0xFF25D366).copy(alpha = 0.16f))
                                 .border(1.dp, Color(0xFF25D366).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
                                 .clickable {
-                                    try {
-                                        val msg = Uri.encode("Hello Admin, I want to access ${content.title} - Season ${currentSeason.seasonNumber}")
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/923416286423?text=$msg")).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {}
+                                    val msg = "Hello Admin, I want to access ${content.title} - Season ${currentSeason.seasonNumber}"
+                                    com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, "923416286423", msg)
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {

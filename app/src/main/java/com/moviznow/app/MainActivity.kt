@@ -308,20 +308,9 @@ class MainActivity : AppCompatActivity() {
         // Initialize FCM token registration and topic subscription
         com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(this)
 
-        // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(
-                    this,
-                    android.Manifest.permission.POST_NOTIFICATIONS
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                androidx.core.app.ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                    1001
-                )
-            }
-        }
+        // Note: POST_NOTIFICATIONS runtime permission is requested via the contextual
+        // in-app NotificationPermissionPrompt (at high-intent moments like pending order,
+        // Notify Me, or movie request) rather than blindsiding users on cold onCreate.
 
         val app = application as MovizNowApp
         val catalogRepo = app.catalogRepository
@@ -385,6 +374,7 @@ class MainActivity : AppCompatActivity() {
                 val qualities by catalogRepo.qualities.collectAsState()
                 val collections by catalogRepo.collections.collectAsState()
                 val newContentAddedVersion by catalogRepo.newContentAddedVersion.collectAsState()
+                val playStoreUpdateInfo by catalogRepo.playStoreUpdateInfo.collectAsState()
 
                 // Persistent Screen Scroll & UI States (survives navigating to Details and back)
                 val homeUiState = remember { HomeUiState() }
@@ -426,6 +416,11 @@ class MainActivity : AppCompatActivity() {
                         navigationBackStack.clear()
                         navigationBackStack.add("home")
                         currentRoute = "home"
+                        if (homeUiState.pendingHomeView != "coming_soon") {
+                            coroutineScope.launch {
+                                homeUiState.listState.scrollToItem(0)
+                            }
+                        }
                     } else if (currentRoute != route) {
                         isNavigatingBack = false
                         navigationBackStack.add(route)
@@ -514,6 +509,7 @@ class MainActivity : AppCompatActivity() {
                 // Active Streaming & Modal state
                 var isExtracting by remember { mutableStateOf(false) }
                 var showExtractionErrorDialog by remember { mutableStateOf(false) }
+                var failedExtractionInfo by remember { mutableStateOf<FailedExtractionInfo?>(null) }
                 var activeStreamUrl by remember { mutableStateOf<String?>(null) }
                 var activeStreamTitle by remember { mutableStateOf<String?>(null) }
                 var activeStreamCandidates by remember { mutableStateOf<List<com.moviznow.app.data.model.CandidateLink>>(emptyList()) }
@@ -742,14 +738,13 @@ class MainActivity : AppCompatActivity() {
                             navigateTo(resolvedRoute)
                         }
                         is com.moviznow.app.util.DeepLinkDestination.ExternalUrl -> {
-                            try {
-                                startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse(destination.url)
-                                    )
-                                )
-                            } catch (_: Exception) {}
+                            com.moviznow.app.util.ExternalAppLauncher.openUrl(
+                                context = this@MainActivity,
+                                rawUrl = destination.url,
+                                onInAppMovizNowRoute = { resolvedDest ->
+                                    executeDeepLink(resolvedDest)
+                                }
+                            )
                         }
                         is com.moviznow.app.util.DeepLinkDestination.None -> Unit
                     }
@@ -788,17 +783,12 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Load and sync catalog from GitHub ONLY when userProfile is resolved and is NOT role='user' with status='pending'
+                // Load and sync catalog from GitHub once userProfile is resolved (playback remains gated by RoleUtils)
                 LaunchedEffect(activeAuthUid, userProfile?.uid, userProfile?.role, userProfile?.status, userProfile?.expiryDate) {
                     val uid = activeAuthUid
                     if (uid.isNullOrBlank()) return@LaunchedEffect
                     val profile = userProfile
                     if (profile == null || profile.uid != uid) return@LaunchedEffect
-
-                    if (profile.isPendingStandardUser) {
-                        catalogRepo.clearCatalogForPendingUser()
-                        return@LaunchedEffect
-                    }
 
                     catalogRepo.loadCatalog()
 
@@ -832,7 +822,7 @@ class MainActivity : AppCompatActivity() {
                                             reason = "app_open"
                                         )
                                     }
-                                    val canSyncCatalog = userProfile != null && !userProfile!!.isPendingStandardUser
+                                    val canSyncCatalog = userProfile != null
                                     if (isCatalogLoaded && canSyncCatalog) {
                                         val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
                                         if (syncResult.isSuccess && !syncResult.isUpToDate) {
@@ -1240,6 +1230,14 @@ class MainActivity : AppCompatActivity() {
                                 com.moviznow.app.data.model.ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl)
                             }
                             if (needsExtraction && !StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
+                                failedExtractionInfo = FailedExtractionInfo(
+                                    content = content,
+                                    linkId = link.id.ifBlank { rawUrl },
+                                    linkName = link.name.ifBlank { resolvedQuality },
+                                    linkUrl = rawUrl,
+                                    linkSize = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else "",
+                                    formattedTitle = formattedTitle
+                                )
                                 showExtractionErrorDialog = true
                                 return@launch
                             }
@@ -1262,6 +1260,14 @@ class MainActivity : AppCompatActivity() {
                             showPlaybackOptions = true
                         } catch (e: Exception) {
                             if (needsExtraction) {
+                                failedExtractionInfo = FailedExtractionInfo(
+                                    content = content,
+                                    linkId = link.id.ifBlank { rawUrl },
+                                    linkName = link.name.ifBlank { resolvedQuality },
+                                    linkUrl = rawUrl,
+                                    linkSize = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else "",
+                                    formattedTitle = formattedTitle
+                                )
                                 showExtractionErrorDialog = true
                             } else {
                                 activeStreamUrl = rawUrl
@@ -1327,7 +1333,6 @@ class MainActivity : AppCompatActivity() {
                     userProfile,
                     activeAuthUid,
                     currentRoute,
-                    profilePromptDismissedThisSession,
                     appSettings.isMaintenanceModeEnabled
                 ) {
                     isUserLoggedIn &&
@@ -1336,16 +1341,35 @@ class MainActivity : AppCompatActivity() {
                         userProfile != null &&
                         userProfile?.uid == activeAuthUid &&
                         userProfile?.isGuest == false &&
+                        userProfile?.isPendingStandardUser == false &&
                         userProfile?.requirePasswordReset != true &&
                         currentRoute != "login" &&
                         !appSettings.isMaintenanceModeEnabled &&
-                        !profilePromptDismissedThisSession &&
                         hasMissingMajorProfileDetails(userProfile)
+                }
+
+                val shouldShowPlayStoreUpdateModal = remember(
+                    playStoreUpdateInfo,
+                    isUserLoggedIn,
+                    currentRoute,
+                    shouldShowCompleteProfileModal,
+                    showInAppPlayer,
+                    showPlayerFu,
+                    appSettings.isMaintenanceModeEnabled
+                ) {
+                    !catalogRepo.isTestBuild() &&
+                        playStoreUpdateInfo != null &&
+                        isUserLoggedIn &&
+                        currentRoute != "login" &&
+                        !shouldShowCompleteProfileModal &&
+                        !showInAppPlayer &&
+                        !showPlayerFu &&
+                        !appSettings.isMaintenanceModeEnabled
                 }
 
                 val activeSearchState = if (currentRoute == "home") homeUiState else globalSearchUiState
                 val focusManager = LocalFocusManager.current
-                val isOverlayBlockingMain = isSearchActive || showInAppPlayer || activeZipViewerTask != null || showPlayerFu || showUserProfileMenu || showPlaybackOptions || shouldShowCompleteProfileModal
+                val isOverlayBlockingMain = isSearchActive || showInAppPlayer || activeZipViewerTask != null || showPlayerFu || showUserProfileMenu || showPlaybackOptions || shouldShowCompleteProfileModal || shouldShowPlayStoreUpdateModal
                 val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                 val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
@@ -1625,6 +1649,11 @@ class MainActivity : AppCompatActivity() {
                                         onLoginSuccess = {
                                             profilePromptDismissedThisSession = false
                                             navigateTo("home")
+                                        },
+                                        isDarkTheme = effectiveDark,
+                                        onToggleTheme = {
+                                            val nextMode = if (effectiveDark) com.moviznow.app.data.context.AppThemeMode.LIGHT else com.moviznow.app.data.context.AppThemeMode.DARK
+                                            themeManager.setThemeMode(nextMode)
                                         }
                                     )
                                 }
@@ -1685,11 +1714,21 @@ class MainActivity : AppCompatActivity() {
                                         onNavigateToMembership = onHomeNavigateToMembership,
                                         onNavigateToReviews = onHomeNavigateToReviews,
                                         onNavigate = onHomeNavigate,
+                                        onOpenSearch = { isSearchActive = true },
+                                        onSubmitMovieRequest = { title, type, year, cb ->
+                                            firestoreRepo.submitMovieRequest(title, type, year) { ok, err ->
+                                                if (ok) {
+                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("movie_request")
+                                                }
+                                                cb(ok, err)
+                                            }
+                                        },
                                         onClearBackStack = onHomeClearBackStack,
                                         reviews = reviews,
                                         lastExportedAtPkt = lastExportedAtPkt,
                                         newContentAddedVersion = newContentAddedVersion,
-                                        homeUiState = homeUiState
+                                        homeUiState = homeUiState,
+                                        onEnrichHeroItems = { heroItems -> catalogRepo.enrichCarouselItemsOnce(heroItems) }
                                     )
                                 }
                                 "free" -> {
@@ -1867,7 +1906,10 @@ class MainActivity : AppCompatActivity() {
                                         onNavigateHome = { navigateTo("home") },
                                         onSubmitOrder = { order, callback ->
                                             firestoreRepo.createOrder(order) { success, err ->
-                                                if (success) clearCart()
+                                                if (success) {
+                                                    clearCart()
+                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("order_submitted")
+                                                }
                                                 callback(success, err)
                                             }
                                         },
@@ -1896,7 +1938,10 @@ class MainActivity : AppCompatActivity() {
                                         onBrowseContent = { navigateTo("home") },
                                         onSubmitOrder = { order, callback ->
                                             firestoreRepo.createOrder(order) { success, err ->
-                                                if (success) clearCart()
+                                                if (success) {
+                                                    clearCart()
+                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("order_submitted")
+                                                }
                                                 callback(success, err)
                                             }
                                         },
@@ -1942,6 +1987,11 @@ class MainActivity : AppCompatActivity() {
                                         onLoginSuccess = {
                                             profilePromptDismissedThisSession = false
                                             if (currentRoute == "login") navigateBack()
+                                        },
+                                        isDarkTheme = effectiveDark,
+                                        onToggleTheme = {
+                                            val nextMode = if (effectiveDark) com.moviznow.app.data.context.AppThemeMode.LIGHT else com.moviznow.app.data.context.AppThemeMode.DARK
+                                            themeManager.setThemeMode(nextMode)
                                         }
                                     )
                                 }
@@ -2248,7 +2298,13 @@ class MainActivity : AppCompatActivity() {
                                             onNavigateToFavorites = { navigateTo("favorites") },
                                             onNavigateToWatchLater = { navigateTo("watch_later") },
                                             onNavigateToDownloads = { navigateTo("downloads") },
-                                            onToggleUpcomingSubscription = { id -> firestoreRepo.toggleUpcomingSubscription(id) },
+                                            onToggleUpcomingSubscription = { id ->
+                                                val wasSubscribed = userProfile?.upcomingSubscriptions?.contains(id) == true
+                                                firestoreRepo.toggleUpcomingSubscription(id)
+                                                if (!wasSubscribed) {
+                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("upcoming_subscribe")
+                                                }
+                                            },
                                             onContentUpdated = { updated -> catalogRepo.updateContentItem(updated) }
                                         )
                                     }
@@ -2281,42 +2337,18 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        // Extraction Error Modal
-                        if (showExtractionErrorDialog) {
-                            AlertDialog(
-                                onDismissRequest = { showExtractionErrorDialog = false },
-                                icon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Warning,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEF4444)
-                                    )
-                                },
-                                title = {
-                                    Text(
-                                        text = languageManager.t("Extraction Error"),
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                                    )
-                                },
-                                text = {
-                                    Text(text = languageManager.t("Error in extracting links, please try again"))
-                                },
-                                confirmButton = {
-                                    Button(
-                                        onClick = { showExtractionErrorDialog = false },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFEF4444),
-                                            contentColor = Color.White
-                                        )
-                                    ) {
-                                        Text(
-                                            text = languageManager.t("Close"),
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            )
-                        }
+                        // Extraction Error Modal (shared rich dialog with Report Admin & Message Admin Directly)
+                        ExtractionErrorDialog(
+                            visible = showExtractionErrorDialog,
+                            failedInfo = failedExtractionInfo,
+                            fallbackContent = activePlaybackSession?.content,
+                            userProfile = userProfile,
+                            supportNumber = appSettings.supportNumber,
+                            languageManager = languageManager,
+                            firestoreRepo = firestoreRepo,
+                            onLoginPrompt = { navigateTo("login") },
+                            onDismiss = { showExtractionErrorDialog = false }
+                        )
 
                         // Auth Re-login Required Modal
                         authRequiredPrompt?.let { promptMessage ->
@@ -2372,17 +2404,52 @@ class MainActivity : AppCompatActivity() {
 
                         // Playback Options Bottom Sheet Modal
                         if (showPlaybackOptions && activeStreamUrl != null) {
+                            val sessionContent = activePlaybackSession?.content
+                            val selectedOpt = activePlaybackSession?.qualityOptions
+                                ?.firstOrNull { it.id == activePlaybackSession?.selectedLinkId }
+                            val modalLinkId = activePlaybackSession?.selectedLinkId.orEmpty()
+                            val modalSourceUrl = selectedOpt?.rawUrl.orEmpty()
+                            val modalLinkName = selectedOpt?.label.orEmpty()
+                                .ifBlank { activePlaybackSession?.selectedQualityLabel.orEmpty() }
+                            val sessionContentId = sessionContent?.id.orEmpty().trim()
+                            val modalIsReported = (
+                                userProfile?.reported_links.orEmpty() +
+                                    com.moviznow.app.data.util.SafeStorage.getInstance(this@MainActivity).getPendingReportedLinks().orEmpty()
+                                ).any { r ->
+                                val sameContent = r.contentId.isBlank() || sessionContentId.isBlank() || r.contentId.trim() == sessionContentId
+                                sameContent && r.status.equals("pending", ignoreCase = true) && (
+                                    (r.linkId.isNotBlank() && modalLinkId.isNotBlank() && modalLinkId != "unknown" && modalLinkId != "sample" && r.linkId.trim() == modalLinkId.trim()) ||
+                                        (modalSourceUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == modalSourceUrl.trim())
+                                    )
+                            }
                             PlaybackOptionsModal(
                                 title = activeStreamTitle.orEmpty(),
                                 streamUrl = activeStreamUrl!!,
                                 candidates = activeStreamCandidates,
-                                contentId = activePlaybackSession?.content?.id.orEmpty(),
+                                linkName = modalLinkName,
+                                linkSize = selectedOpt?.sizeText.orEmpty(),
+                                contentId = sessionContent?.id.orEmpty(),
                                 contentKey = activePlaybackSession?.contentKey.orEmpty(),
-                                posterUrl = activePlaybackSession?.content?.posterUrl.orEmpty(),
-                                sourceUrl = activePlaybackSession?.qualityOptions
-                                    ?.firstOrNull { it.id == activePlaybackSession?.selectedLinkId }
-                                    ?.rawUrl
-                                    .orEmpty(),
+                                posterUrl = sessionContent?.posterUrl.orEmpty(),
+                                sourceUrl = modalSourceUrl,
+                                isSeries = sessionContent?.type.equals("series", ignoreCase = true),
+                                isLinkReported = modalIsReported,
+                                onReportLink = {
+                                    if (userProfile == null || userProfile?.isGuest == true) {
+                                        showPlaybackOptions = false
+                                        navigateTo("login")
+                                    } else if (sessionContent != null) {
+                                        coroutineScope.launch {
+                                            val (_, msg) = firestoreRepo.reportBrokenLink(
+                                                content = sessionContent,
+                                                linkId = modalLinkId.ifBlank { modalSourceUrl.ifBlank { "unknown" } },
+                                                linkName = activeStreamTitle.orEmpty().ifBlank { modalLinkName },
+                                                linkUrl = modalSourceUrl.ifBlank { activeStreamUrl.orEmpty() }
+                                            )
+                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
                                 onDismiss = { showPlaybackOptions = false },
                                 onPlayInApp = { chosenUrl ->
                                     pendingReopenZipTaskId = null
@@ -2419,7 +2486,12 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 },
                                 onSubmitMovieRequest = { title, type, year, cb ->
-                                    firestoreRepo.submitMovieRequest(title, type, year, cb)
+                                    firestoreRepo.submitMovieRequest(title, type, year) { ok, err ->
+                                        if (ok) {
+                                            com.moviznow.app.ui.components.NotificationPromptController.requestNow("movie_request")
+                                        }
+                                        cb(ok, err)
+                                    }
                                 },
                                 onSignOut = {
                                     showUserProfileMenu = false
@@ -2514,7 +2586,7 @@ class MainActivity : AppCompatActivity() {
                         val hasVisibleBottomNavBar = !isLandscape &&
                             isUserLoggedIn &&
                             isCatalogLoaded &&
-                            baseRoute in listOf("home", "favorites", "watch_later", "more", "profile") &&
+                            baseRoute in listOf("home", "favorites", "watch_later", "downloads", "more", "profile") &&
                             !isShowingDetails &&
                             !isSearchActive
 
@@ -2591,7 +2663,7 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                    // Post-Login Complete Profile Modal (asks for missing Full Name, WhatsApp Number, City)
+                    // Post-Login Complete Profile Modal (mandatory until Full Name, WhatsApp Number, City are filled)
                     CompleteProfileModal(
                         visible = shouldShowCompleteProfileModal,
                         userProfile = userProfile,
@@ -2605,15 +2677,19 @@ class MainActivity : AppCompatActivity() {
                                 dateOfBirth = null,
                                 gender = null,
                                 onResult = { ok, err ->
-                                    if (ok) {
-                                        profilePromptDismissedThisSession = true
-                                    }
                                     cb(ok, err)
                                 }
                             )
                         },
+                        onDismiss = {}
+                    )
+
+                    // Play Store Update Reminder (hidden on test/debug builds)
+                    PlayStoreUpdateModal(
+                        visible = shouldShowPlayStoreUpdateModal,
+                        updateInfo = playStoreUpdateInfo,
                         onDismiss = {
-                            profilePromptDismissedThisSession = true
+                            catalogRepo.dismissPlayStoreUpdatePrompt()
                         }
                     )
 

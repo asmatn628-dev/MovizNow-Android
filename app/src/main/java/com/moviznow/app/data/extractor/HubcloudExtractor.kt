@@ -93,7 +93,63 @@ object HubcloudExtractor {
             return activeHubcloudDomain
         }
 
-        // 1. Check backend auto-resolver first (handles ISP-blocked regions and keeps Web + Android synced)
+        // 1. Direct live parallel redirect probe across HubCloud seeds FIRST (fast direct resolution, no backend hop)
+        val candidates = (listOf(activeHubcloudDomain) + HUBCLOUD_PROBE_SEEDS).distinct()
+        val resolvedDirect = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(minOf(candidates.size, 6))
+        try {
+            val futures = candidates.map { seed ->
+                executor.submit<String?> {
+                    if (resolvedDirect.get() != null) return@submit null
+                    try {
+                        val headReq = Request.Builder().url(seed).head()
+                        BROWSER_HEADERS.forEach { (k, v) -> headReq.header(k, v) }
+                        probeClient.newCall(headReq.build()).execute().use { res ->
+                            val finalHost = res.request.url.host
+                            if (res.code in 200..399 && isHubcloudHost(finalHost)) {
+                                return@submit "${res.request.url.scheme}://$finalHost"
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Try GET fallback below
+                    }
+                    if (resolvedDirect.get() != null) return@submit null
+                    try {
+                        val getReq = Request.Builder().url(seed).get()
+                        BROWSER_HEADERS.forEach { (k, v) -> getReq.header(k, v) }
+                        probeClient.newCall(getReq.build()).execute().use { res ->
+                            val finalHost = res.request.url.host
+                            if (res.code in 200..399 && isHubcloudHost(finalHost)) {
+                                return@submit "${res.request.url.scheme}://$finalHost"
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                    null
+                }
+            }
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+            for (future in futures) {
+                val remMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).coerceAtLeast(50L)
+                try {
+                    val found = future.get(remMs, TimeUnit.MILLISECONDS)
+                    if (!found.isNullOrBlank()) {
+                        resolvedDirect.compareAndSet(null, found)
+                        break
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            futures.forEach { it.cancel(true) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        resolvedDirect.get()?.let { found ->
+            return updateActiveHubcloudDomain(found)
+        }
+
+        // 2. Fallback to backend auto-resolver only if direct probing failed (e.g., ISP-blocked seeds)
         try {
             val apiReq = Request.Builder()
                 .url("https://moviznow.com/api/domains/hubcloud" + if (force) "?force=1" else "")
@@ -113,36 +169,6 @@ object HubcloudExtractor {
                 }
             }
         } catch (_: Exception) {
-            // Fall back to direct live redirect probing
-        }
-
-        // 2. Direct live redirect probe across HubCloud seeds (HEAD, then GET fallback for servers rejecting HEAD)
-        val candidates = (listOf(activeHubcloudDomain) + HUBCLOUD_PROBE_SEEDS).distinct()
-        for (seed in candidates) {
-            try {
-                val headReq = Request.Builder().url(seed).head()
-                BROWSER_HEADERS.forEach { (k, v) -> headReq.header(k, v) }
-                probeClient.newCall(headReq.build()).execute().use { res ->
-                    val finalHost = res.request.url.host
-                    if (res.code in 200..399 && isHubcloudHost(finalHost)) {
-                        return updateActiveHubcloudDomain("${res.request.url.scheme}://$finalHost")
-                    }
-                }
-            } catch (_: Exception) {
-                // Try GET fallback below
-            }
-            try {
-                val getReq = Request.Builder().url(seed).get()
-                BROWSER_HEADERS.forEach { (k, v) -> getReq.header(k, v) }
-                probeClient.newCall(getReq.build()).execute().use { res ->
-                    val finalHost = res.request.url.host
-                    if (res.code in 200..399 && isHubcloudHost(finalHost)) {
-                        return updateActiveHubcloudDomain("${res.request.url.scheme}://$finalHost")
-                    }
-                }
-            } catch (_: Exception) {
-                // Try next seed
-            }
         }
 
         lastDomainResolvedAtMs = System.currentTimeMillis()
@@ -461,9 +487,10 @@ object HubcloudExtractor {
 
             candidates.removeAll { !isDirectPlayableUrl(it.url) }
 
+            val hasPrimaryCandidate = candidates.any { StreamExtractor.isPrimaryServerCandidate(it.text, it.url) }
             val bestDirectUrl = candidates.firstOrNull()?.url
 
-            if (!bestDirectUrl.isNullOrBlank() && candidates.isNotEmpty()) {
+            if (!bestDirectUrl.isNullOrBlank() && hasPrimaryCandidate) {
                 return@withContext ExtractionResult(
                     originalUrl = rawUrl,
                     directUrl = bestDirectUrl,
@@ -478,7 +505,9 @@ object HubcloudExtractor {
 
         // Fallback to MovizNow backend extractor (uses server cache first, then force refresh)
         val backendResult = extractViaBackendApi(trimmedRaw, force = false)
+            ?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
             ?: extractViaBackendApi(trimmedRaw, force = true)
+                ?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
 
         if (backendResult != null && backendResult.isSuccess && !backendResult.directUrl.isNullOrBlank()) {
             return@withContext backendResult
@@ -489,7 +518,7 @@ object HubcloudExtractor {
             directUrl = null,
             candidates = emptyList(),
             isSuccess = false,
-            errorMessage = "Error in extracting links, please try again"
+            errorMessage = "Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)"
         )
     }
 

@@ -42,6 +42,7 @@ fun UserWelcomeBanner(
     onRefresh: () -> Unit,
     isRefreshing: Boolean = false,
     isProfileSyncing: Boolean = false,
+    onNavigateToMembership: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -331,6 +332,48 @@ fun UserWelcomeBanner(
                                 if (isRefreshing) Modifier.rotate(rotationAngle) else Modifier
                             )
                     )
+                }
+            }
+
+            // 5. Quick Upgrade / Renew CTA Pill for non-VIP paid conversion
+            val showUpgradeCta = onNavigateToMembership != null &&
+                !isProfileSyncing &&
+                (effectiveStatus == "pending" || effectiveStatus == "expired" || role == "user" || role == "trial" || role == "basic")
+            if (showUpgradeCta) {
+                Surface(
+                    color = Color(0xFFF59E0B),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.CenterVertically)
+                        .tvFocusTarget(
+                            label = if (effectiveStatus == "expired") "Renew VIP" else "Get VIP",
+                            category = "BUTTON",
+                            actionHint = "OK • Plans",
+                            shape = RoundedCornerShape(8.dp),
+                            scaleOnFocus = 1.06f
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onNavigateToMembership?.invoke() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = if (effectiveStatus == "expired") "RENEW VIP" else if (effectiveStatus == "pending") "ACTIVATE" else "GO VIP",
+                            color = Color.Black,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.4.sp
+                        )
+                    }
                 }
             }
         }
