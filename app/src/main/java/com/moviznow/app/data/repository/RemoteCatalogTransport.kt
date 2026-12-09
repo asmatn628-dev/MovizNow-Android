@@ -371,22 +371,85 @@ class RemoteCatalogTransport(context: Context) {
         }
     }
 
+    fun buildRawUrlForRepoPath(relativePath: String): String {
+        val cleanPath = relativePath.trim().trimStart('/')
+        val parts = parseRawGitHubParts(getContentVersionUrl())
+        return if (parts != null) {
+            "https://raw.githubusercontent.com/${parts.owner}/${parts.repo}/${parts.branch}/$cleanPath"
+        } else {
+            "https://raw.githubusercontent.com/moviznow/MovizNow/main/$cleanPath"
+        }
+    }
+
     private fun parseVersionInfo(body: String, etag: String): ContentVersionInfo {
         val json = JSONObject(body)
         val exportedAt = json.optString("exportedAt", json.optString("version", json.optString("updatedAt", ""))).trim()
         val exportedAtPkt = json.optString("exportedAtPkt", "").trim()
         val version = json.optString("version", exportedAt).trim()
 
+        val chunksSyncedAt = json.optString("chunksSyncedAt", "").trim()
+        val chunksSyncedAtPkt = json.optString("chunksSyncedAtPkt", "").trim()
+
+        val metaObj = json.optJSONObject("metadata")
+        val metadataVersion = metaObj?.optString("updatedAt", "")?.trim()
+            ?.ifEmpty { json.optString("metadataVersion", "").trim() }
+            ?: json.optString("metadataVersion", "").trim()
+        val metadataPath = metaObj?.optString("path", "data/chunks/metadata.json")?.trim()
+            ?.ifEmpty { "data/chunks/metadata.json" }
+            ?: "data/chunks/metadata.json"
+
+        val collObj = json.optJSONObject("collections")
+        val collectionsVersion = collObj?.optString("updatedAt", "")?.trim()
+            ?.ifEmpty { json.optString("collectionsVersion", version).trim() }
+            ?: json.optString("collectionsVersion", version).trim()
+        val collectionsPath = collObj?.optString("path", "data/chunks/collections.json")?.trim()
+            ?.ifEmpty { "data/chunks/collections.json" }
+            ?: "data/chunks/collections.json"
+
+        val revObj = json.optJSONObject("reviews")
+        val reviewsVersion = revObj?.optString("updatedAt", "")?.trim()
+            ?.ifEmpty { json.optString("reviewsVersion", version).trim() }
+            ?: json.optString("reviewsVersion", version).trim()
+        val reviewsPath = revObj?.optString("path", "data/chunks/reviews.json")?.trim()
+            ?.ifEmpty { "data/chunks/reviews.json" }
+            ?: "data/chunks/reviews.json"
+
+        val chunkEntriesMap = linkedMapOf<String, com.moviznow.app.data.model.ChunkRemoteEntry>()
+        val chunksObj = json.optJSONObject("chunks")
+        if (chunksObj != null) {
+            val keys = chunksObj.keys()
+            while (keys.hasNext()) {
+                val cid = keys.next()
+                val entryObj = chunksObj.optJSONObject(cid) ?: continue
+                val updatedAt = entryObj.optString("updatedAt", "").trim()
+                val path = entryObj.optString("path", "data/chunks/$cid.json").trim()
+                    .ifEmpty { "data/chunks/$cid.json" }
+                chunkEntriesMap[cid] = com.moviznow.app.data.model.ChunkRemoteEntry(
+                    id = cid,
+                    updatedAt = updatedAt,
+                    count = entryObj.optInt("count", 0),
+                    path = path
+                )
+            }
+        }
+
         val versionInfo = ContentVersionInfo(
             exportedAt = exportedAt,
             exportedAtPkt = exportedAtPkt,
             version = version,
             catalogVersion = json.optString("catalogVersion", version).trim(),
-            collectionsVersion = json.optString("collectionsVersion", version).trim(),
-            reviewsVersion = json.optString("reviewsVersion", version).trim(),
+            collectionsVersion = collectionsVersion,
+            reviewsVersion = reviewsVersion,
             catalogUrl = json.optString("catalogUrl", DEFAULT_CATALOG_URL).trim(),
             collectionsUrl = json.optString("collectionsUrl", DEFAULT_COLLECTIONS_URL).trim(),
             reviewsUrl = json.optString("reviewsUrl", DEFAULT_REVIEWS_URL).trim(),
+            chunksSyncedAt = chunksSyncedAt,
+            chunksSyncedAtPkt = chunksSyncedAtPkt,
+            metadataVersion = metadataVersion,
+            metadataPath = metadataPath,
+            collectionsPath = collectionsPath,
+            reviewsPath = reviewsPath,
+            chunkEntries = chunkEntriesMap,
             playStoreVersion = json.optString("playStoreVersion", "").trim(),
             playStoreVersionCode = json.optInt("playStoreVersionCode", 0),
             playStoreWhatsNew = json.optString("playStoreWhatsNew", "").trim(),

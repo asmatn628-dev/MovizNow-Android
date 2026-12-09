@@ -336,6 +336,14 @@ data class CatalogSyncResult(
 )
 
 @Serializable
+data class ChunkRemoteEntry(
+    val id: String = "",
+    val updatedAt: String = "",
+    val count: Int = 0,
+    val path: String = ""
+)
+
+@Serializable
 data class ContentVersionInfo(
     val exportedAt: String = "",
     val exportedAtPkt: String = "",
@@ -346,6 +354,13 @@ data class ContentVersionInfo(
     val catalogUrl: String = "",
     val collectionsUrl: String = "",
     val reviewsUrl: String = "",
+    val chunksSyncedAt: String = "",
+    val chunksSyncedAtPkt: String = "",
+    val metadataVersion: String = "",
+    val metadataPath: String = "data/chunks/metadata.json",
+    val collectionsPath: String = "data/chunks/collections.json",
+    val reviewsPath: String = "data/chunks/reviews.json",
+    val chunkEntries: Map<String, ChunkRemoteEntry> = emptyMap(),
     val playStoreVersion: String = "",
     val playStoreVersionCode: Int = 0,
     val playStoreWhatsNew: String = "",

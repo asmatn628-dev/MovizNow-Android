@@ -80,8 +80,17 @@ class CatalogRepository(private val context: Context) {
     private var dismissedPlayStoreKey: String? = null
 
     private val cacheFile = java.io.File(context.filesDir, "catalog_cache.json")
+    private val chunksDir = java.io.File(context.filesDir, "catalog_chunks")
+    private val metadataCacheFile = java.io.File(context.filesDir, "metadata_cache.json")
     private val collectionsCacheFile = java.io.File(context.filesDir, "collections_cache.json")
     private val reviewsCacheFile = java.io.File(context.filesDir, "reviews_cache.json")
+
+    private data class MetadataMaps(
+        val genreMap: Map<String, String> = emptyMap(),
+        val langMap: Map<String, String> = emptyMap(),
+        val qualityMap: Map<String, String> = emptyMap(),
+        val qualityColorMap: Map<String, String> = emptyMap()
+    )
 
     fun isTestBuild(): Boolean {
         return com.moviznow.app.BuildConfig.IS_TEST_BUILD ||
@@ -226,8 +235,13 @@ class CatalogRepository(private val context: Context) {
         if (_isLoaded.value && _contentItems.value.isNotEmpty()) return@withContext
 
         try {
-            // 1. Check if cached remote catalog exists on disk first; if so, load it
-            val loadedFromCache = if (cacheFile.exists() && cacheFile.length() > 0) {
+            // 1. Prefer chunk-based cache on disk; fall back to legacy catalog_cache.json if present
+            val loadedFromChunks = loadAndApplyChunksFromDisk()
+            val loadedFromCache = if (loadedFromChunks) {
+                loadCollections()
+                loadReviews()
+                true
+            } else if (cacheFile.exists() && cacheFile.length() > 0) {
                 try {
                     val rawJson = cacheFile.readText(Charsets.UTF_8)
                     parseAndApplyCatalog(rawJson)
@@ -239,13 +253,17 @@ class CatalogRepository(private val context: Context) {
                     false
                 }
             } else {
+                loadCollections()
+                loadReviews()
                 false
             }
 
-            // 2. If not cached on disk (or collections/reviews cache missing), immediately fetch all files from GitHub
+            // 2. If any required cache file is missing (catalog/chunks, metadata, collections, or reviews),
+            // run checkAndSyncCatalog(force = false) so ONLY the missing or version-changed JSONs are demanded.
             evaluatePlayStoreUpdateFromPrefsOrVersion(null)
-            if (!loadedFromCache || !collectionsCacheFile.exists() || !reviewsCacheFile.exists()) {
-                checkAndSyncCatalog(force = true)
+            val missingMetadata = loadedFromChunks && (!metadataCacheFile.exists() || metadataCacheFile.length() == 0L)
+            if (!loadedFromCache || missingMetadata || !collectionsCacheFile.exists() || !reviewsCacheFile.exists()) {
+                checkAndSyncCatalog(force = false)
             }
 
             _isLoaded.value = true
@@ -299,61 +317,11 @@ class CatalogRepository(private val context: Context) {
             prefs.edit().putString("last_exported_at_pkt", expAtPkt).apply()
         }
 
-        // Parse Metadata (Genres, Languages)
-        val genreMap = mutableMapOf<String, String>()
-        val langMap = mutableMapOf<String, String>()
-        val qualityMap = mutableMapOf<String, String>()
-        val qualityColorMap = mutableMapOf<String, String>()
-
-        if (root.has("metadata")) {
-            val meta = root.getJSONObject("metadata")
-            if (meta.has("genres")) {
-                val gArr = meta.getJSONArray("genres")
-                val gList = mutableListOf<GenreItem>()
-                for (i in 0 until gArr.length()) {
-                    val gObj = gArr.getJSONObject(i)
-                    val id = gObj.optString("id", "")
-                    val name = gObj.optString("name", "")
-                    if (id.isNotEmpty() && name.isNotEmpty()) {
-                        gList.add(GenreItem(id, name, i))
-                        genreMap[id] = name
-                    }
-                }
-                _genres.value = gList
-            }
-
-            if (meta.has("languages")) {
-                val lArr = meta.getJSONArray("languages")
-                val lList = mutableListOf<LanguageItem>()
-                for (i in 0 until lArr.length()) {
-                    val lObj = lArr.getJSONObject(i)
-                    val id = lObj.optString("id", "")
-                    val name = lObj.optString("name", "")
-                    if (id.isNotEmpty() && name.isNotEmpty()) {
-                        lList.add(LanguageItem(id, name, i))
-                        langMap[id] = name
-                    }
-                }
-                _languages.value = lList
-            }
-
-            if (meta.has("qualities")) {
-                val qArr = meta.getJSONArray("qualities")
-                val qList = mutableListOf<QualityItem>()
-                for (i in 0 until qArr.length()) {
-                    val qObj = qArr.getJSONObject(i)
-                    val id = qObj.optString("id", "")
-                    val name = qObj.optString("name", "")
-                    val color = qObj.optString("color", "#10b981").ifBlank { "#10b981" }
-                    if (id.isNotEmpty() && name.isNotEmpty()) {
-                        qList.add(QualityItem(id, name, qObj.optInt("order", i), color))
-                        qualityMap[id] = name
-                        qualityColorMap[id] = color
-                        qualityColorMap[name.lowercase()] = color
-                    }
-                }
-                _qualities.value = qList
-            }
+        // Parse Metadata (Genres, Languages, Qualities)
+        val metaMaps = if (root.has("metadata")) {
+            parseAndApplyMetadataObject(root.getJSONObject("metadata"))
+        } else {
+            MetadataMaps()
         }
 
         // Parse Collections embedded in catalog if present
@@ -368,7 +336,13 @@ class CatalogRepository(private val context: Context) {
 
             for (i in 0 until contentArr.length()) {
                 val obj = contentArr.getJSONObject(i)
-                val item = parseContentItem(obj, genreMap, langMap, qualityMap, qualityColorMap)
+                val item = parseContentItem(
+                    obj,
+                    metaMaps.genreMap,
+                    metaMaps.langMap,
+                    metaMaps.qualityMap,
+                    metaMaps.qualityColorMap
+                )
                 if (item != null) {
                     val unifiedItem = com.moviznow.app.data.util.AutoMetadataEnricher.applyCachedEnrichment(
                         context = context,
@@ -379,28 +353,181 @@ class CatalogRepository(private val context: Context) {
                 }
             }
 
-            val sortedItems = parsedItems
-                .distinctBy { it.id }
-                .sortedByDescending { it.order }
-            val newIds = sortedItems.mapTo(HashSet(sortedItems.size)) { it.id }
-            val hasNewlyAdded = isLibraryInitialized &&
-                    prevLibraryIds.isNotEmpty() &&
-                    sortedItems.any { it.id !in prevLibraryIds }
+            applyParsedContentList(parsedItems)
+        }
+    }
 
-            prevLibraryIds = newIds
-            if (sortedItems.isNotEmpty()) {
-                isLibraryInitialized = true
-            }
+    private fun parseAndApplyMetadataObject(meta: JSONObject): MetadataMaps {
+        val genreMap = mutableMapOf<String, String>()
+        val langMap = mutableMapOf<String, String>()
+        val qualityMap = mutableMapOf<String, String>()
+        val qualityColorMap = mutableMapOf<String, String>()
 
-            _contentItems.value = sortedItems
-            val newMap = java.util.concurrent.ConcurrentHashMap<String, ContentItem>(sortedItems.size)
-            sortedItems.forEach { newMap[it.id] = it }
-            contentMap = newMap
-
-            if (hasNewlyAdded) {
-                _newContentAddedVersion.value = _newContentAddedVersion.value + 1L
+        if (meta.has("genres")) {
+            val gArr = meta.optJSONArray("genres")
+            if (gArr != null) {
+                val gList = mutableListOf<GenreItem>()
+                for (i in 0 until gArr.length()) {
+                    val gObj = gArr.optJSONObject(i) ?: continue
+                    val id = gObj.optString("id", "")
+                    val name = gObj.optString("name", "")
+                    if (id.isNotEmpty() && name.isNotEmpty()) {
+                        gList.add(GenreItem(id, name, gObj.optInt("order", i)))
+                        genreMap[id] = name
+                    }
+                }
+                _genres.value = gList.sortedWith(compareBy<GenreItem> { it.order }.thenBy { it.name })
             }
         }
+
+        if (meta.has("languages")) {
+            val lArr = meta.optJSONArray("languages")
+            if (lArr != null) {
+                val lList = mutableListOf<LanguageItem>()
+                for (i in 0 until lArr.length()) {
+                    val lObj = lArr.optJSONObject(i) ?: continue
+                    val id = lObj.optString("id", "")
+                    val name = lObj.optString("name", "")
+                    if (id.isNotEmpty() && name.isNotEmpty()) {
+                        lList.add(LanguageItem(id, name, lObj.optInt("order", i)))
+                        langMap[id] = name
+                    }
+                }
+                _languages.value = lList.sortedWith(compareBy<LanguageItem> { it.order }.thenBy { it.name })
+            }
+        }
+
+        if (meta.has("qualities")) {
+            val qArr = meta.optJSONArray("qualities")
+            if (qArr != null) {
+                val qList = mutableListOf<QualityItem>()
+                for (i in 0 until qArr.length()) {
+                    val qObj = qArr.optJSONObject(i) ?: continue
+                    val id = qObj.optString("id", "")
+                    val name = qObj.optString("name", "")
+                    val color = qObj.optString("color", "#10b981").ifBlank { "#10b981" }
+                    if (id.isNotEmpty() && name.isNotEmpty()) {
+                        qList.add(QualityItem(id, name, qObj.optInt("order", i), color))
+                        qualityMap[id] = name
+                        qualityColorMap[id] = color
+                        qualityColorMap[name.lowercase()] = color
+                    }
+                }
+                _qualities.value = qList.sortedWith(compareBy<QualityItem> { it.order }.thenBy { it.name })
+            }
+        }
+
+        return MetadataMaps(genreMap, langMap, qualityMap, qualityColorMap)
+    }
+
+    private fun applyParsedContentList(parsedItems: List<ContentItem>) {
+        val sortedItems = parsedItems
+            .distinctBy { it.id }
+            .sortedByDescending { it.order }
+        val newIds = sortedItems.mapTo(HashSet(sortedItems.size)) { it.id }
+        val hasNewlyAdded = isLibraryInitialized &&
+            prevLibraryIds.isNotEmpty() &&
+            sortedItems.any { it.id !in prevLibraryIds }
+
+        prevLibraryIds = newIds
+        if (sortedItems.isNotEmpty()) {
+            isLibraryInitialized = true
+        }
+
+        _contentItems.value = sortedItems
+        val newMap = java.util.concurrent.ConcurrentHashMap<String, ContentItem>(sortedItems.size)
+        sortedItems.forEach { newMap[it.id] = it }
+        contentMap = newMap
+
+        if (hasNewlyAdded) {
+            _newContentAddedVersion.value = _newContentAddedVersion.value + 1L
+        }
+    }
+
+    private fun loadAndApplyChunksFromDisk(): Boolean {
+        val metaMaps = if (metadataCacheFile.exists() && metadataCacheFile.length() > 0L) {
+            try {
+                parseAndApplyMetadataObject(JSONObject(metadataCacheFile.readText(Charsets.UTF_8)))
+            } catch (e: Exception) {
+                e.printStackTrace()
+                MetadataMaps()
+            }
+        } else {
+            MetadataMaps()
+        }
+
+        if (!chunksDir.exists()) return false
+        val chunkFiles = chunksDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?: return false
+        if (chunkFiles.isEmpty()) return false
+
+        val parsedItems = ArrayList<ContentItem>(chunkFiles.size * 250)
+        for (file in chunkFiles) {
+            try {
+                val root = JSONObject(file.readText(Charsets.UTF_8))
+                val fileChunkId = root.optString("chunkId", file.nameWithoutExtension).ifBlank { file.nameWithoutExtension }
+                val itemsObj = root.optJSONObject("items")
+                if (itemsObj != null) {
+                    val keys = itemsObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val itemObj = itemsObj.optJSONObject(key) ?: continue
+                        if (!itemObj.has("id") || itemObj.optString("id", "").isBlank()) {
+                            itemObj.put("id", key)
+                        }
+                        if (!itemObj.has("chunkId") || itemObj.optString("chunkId", "").isBlank()) {
+                            itemObj.put("chunkId", fileChunkId)
+                        }
+                        val item = parseContentItem(
+                            itemObj,
+                            metaMaps.genreMap,
+                            metaMaps.langMap,
+                            metaMaps.qualityMap,
+                            metaMaps.qualityColorMap
+                        )
+                        if (item != null) {
+                            val unifiedItem = com.moviznow.app.data.util.AutoMetadataEnricher.applyCachedEnrichment(
+                                context = context,
+                                content = item,
+                                updateAccessTimestamp = false
+                            )
+                            parsedItems.add(unifiedItem)
+                        }
+                    }
+                } else {
+                    val itemsArr = root.optJSONArray("items")
+                    if (itemsArr != null) {
+                        for (i in 0 until itemsArr.length()) {
+                            val itemObj = itemsArr.optJSONObject(i) ?: continue
+                            if (!itemObj.has("chunkId") || itemObj.optString("chunkId", "").isBlank()) {
+                                itemObj.put("chunkId", fileChunkId)
+                            }
+                            val item = parseContentItem(
+                                itemObj,
+                                metaMaps.genreMap,
+                                metaMaps.langMap,
+                                metaMaps.qualityMap,
+                                metaMaps.qualityColorMap
+                            )
+                            if (item != null) {
+                                val unifiedItem = com.moviznow.app.data.util.AutoMetadataEnricher.applyCachedEnrichment(
+                                    context = context,
+                                    content = item,
+                                    updateAccessTimestamp = false
+                                )
+                                parsedItems.add(unifiedItem)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        if (parsedItems.isEmpty()) return false
+        applyParsedContentList(parsedItems)
+        return true
     }
 
     private fun parseSingleCollection(c: JSONObject, defaultId: String): CollectionItem? {
@@ -510,13 +637,14 @@ class CatalogRepository(private val context: Context) {
 
     private fun parseAndApplyReviews(rawReviews: String) {
         try {
-            val rArr = JSONArray(rawReviews)
+            val trimmed = rawReviews.trim()
             val rList = mutableListOf<ReviewItem>()
-            for (i in 0 until rArr.length()) {
-                val rObj = rArr.getJSONObject(i)
+
+            fun appendFromJsonObject(rObj: JSONObject, fallbackId: String) {
+                val id = rObj.optString("id", fallbackId).ifBlank { fallbackId }
                 rList.add(
                     ReviewItem(
-                        id = rObj.optString("id", "rev_$i"),
+                        id = id,
                         userId = rObj.optString("userId", ""),
                         userName = rObj.optString("userName", "MovizNow Fan"),
                         userEmail = rObj.optString("userEmail", ""),
@@ -527,7 +655,35 @@ class CatalogRepository(private val context: Context) {
                     )
                 )
             }
-            _reviews.value = rList.distinctBy { it.id }
+
+            if (trimmed.startsWith("[")) {
+                val rArr = JSONArray(trimmed)
+                for (i in 0 until rArr.length()) {
+                    val rObj = rArr.optJSONObject(i) ?: continue
+                    appendFromJsonObject(rObj, "rev_$i")
+                }
+            } else if (trimmed.startsWith("{")) {
+                val root = JSONObject(trimmed)
+                val itemsObj = root.optJSONObject("items")
+                val itemsArr = root.optJSONArray("items") ?: root.optJSONArray("reviews")
+                if (itemsObj != null) {
+                    val keys = itemsObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val rObj = itemsObj.optJSONObject(key) ?: continue
+                        appendFromJsonObject(rObj, key)
+                    }
+                } else if (itemsArr != null) {
+                    for (i in 0 until itemsArr.length()) {
+                        val rObj = itemsArr.optJSONObject(i) ?: continue
+                        appendFromJsonObject(rObj, "rev_$i")
+                    }
+                }
+            }
+
+            _reviews.value = rList
+                .distinctBy { it.id }
+                .sortedByDescending { it.date }
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -565,12 +721,34 @@ class CatalogRepository(private val context: Context) {
                     prefs.getString("last_exported_at_pkt", "") ?: ""
                 }.trim()
                 val currentCatalogVersion = (prefs.getString("last_catalog_version", "") ?: "").trim()
+                val currentMetadataVersion = (prefs.getString("last_metadata_version", "") ?: "").trim()
                 val currentCollectionsVersion = (prefs.getString("last_collections_version", "") ?: "").trim()
                 val currentReviewsVersion = (prefs.getString("last_reviews_version", "") ?: "").trim()
                 val savedVersionEtag = (prefs.getString("last_version_etag", "") ?: "").trim()
 
+                val savedChunkVersions = mutableMapOf<String, String>()
+                try {
+                    val rawMapJson = prefs.getString("last_chunk_versions_json", "{}") ?: "{}"
+                    val mapObj = JSONObject(rawMapJson)
+                    val keys = mapObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = mapObj.optString(k, "").trim()
+                        if (v.isNotEmpty()) savedChunkVersions[k] = v
+                    }
+                } catch (_: Exception) {}
+
+                val hasChunkDiskCache = savedChunkVersions.isNotEmpty() &&
+                    savedChunkVersions.keys.all { cid ->
+                        val f = File(chunksDir, "$cid.json")
+                        f.exists() && f.length() > 0L
+                    } &&
+                    metadataCacheFile.exists() && metadataCacheFile.length() > 0L
+
+                val hasLegacyDiskCache = cacheFile.exists() && cacheFile.length() > 0L
+
                 val hasCompleteLocalCache =
-                    cacheFile.exists() && cacheFile.length() > 0 &&
+                    (hasChunkDiskCache || hasLegacyDiskCache) &&
                         _contentItems.value.isNotEmpty() &&
                         collectionsCacheFile.exists() && collectionsCacheFile.length() > 0 &&
                         reviewsCacheFile.exists() && reviewsCacheFile.length() > 0
@@ -599,7 +777,262 @@ class CatalogRepository(private val context: Context) {
                     )
                 }
 
-                // Compare all version fields when 200 OK returned
+                // Step 2: Chunk-mode incremental sync when `chunks` manifest exists in content_version.json
+                if (remoteVersion != null && remoteVersion.chunkEntries.isNotEmpty()) {
+                    val remoteChunks = remoteVersion.chunkEntries
+                    val existingDiskChunkIds = chunksDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                        ?.map { it.nameWithoutExtension }
+                        ?.toSet()
+                        ?: emptySet()
+
+                    val needMetadata = force ||
+                        !metadataCacheFile.exists() ||
+                        metadataCacheFile.length() == 0L ||
+                        (remoteVersion.metadataVersion.isNotEmpty() && currentMetadataVersion != remoteVersion.metadataVersion)
+
+                    val neededChunks = remoteChunks.values.filter { entry ->
+                        val localFile = File(chunksDir, "${entry.id}.json")
+                        force ||
+                            !localFile.exists() ||
+                            localFile.length() == 0L ||
+                            (entry.updatedAt.isNotEmpty() && savedChunkVersions[entry.id] != entry.updatedAt)
+                    }
+
+                    val removedChunkIds = (savedChunkVersions.keys + existingDiskChunkIds) - remoteChunks.keys
+
+                    val needCollections = force ||
+                        !collectionsCacheFile.exists() ||
+                        collectionsCacheFile.length() == 0L ||
+                        (remoteVersion.collectionsVersion.isNotEmpty() && currentCollectionsVersion != remoteVersion.collectionsVersion)
+
+                    val needReviews = force ||
+                        !reviewsCacheFile.exists() ||
+                        reviewsCacheFile.length() == 0L ||
+                        (remoteVersion.reviewsVersion.isNotEmpty() && currentReviewsVersion != remoteVersion.reviewsVersion)
+
+                    val effectiveSyncedAt = remoteVersion.chunksSyncedAt.ifEmpty {
+                        remoteVersion.exportedAt.ifEmpty { remoteVersion.version }
+                    }
+                    val effectiveSyncedAtPkt = remoteVersion.chunksSyncedAtPkt.ifEmpty {
+                        remoteVersion.exportedAtPkt
+                    }
+
+                    if (!force && !needMetadata && neededChunks.isEmpty() && removedChunkIds.isEmpty() && !needCollections && !needReviews) {
+                        if (remoteVersion.etag.isNotEmpty()) {
+                            prefs.edit().putString("last_version_etag", remoteVersion.etag).apply()
+                        }
+                        recordContentCheckTime()
+                        val pktDisplay = if (effectiveSyncedAtPkt.isNotEmpty()) " ($effectiveSyncedAtPkt)" else ""
+                        return@withLock com.moviznow.app.data.model.CatalogSyncResult(
+                            isSuccess = true,
+                            itemCount = _contentItems.value.size,
+                            message = "Catalog is already up to date$pktDisplay",
+                            isUpToDate = true,
+                            exportedAt = effectiveSyncedAt,
+                            exportedAtPkt = effectiveSyncedAtPkt
+                        )
+                    }
+
+                    val commitSha = RemoteCatalogTransport.resolveLatestCommitShaForUrl(
+                        sharedClient,
+                        remoteTransport.getContentVersionUrl()
+                    )
+
+                    // Download ONLY missing or version-changed JSON files in parallel
+                    val (metaResult, chunkResults, collResult, revResult) = coroutineScope {
+                        val metaJob = if (needMetadata) {
+                            async(Dispatchers.IO) {
+                                RemoteCatalogTransport.fetchCommitPinnedFreshBody(
+                                    sharedClient,
+                                    remoteTransport.buildRawUrlForRepoPath(remoteVersion.metadataPath),
+                                    commitSha
+                                )
+                            }
+                        } else null
+
+                        val chunkJobs = neededChunks.associate { entry ->
+                            entry to async(Dispatchers.IO) {
+                                RemoteCatalogTransport.fetchCommitPinnedFreshBody(
+                                    sharedClient,
+                                    remoteTransport.buildRawUrlForRepoPath(entry.path),
+                                    commitSha
+                                )
+                            }
+                        }
+
+                        val collJob = if (needCollections) {
+                            async(Dispatchers.IO) {
+                                RemoteCatalogTransport.fetchCommitPinnedFreshBody(
+                                    sharedClient,
+                                    remoteTransport.buildRawUrlForRepoPath(remoteVersion.collectionsPath),
+                                    commitSha
+                                )
+                            }
+                        } else null
+
+                        val revJob = if (needReviews) {
+                            async(Dispatchers.IO) {
+                                RemoteCatalogTransport.fetchCommitPinnedFreshBody(
+                                    sharedClient,
+                                    remoteTransport.buildRawUrlForRepoPath(remoteVersion.reviewsPath),
+                                    commitSha
+                                )
+                            }
+                        } else null
+
+                        val awaitedChunks = chunkJobs.mapValues { (_, job) -> job.await() }
+                        Tuple4(
+                            metaJob?.await(),
+                            awaitedChunks,
+                            collJob?.await(),
+                            revJob?.await()
+                        )
+                    }
+
+                    if (!chunksDir.exists()) {
+                        chunksDir.mkdirs()
+                    }
+
+                    var allSucceeded = true
+                    var nextMetadataVer = currentMetadataVersion
+                    var nextCollectionsVer = currentCollectionsVersion
+                    var nextReviewsVer = currentReviewsVersion
+
+                    if (needMetadata) {
+                        val body = metaResult?.getOrNull()
+                        if (!body.isNullOrBlank()) {
+                            try {
+                                val metaObj = JSONObject(body)
+                                writeFileAtomically(metadataCacheFile, body)
+                                nextMetadataVer = remoteVersion.metadataVersion.ifEmpty {
+                                    metaObj.optString("updatedAt", effectiveSyncedAt).trim()
+                                }
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                                allSucceeded = false
+                            }
+                        } else {
+                            allSucceeded = false
+                        }
+                    }
+
+                    for ((entry, res) in chunkResults) {
+                        val body = res.getOrNull()
+                        if (!body.isNullOrBlank()) {
+                            try {
+                                val chunkObj = JSONObject(body)
+                                if (chunkObj.has("items")) {
+                                    writeFileAtomically(File(chunksDir, "${entry.id}.json"), body)
+                                    savedChunkVersions[entry.id] = entry.updatedAt.ifEmpty {
+                                        chunkObj.optString("updatedAt", effectiveSyncedAt).trim()
+                                    }
+                                } else {
+                                    allSucceeded = false
+                                }
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                                allSucceeded = false
+                            }
+                        } else {
+                            allSucceeded = false
+                        }
+                    }
+
+                    for (removedId in removedChunkIds) {
+                        runCatching {
+                            val f = File(chunksDir, "$removedId.json")
+                            if (f.exists()) f.delete()
+                        }
+                        savedChunkVersions.remove(removedId)
+                    }
+
+                    if (needCollections) {
+                        val body = collResult?.getOrNull()
+                        if (!body.isNullOrBlank()) {
+                            try {
+                                writeFileAtomically(collectionsCacheFile, body)
+                                parseAndApplyCollections(body)
+                                nextCollectionsVer = remoteVersion.collectionsVersion.ifEmpty { effectiveSyncedAt }
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                                allSucceeded = false
+                            }
+                        } else {
+                            allSucceeded = false
+                        }
+                    }
+
+                    if (needReviews) {
+                        val body = revResult?.getOrNull()
+                        if (!body.isNullOrBlank()) {
+                            try {
+                                writeFileAtomically(reviewsCacheFile, body)
+                                parseAndApplyReviews(body)
+                                nextReviewsVer = remoteVersion.reviewsVersion.ifEmpty { effectiveSyncedAt }
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                                allSucceeded = false
+                            }
+                        } else {
+                            allSucceeded = false
+                        }
+                    }
+
+                    if (needMetadata || neededChunks.isNotEmpty() || removedChunkIds.isNotEmpty() || force) {
+                        loadAndApplyChunksFromDisk()
+                    }
+
+                    val versionsMapJson = JSONObject()
+                    savedChunkVersions.forEach { (k, v) -> versionsMapJson.put(k, v) }
+
+                    val now = System.currentTimeMillis()
+                    val editor = prefs.edit()
+                        .putLong("last_sync_timestamp", now)
+                        .putLong("last_content_check_timestamp", now)
+                        .putString("last_chunk_versions_json", versionsMapJson.toString())
+                        .putString("last_metadata_version", nextMetadataVer)
+                        .putString("last_collections_version", nextCollectionsVer)
+                        .putString("last_reviews_version", nextReviewsVer)
+                        .putString("last_exported_at_utc", effectiveSyncedAt)
+                        .putString("last_exported_at_pkt", effectiveSyncedAtPkt)
+
+                    if (allSucceeded && !remoteVersion.etag.isNullOrBlank()) {
+                        editor.putString("last_version_etag", remoteVersion.etag)
+                    } else if (!allSucceeded) {
+                        editor.remove("last_version_etag")
+                    }
+                    if (!commitSha.isNullOrBlank()) {
+                        editor.putString("last_commit_sha", commitSha)
+                    }
+                    editor.commit()
+
+                    _lastSyncTime.value = now
+                    _lastContentCheckTime.value = now
+                    _lastExportedAt.value = effectiveSyncedAt
+                    _lastExportedAtPkt.value = effectiveSyncedAtPkt
+                    _isLoaded.value = true
+
+                    if (!allSucceeded && _contentItems.value.isEmpty()) {
+                        return@withLock com.moviznow.app.data.model.CatalogSyncResult(
+                            false,
+                            0,
+                            "Failed to download catalog chunks from cloud server"
+                        )
+                    }
+
+                    val count = _contentItems.value.size
+                    val pktMsg = if (effectiveSyncedAtPkt.isNotEmpty()) " (Updated: $effectiveSyncedAtPkt)" else ""
+                    return@withLock com.moviznow.app.data.model.CatalogSyncResult(
+                        isSuccess = true,
+                        itemCount = count,
+                        message = "Catalog successfully synchronized$pktMsg",
+                        isUpToDate = false,
+                        exportedAt = effectiveSyncedAt,
+                        exportedAtPkt = effectiveSyncedAtPkt
+                    )
+                }
+
+                // Compare all version fields when 200 OK returned (Legacy monolithic fallback)
                 if (!force && remoteVersion != null && hasCompleteLocalCache &&
                     (remoteVersion.exportedAt.isNotEmpty() || remoteVersion.exportedAtPkt.isNotEmpty())
                 ) {
@@ -628,7 +1061,7 @@ class CatalogRepository(private val context: Context) {
                     }
                 }
 
-                // Step 2: Resolve latest commit SHA once, then download Catalog + Collections + Reviews IN PARALLEL (gzip!)
+                // Step 2 (Legacy): Resolve latest commit SHA once, then download Catalog + Collections + Reviews IN PARALLEL (gzip!)
                 val catalogUrl = remoteVersion?.catalogUrl?.ifEmpty { null } ?: remoteTransport.getCatalogUrl()
                 val collectionsUrl = remoteVersion?.collectionsUrl?.ifEmpty { null } ?: remoteTransport.getCollectionsUrl()
                 val reviewsUrl = remoteVersion?.reviewsUrl?.ifEmpty { null } ?: remoteTransport.getReviewsUrl()
@@ -763,6 +1196,8 @@ class CatalogRepository(private val context: Context) {
         }
     }
 
+    private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
     /**
      * Downloads and hot-reloads the catalog from a remote JSON file (GitHub Raw or web URL).
      * Backwards compatible delegate to checkAndSyncCatalog.
@@ -783,6 +1218,12 @@ class CatalogRepository(private val context: Context) {
             if (cacheFile.exists()) {
                 cacheFile.delete()
             }
+            if (metadataCacheFile.exists()) {
+                metadataCacheFile.delete()
+            }
+            if (chunksDir.exists()) {
+                chunksDir.listFiles()?.forEach { it.delete() }
+            }
             if (collectionsCacheFile.exists()) {
                 collectionsCacheFile.delete()
             }
@@ -795,6 +1236,8 @@ class CatalogRepository(private val context: Context) {
                 .remove("last_exported_at_utc")
                 .remove("last_exported_at_pkt")
                 .remove("last_catalog_version")
+                .remove("last_chunk_versions_json")
+                .remove("last_metadata_version")
                 .remove("last_collections_version")
                 .remove("last_reviews_version")
                 .remove("last_version_etag")
