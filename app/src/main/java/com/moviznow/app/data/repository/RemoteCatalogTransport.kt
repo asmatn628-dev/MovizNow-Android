@@ -8,9 +8,12 @@ import com.moviznow.app.data.security.GitHubAuthSecurity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class RemoteCatalogTransport(context: Context) {
@@ -44,14 +47,24 @@ class RemoteCatalogTransport(context: Context) {
         private const val KEY_PRODUCTION_BUILD_DATETIME = "production_build_datetime"
 
         val sharedClient: OkHttpClient by lazy {
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 32
+            }
             OkHttpClient.Builder()
-                .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS)
                 .build()
         }
+
+        private data class CommitShaCacheEntry(val sha: String, val timestampMs: Long)
+        private const val COMMIT_SHA_CACHE_TTL_MS = 3_000L
+        private val commitShaCache = ConcurrentHashMap<String, CommitShaCacheEntry>()
+        private val inFlightCommitShaLookups = ConcurrentHashMap<String, CompletableFuture<String?>>()
 
         private val HOST_SCRUB_REGEX = Regex(
             pattern = """(?i)(https?://\S+|[\w.-]*github[\w.-]*|asmatullah-dev|moviznow-dt|moviznow/moviznow)"""
@@ -152,11 +165,34 @@ class RemoteCatalogTransport(context: Context) {
 
         /**
          * Resolves the exact HEAD commit SHA for a raw.githubusercontent.com URL's branch.
-         * Pinning raw downloads to commitSha guarantees zero Fastly CDN staleness while enabling
-         * ~4.2x smaller gzip downloads (~670KB vs ~2.9MB uncompressed from the Contents API).
+         * Coalesces concurrent lookups and briefly caches for 3s to prevent redundant API round-trips.
          */
-        fun resolveLatestCommitShaForUrl(client: OkHttpClient, rawUrl: String): String? {
+        fun resolveLatestCommitShaForUrl(
+            client: OkHttpClient,
+            rawUrl: String,
+            bypassCache: Boolean = false
+        ): String? {
             val parts = parseRawGitHubParts(rawUrl) ?: return null
+            val cacheKey = "${parts.owner}/${parts.repo}/${parts.branch}"
+            val now = System.currentTimeMillis()
+
+            if (!bypassCache) {
+                commitShaCache[cacheKey]?.let { cached ->
+                    if (now - cached.timestampMs < COMMIT_SHA_CACHE_TTL_MS) {
+                        return cached.sha
+                    }
+                }
+                inFlightCommitShaLookups[cacheKey]?.let { existingFuture ->
+                    return runCatching { existingFuture.get(15, TimeUnit.SECONDS) }.getOrNull()
+                }
+            }
+
+            val newFuture = CompletableFuture<String?>()
+            val raceWinner = if (!bypassCache) inFlightCommitShaLookups.putIfAbsent(cacheKey, newFuture) else null
+            if (raceWinner != null) {
+                return runCatching { raceWinner.get(15, TimeUnit.SECONDS) }.getOrNull()
+            }
+
             val refApiUrl = "https://api.github.com/repos/${parts.owner}/${parts.repo}/git/ref/heads/${parts.branch}?_cb=${System.currentTimeMillis()}"
             return try {
                 val reqBuilder = Request.Builder()
@@ -166,15 +202,26 @@ class RemoteCatalogTransport(context: Context) {
                     .header("Pragma", "no-cache")
                     .header("User-Agent", "MovizNow-Android/${BuildConfig.VERSION_NAME}")
 
-                executeWithAuthFallback(client, reqBuilder, refApiUrl).use { response ->
-                    if (!response.isSuccessful) return null
-                    val body = response.body?.string() ?: return null
-                    val sha = JSONObject(body).optJSONObject("object")?.optString("sha", "")?.trim().orEmpty()
-                    sha.takeIf { it.length >= 7 }
+                val sha = executeWithAuthFallback(client, reqBuilder, refApiUrl).use { response ->
+                    if (!response.isSuccessful) null
+                    else {
+                        val body = response.body?.string()
+                        if (body.isNullOrBlank()) null
+                        else JSONObject(body).optJSONObject("object")?.optString("sha", "")?.trim()
+                            ?.takeIf { it.length >= 7 }
+                    }
                 }
+                if (sha != null) {
+                    commitShaCache[cacheKey] = CommitShaCacheEntry(sha, System.currentTimeMillis())
+                }
+                newFuture.complete(sha)
+                sha
             } catch (e: Exception) {
                 Log.w(TAG, "resolveLatestCommitShaForUrl failed: ${e.message}")
+                newFuture.complete(null)
                 null
+            } finally {
+                inFlightCommitShaLookups.remove(cacheKey, newFuture)
             }
         }
 
@@ -223,10 +270,9 @@ class RemoteCatalogTransport(context: Context) {
             if (parts != null && !commitSha.isNullOrBlank()) {
                 val pinnedRawUrl = "https://raw.githubusercontent.com/${parts.owner}/${parts.repo}/$commitSha/${parts.filePath}"
                 try {
+                    // Immutable commit-pinned URLs can safely leverage Fastly CDN edge cache + gzip
                     val reqBuilder = Request.Builder()
                         .url(pinnedRawUrl)
-                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                        .header("Pragma", "no-cache")
                         .header("User-Agent", "MovizNow-Android/${BuildConfig.VERSION_NAME}")
 
                     executeWithAuthFallback(client, reqBuilder, pinnedRawUrl).use { response ->

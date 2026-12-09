@@ -57,11 +57,11 @@ import com.moviznow.app.data.repository.TmdbUpcomingItem
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
+import com.moviznow.app.ui.components.QualityPill
 import com.moviznow.app.ui.components.buildPosterImageRequest
 import com.moviznow.app.ui.components.details.OttBadge
 import com.moviznow.app.ui.components.details.PosterLightboxModal
 import com.moviznow.app.ui.components.details.TrailerVideoPopupModal
-import com.moviznow.app.ui.components.getQualityPillColors
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.delay
@@ -1597,25 +1597,11 @@ private fun TmdbComingSoonCard(
                     }
 
                     if (!catalogPrintLabel.isNullOrBlank()) {
-                        val (qBg, qText) = remember(catalogPrintLabel, catalogPrintColor) {
-                            getQualityPillColors(catalogPrintLabel, catalogPrintColor)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .wrapContentSize()
-                                .background(qBg, pillShape)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = catalogPrintLabel.trim(),
-                                color = qText,
-                                fontSize = 7.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                style = CompactBubbleTextStyle
-                            )
-                        }
+                        QualityPill(
+                            qualityLabel = catalogPrintLabel,
+                            qualityColorHex = catalogPrintColor,
+                            isSmall = true
+                        )
                     }
                 }
 

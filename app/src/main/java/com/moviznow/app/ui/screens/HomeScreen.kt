@@ -987,19 +987,6 @@ fun HomeScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                        } else if (allContent.isNotEmpty()) {
-                            Surface(
-                                color = Emerald500.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Text(
-                                    text = "${allContent.size} titles",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Emerald500,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1779,7 +1766,7 @@ fun HomeScreen(
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.tvFocusTarget(
-                            label = "Previous Page (${(currentPage - 1).coerceAtLeast(1)}/$totalPages)",
+                            label = "Previous Page (${(currentPage - 1).coerceAtLeast(1)})",
                             category = "PAGE",
                             actionHint = "OK • Prev",
                             shape = RoundedCornerShape(10.dp),
@@ -1794,7 +1781,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Text(
-                        text = "Page $currentPage / $totalPages",
+                        text = "Page $currentPage",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1818,7 +1805,7 @@ fun HomeScreen(
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.tvFocusTarget(
-                            label = "Next Page (${(currentPage + 1).coerceAtMost(totalPages)}/$totalPages)",
+                            label = "Next Page (${currentPage + 1})",
                             category = "PAGE",
                             actionHint = "OK • Next",
                             shape = RoundedCornerShape(10.dp),

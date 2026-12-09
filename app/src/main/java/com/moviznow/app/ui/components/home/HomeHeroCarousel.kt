@@ -48,8 +48,8 @@ import com.moviznow.app.data.util.AutoMetadataEnricher
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.DEFAULT_FALLBACK_POSTER
+import com.moviznow.app.ui.components.QualityPill
 import com.moviznow.app.ui.components.details.OttBadge
-import com.moviznow.app.ui.components.getQualityPillColors
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
@@ -478,23 +478,11 @@ fun HomeHeroCarousel(
                                     }
 
                                     if (qualityBadge.isNotBlank()) {
-                                        val (qBg, qFg) = remember(qualityBadge, item.qualityColor) {
-                                            getQualityPillColors(qualityBadge, item.qualityColor)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .background(qBg, RoundedCornerShape(5.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = qualityBadge,
-                                                color = qFg,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Black,
-                                                letterSpacing = 0.3.sp,
-                                                maxLines = 1
-                                            )
-                                        }
+                                        QualityPill(
+                                            qualityLabel = qualityBadge,
+                                            qualityColorHex = item.qualityColor,
+                                            isSmall = true
+                                        )
                                     }
 
                                     if (metaParts.isNotBlank()) {

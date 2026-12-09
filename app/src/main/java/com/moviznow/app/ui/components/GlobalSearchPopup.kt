@@ -546,22 +546,11 @@ private fun MinimalSearchResultRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    val (qBgColor, qTextColor) = remember(qualityText, item.qualityColor) {
-                        getQualityPillColors(qualityText, item.qualityColor)
-                    }
-                    Surface(
-                        color = qBgColor,
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = qualityText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            color = qTextColor,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
+                    QualityPill(
+                        qualityLabel = qualityText,
+                        qualityColorHex = item.qualityColor,
+                        isSmall = true
+                    )
 
                     Text(
                         text = languagesText,

@@ -149,6 +149,41 @@ fun getQualityPillColors(qualityLabel: String, qualityColorHex: String): Pair<Co
     return bgColor to textColor
 }
 
+@Composable
+fun QualityPill(
+    qualityLabel: String,
+    qualityColorHex: String = "",
+    isSmall: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val cleanLabel = qualityLabel.trim()
+    if (cleanLabel.isEmpty()) return
+    val (qBgColor, qTextColor) = remember(cleanLabel, qualityColorHex) {
+        getQualityPillColors(cleanLabel, qualityColorHex)
+    }
+    Box(
+        modifier = modifier
+            .wrapContentSize()
+            .background(qBgColor, PillShape)
+            .border(0.5.dp, qTextColor.copy(alpha = 0.2f), PillShape)
+            .padding(
+                horizontal = if (isSmall) 6.dp else 7.dp,
+                vertical = if (isSmall) 2.dp else 2.5.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = cleanLabel,
+            color = qTextColor,
+            fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.2.sp,
+            maxLines = 1,
+            style = CompactTextStyle
+        )
+    }
+}
+
 @androidx.compose.runtime.Stable
 data class ResponsiveCardLayout(
     val isLandscape: Boolean,
@@ -591,30 +626,11 @@ fun ContentCard(
                 ) {
                     // 1. Quality Chip Bubble
                     if (!qualityLabel.isNullOrBlank()) {
-                        val (qBgColor, qTextColor) = remember(qualityLabel, content.qualityColor) {
-                            getQualityPillColors(qualityLabel, content.qualityColor)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .wrapContentSize()
-                                .background(qBgColor, pillShape)
-                                .border(0.5.dp, qTextColor.copy(alpha = 0.2f), pillShape)
-                                .padding(
-                                    horizontal = if (isSmall) 6.dp else 7.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = qualityLabel.trim(),
-                                color = qTextColor,
-                                fontSize = if (isSmall) 6.5.sp else 7.5.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.2.sp,
-                                maxLines = 1,
-                                style = compactTextStyle
-                            )
-                        }
+                        QualityPill(
+                            qualityLabel = qualityLabel,
+                            qualityColorHex = content.qualityColor,
+                            isSmall = isSmall
+                        )
                     }
 
                     // 2. OTT Platform Chip Bubble (shown on normal cards to keep small cards clean)

@@ -192,10 +192,19 @@ object HubcloudExtractor {
     }
 
     private val BLOCKED_PIXELDRAIN_IDS = setOf("negn6f")
+    private val BLOCKED_STREAM_HOSTS = listOf(
+        "pixel.rohitkiskk.workers.dev",
+        "rohitkiskk.workers.dev"
+    )
 
     fun isBlockedUrl(url: String): Boolean {
-        val lower = url.trim().lowercase()
+        val lower = cleanHref(url).lowercase()
         if (lower.isEmpty()) return true
+        if (BLOCKED_STREAM_HOSTS.any { lower.contains(it) }) return true
+        val decodedLower = runCatching {
+            java.net.URLDecoder.decode(lower, "UTF-8")
+        }.getOrDefault(lower)
+        if (BLOCKED_STREAM_HOSTS.any { decodedLower.contains(it) }) return true
         return BLOCKED_PIXELDRAIN_IDS.any { blockedId ->
             lower.contains("/$blockedId") || lower.endsWith(blockedId)
         }
@@ -228,6 +237,8 @@ object HubcloudExtractor {
             "bonuscaf.com",
             "snvhost.com",
             "hbplay.pages.dev",
+            "pixel.rohitkiskk.workers.dev",
+            "rohitkiskk.workers.dev",
             "google.com/search"
         )
         return nonStreamablePatterns.any { lower.contains(it) }
@@ -375,6 +386,15 @@ object HubcloudExtractor {
 
         resolveActiveHubcloudDomain(false)
         var targetUrl = normalizeUrl(trimmedRaw)
+        if (isBlockedUrl(trimmedRaw) || isBlockedUrl(targetUrl)) {
+            return@withContext ExtractionResult(
+                originalUrl = rawUrl,
+                directUrl = null,
+                candidates = emptyList(),
+                isSuccess = false,
+                errorMessage = "Excluded stream host"
+            )
+        }
 
         // If already a PixelDrain link
         if (targetUrl.contains("pixeldrain", true) || targetUrl.contains("pixeldra.in", true) || targetUrl.contains("pixel.drain", true)) {
@@ -553,7 +573,7 @@ object HubcloudExtractor {
                     for (i in 0 until candArr.length()) {
                         val c = candArr.optJSONObject(i) ?: continue
                         val rawHref = cleanHref(c.optString("href").ifBlank { c.optString("url") })
-                        if (rawHref.isBlank()) continue
+                        if (rawHref.isBlank() || isBlockedUrl(rawHref)) continue
 
                         var resolvedHref = when {
                             rawHref.contains("pixeldrain", true) || rawHref.contains("pixeldra.in", true) || rawHref.contains("pixel.drain", true) ->
@@ -563,7 +583,7 @@ object HubcloudExtractor {
                             else -> rawHref
                         }
 
-                        if (resolvedHref.isBlank() || !isDirectPlayableUrl(resolvedHref)) continue
+                        if (resolvedHref.isBlank() || isBlockedUrl(resolvedHref) || !isDirectPlayableUrl(resolvedHref)) continue
                         val label = c.optString("text").trim().ifBlank { "Server ${parsedCandidates.size + 1}" }
                         if (parsedCandidates.none { it.url == resolvedHref }) {
                             parsedCandidates.add(CandidateLink(label, resolvedHref))
@@ -572,7 +592,7 @@ object HubcloudExtractor {
                 }
 
                 val rawTopUrl = cleanHref(obj.optString("url"))
-                val normalizedTop = when {
+                val normalizedTop = if (rawTopUrl.isBlank() || isBlockedUrl(rawTopUrl)) "" else when {
                     rawTopUrl.contains("pixeldrain", true) || rawTopUrl.contains("pixeldra.in", true) || rawTopUrl.contains("pixel.drain", true) ->
                         normalizePixeldrain(rawTopUrl)
                     rawTopUrl.contains("gpdl.hubcloud", true) ->
@@ -580,6 +600,7 @@ object HubcloudExtractor {
                     else -> rawTopUrl
                 }
                 if (normalizedTop.isNotBlank() &&
+                    !isBlockedUrl(normalizedTop) &&
                     isDirectPlayableUrl(normalizedTop) &&
                     parsedCandidates.none { it.url == normalizedTop }
                 ) {
@@ -623,6 +644,7 @@ object HubcloudExtractor {
     private fun isGatewayCandidateBlocked(resolvedUrl: String, rawHref: String): Boolean {
         val h = rawHref.trim().lowercase()
         if (h.isEmpty() || h == "#" || h.startsWith("javascript:")) return true
+        if (isBlockedUrl(resolvedUrl) || isBlockedUrl(rawHref)) return true
         val l = resolvedUrl.lowercase()
         if (l.contains("winexch") || l.contains("bonuscaf") || l.contains("a-ads") ||
             l.contains("tinyurl") || l.contains("snvhost") || l.contains("hubcloud.fans") ||
