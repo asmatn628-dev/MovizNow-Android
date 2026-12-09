@@ -1434,7 +1434,7 @@ fun LoginScreen(
                         }
                     }
 
-                    val onMessageAdminClick = {
+                    val onMessageAdminClick: () -> Unit = {
                         var supportPhone = appSettings?.supportNumber ?: "3416286423"
                         if (supportPhone.startsWith("92")) supportPhone = supportPhone.substring(2)
                         if (supportPhone.startsWith("0")) supportPhone = supportPhone.substring(1)

@@ -742,7 +742,9 @@ class MainActivity : AppCompatActivity() {
                                 context = this@MainActivity,
                                 rawUrl = destination.url,
                                 onInAppMovizNowRoute = { resolvedDest ->
-                                    executeDeepLink(resolvedDest)
+                                    coroutineScope.launch {
+                                        executeDeepLink(resolvedDest)
+                                    }
                                 }
                             )
                         }

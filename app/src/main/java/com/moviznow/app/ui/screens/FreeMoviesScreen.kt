@@ -51,7 +51,7 @@ fun FreeMoviesScreen(
     val appName = settings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
     val whatsappGreen = Color(0xFF25D366)
 
-    val handleWhatsappOrderClick = {
+    val handleWhatsappOrderClick: () -> Unit = {
         var rawPhone = settings?.supportNumber ?: "03416286423"
         if (rawPhone.startsWith("0")) {
             rawPhone = "92" + rawPhone.substring(1)

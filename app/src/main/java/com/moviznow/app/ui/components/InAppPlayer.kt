@@ -3148,7 +3148,7 @@ private fun InAppPlayerContent(
                                 modifier = Modifier
                                     .weight(0.9f)
                                     .height(36.dp)
-                                    .tvFocusTarget(focusShape = RoundedCornerShape(10.dp))
+                                    .tvFocusTarget(shape = RoundedCornerShape(10.dp))
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -3179,7 +3179,7 @@ private fun InAppPlayerContent(
                                 modifier = Modifier
                                     .weight(1.2f)
                                     .height(36.dp)
-                                    .tvFocusTarget(focusShape = RoundedCornerShape(10.dp))
+                                    .tvFocusTarget(shape = RoundedCornerShape(10.dp))
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,

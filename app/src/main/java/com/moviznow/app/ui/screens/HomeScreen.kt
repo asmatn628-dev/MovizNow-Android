@@ -883,6 +883,12 @@ fun HomeScreen(
     }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val featuredHeroItems = remember(trendingItems, newlyAddedItems, permittedContentList) {
+        (trendingItems + newlyAddedItems + permittedContentList)
+            .distinctBy { it.id }
+            .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+            .take(5)
+    }
 
     Column(
         modifier = modifier
@@ -1379,12 +1385,6 @@ fun HomeScreen(
         // 8. Editorial Content Sections (Only shown on Page 1 when not actively filtering)
         if (!hasActiveFilters && currentPage == 1) {
             // 0. Featured Hero Carousel (Top 5 Trending / Newly Added highlights)
-            val featuredHeroItems = remember(trendingItems, newlyAddedItems, permittedContentList) {
-                (trendingItems + newlyAddedItems + permittedContentList)
-                    .distinctBy { it.id }
-                    .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
-                    .take(5)
-            }
             if (featuredHeroItems.isNotEmpty()) {
                 item(key = "home_hero_carousel", contentType = "hero_carousel") {
                     HomeHeroCarousel(

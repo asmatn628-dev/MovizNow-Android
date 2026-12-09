@@ -46,7 +46,7 @@ fun ContactScreen(
     val whatsappGreen = Color(0xFF25D366)
     val whatsappChannelPurple = Color(0xFF9333EA)
 
-    val handleWhatsappSupportClick = {
+    val handleWhatsappSupportClick: () -> Unit = {
         var rawPhone = settings?.supportNumber ?: "03416286423"
         if (rawPhone.startsWith("0")) {
             rawPhone = "92" + rawPhone.substring(1)
@@ -58,7 +58,7 @@ fun ContactScreen(
         com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, cleanPhone, msg)
     }
 
-    val handleWhatsappChannelClick = {
+    val handleWhatsappChannelClick: () -> Unit = {
         val channelUrl = settings?.whatsappChannelLink?.ifBlank {
             "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n"
         } ?: "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n"

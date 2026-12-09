@@ -61,7 +61,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.FirestoreRepository
-import com.moviznow.app.data.util.LanguageManager
+import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.ui.theme.Emerald500
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
