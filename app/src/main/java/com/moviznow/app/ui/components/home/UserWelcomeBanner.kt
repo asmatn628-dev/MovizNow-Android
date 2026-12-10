@@ -387,7 +387,11 @@ fun UserWelcomeBanner(
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
                         .tvFocusTarget(
-                            label = if (effectiveStatus == "expired") "Renew VIP" else "Get VIP",
+                            label = when (effectiveStatus) {
+                                "expired" -> "Renew VIP"
+                                "pending" -> "Activate VIP"
+                                else -> "Go VIP"
+                            },
                             category = "BUTTON",
                             actionHint = "OK • Plans",
                             shape = RoundedCornerShape(6.dp),
@@ -408,11 +412,15 @@ fun UserWelcomeBanner(
                             modifier = Modifier.size(9.5.dp)
                         )
                         Text(
-                            text = if (effectiveStatus == "expired") "RENEW VIP" else if (effectiveStatus == "pending") "ACTIVATE" else "GO VIP",
+                            text = when (effectiveStatus) {
+                                "expired" -> "Renew VIP"
+                                "pending" -> "Activate VIP"
+                                else -> "Go VIP"
+                            },
                             color = Color.Black,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 0.3.sp,
+                            letterSpacing = 0.15.sp,
                             style = CompactBannerTextStyle
                         )
                     }

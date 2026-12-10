@@ -9,9 +9,11 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +25,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +49,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,27 +62,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.window.DialogProperties
-import com.moviznow.app.ui.components.AnimatedModalDialog
-import com.moviznow.app.ui.components.ModalAnimationStyle
-import com.moviznow.app.ui.components.optimizeImageUrlForHd
-import com.moviznow.app.ui.components.remoteStepScroll
-import com.moviznow.app.ui.components.tvFocusTarget
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
@@ -86,6 +85,13 @@ import coil.size.Precision
 import coil.size.Scale
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.repository.TmdbRepository
+import com.moviznow.app.ui.components.AnimatedModalDialog
+import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
+import com.moviznow.app.ui.components.remoteStepScroll
+import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
+import com.moviznow.app.ui.theme.CrispNumericTextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,6 +114,7 @@ fun SharePreviewModal(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     var activePosterUrl by remember(posterUrl, content.posterUrl) {
         mutableStateOf(posterUrl ?: content.posterUrl.ifBlank { null })
@@ -123,6 +130,31 @@ fun SharePreviewModal(
     val isCyan = themeColor == "cyan"
     val accentColor = if (isCyan) Color(0xFF06B6D4) else Color(0xFFF59E0B)
     val accentSecondary = if (isCyan) Color(0xFF2563EB) else Color(0xFFEA580C)
+    val accentTextColor = if (isCyan) {
+        if (isDark) Color(0xFF22D3EE) else Color(0xFF0E7490)
+    } else {
+        if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    }
+    val successColor = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+
+    // Light & Dark surface tokens matching SharePreviewModal.tsx
+    val modalBg = if (isDark) Color(0xFF09090B) else Color.White
+    val modalBorder = if (isDark) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val dividerColor = if (isDark) Color(0xFF27272A).copy(alpha = 0.85f) else Color(0xFFF4F4F5)
+    val headerTintAlpha = if (isDark) 0.16f else 0.10f
+    val titleColor = if (isDark) Color.White else Color(0xFF09090B)
+    val mutedColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val subtleColor = if (isDark) Color(0xFFD4D4D8) else Color(0xFF3F3F46)
+    val bodyTextColor = if (isDark) Color(0xFFE4E4E7) else Color(0xFF18181B)
+    val closeBtnBg = if (isDark) Color(0xFF27272A) else Color(0xFFF4F4F5)
+    val closeBtnBorder = if (isDark) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+    val badgeBg = if (isDark) Color(0xFF27272A) else Color(0xFFF4F4F5)
+    val previewBoxBg = if (isDark) Color(0xFF18181B) else Color(0xFFFAFAFA)
+    val previewBoxBorder = if (isDark) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val footerBg = if (isDark) Color(0xFF121215) else Color(0xFFFAFAFA)
+    val secondaryBtnBg = if (isDark) Color(0xFF27272A) else Color.White
+    val secondaryBtnBorder = if (isDark) Color(0xFF3F3F46) else Color(0xFFD4D4D8)
+    val secondaryBtnText = if (isDark) Color.White else Color(0xFF18181B)
 
     val cleanShareText = remember(content, shareText) {
         if (shareText.isNotBlank()) {
@@ -170,7 +202,7 @@ fun SharePreviewModal(
                 res.posters.forEach { if (it.isNotBlank()) set.add(it) }
                 res.backdrops.take(4).forEach { if (it.isNotBlank()) set.add(it) }
                 tmdbPosters = set.toList()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Ignore failure
             } finally {
                 galleryLoading = false
@@ -190,7 +222,7 @@ fun SharePreviewModal(
                 copied = false
                 statusNotice = null
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Toast.makeText(context, "Failed to copy", Toast.LENGTH_SHORT).show()
         }
     }
@@ -205,7 +237,7 @@ fun SharePreviewModal(
                 putExtra(Intent.EXTRA_TEXT, cleanShareText)
             }
             context.startActivity(Intent.createChooser(intent, "Share with"))
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             handleCopy()
         } finally {
             isSharingText = false
@@ -229,7 +261,7 @@ fun SharePreviewModal(
                 }
             }
             FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -258,13 +290,12 @@ fun SharePreviewModal(
                     }
                     context.startActivity(Intent.createChooser(intent, "Share with"))
                 } else {
-                    // Fallback: share text and notify
                     handleCopy()
                     statusNotice = "Text copied to clipboard!"
                     delay(3000)
                     statusNotice = null
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 handleCopy()
             } finally {
                 isSharingBoth = false
@@ -293,7 +324,7 @@ fun SharePreviewModal(
         visible = visible,
         onDismissRequest = onDismiss,
         style = ModalAnimationStyle.CONTAINER,
-        backdropColor = Color.Black.copy(alpha = 0.82f),
+        backdropColor = Color.Black.copy(alpha = if (isDark) 0.82f else 0.65f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
         val primaryShareRequester = remember { FocusRequester() }
@@ -301,15 +332,15 @@ fun SharePreviewModal(
             delay(80)
             try { primaryShareRequester.requestFocus() } catch (_: Exception) {}
         }
-        val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+        val configuration = LocalConfiguration.current
         val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
             configuration.screenWidthDp > configuration.screenHeightDp
         val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
-        val previewBoxHeight = if (isLandscape) (screenHeightDp * 0.36f).coerceIn(112f, 185f).dp else 200.dp
-        val previewPosterWidth = if (isLandscape) (screenHeightDp * 0.22f).coerceIn(72f, 114f).dp else 118.dp
+        val previewBoxHeight = if (isLandscape) (screenHeightDp * 0.36f).coerceIn(112f, 185f).dp else 204.dp
+        val previewPosterWidth = if (isLandscape) (screenHeightDp * 0.22f).coerceIn(72f, 114f).dp else 120.dp
         val galleryMaxHeight = if (isLandscape) (screenHeightDp * 0.42f).coerceIn(130f, 220f).dp else 280.dp
 
-        val footerBtnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 48.dp
+        val footerBtnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 46.dp
         val bodyScrollState = rememberScrollState()
 
         Box(
@@ -321,9 +352,9 @@ fun SharePreviewModal(
         ) {
             Surface(
                 shape = RoundedCornerShape(if (isLandscape) 20.dp else 26.dp),
-                color = Color(0xFF09090B), // zinc-950
-                border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFF27272A)),
-                shadowElevation = 18.dp,
+                color = modalBg,
+                border = BorderStroke(0.8.dp, modalBorder),
+                shadowElevation = if (isDark) 18.dp else 22.dp,
                 tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -332,9 +363,7 @@ fun SharePreviewModal(
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(0.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     // Header with gradient accent
                     Box(
@@ -343,14 +372,10 @@ fun SharePreviewModal(
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        accentColor.copy(alpha = 0.16f),
+                                        accentColor.copy(alpha = headerTintAlpha),
                                         Color.Transparent
                                     )
                                 )
-                            )
-                            .border(
-                                width = 0.dp,
-                                color = Color.Transparent
                             )
                             .padding(horizontal = 18.dp, vertical = 14.dp)
                     ) {
@@ -389,12 +414,13 @@ fun SharePreviewModal(
                                         text = title.ifBlank { "Share Content" },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
-                                        color = Color.White
+                                        color = titleColor,
+                                        style = CrispCompactTextStyle
                                     )
                                     Text(
                                         text = contentTitle.ifBlank { content.title.ifBlank { "Share details and poster" } },
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFFA1A1AA),
+                                        fontSize = 12.sp,
+                                        color = mutedColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -413,14 +439,15 @@ fun SharePreviewModal(
                                         scaleOnFocus = 1.08f
                                     )
                                     .clip(CircleShape)
-                                    .background(Color(0xFF27272A))
+                                    .background(closeBtnBg)
+                                    .border(0.6.dp, closeBtnBorder, CircleShape)
                                     .clickable(onClick = animateAndDismiss),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Close",
-                                    tint = Color(0xFFA1A1AA),
+                                    tint = mutedColor,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -432,7 +459,7 @@ fun SharePreviewModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color(0xFF27272A).copy(alpha = 0.8f))
+                            .background(dividerColor)
                     )
 
                     // Scrollable Modal Body
@@ -477,7 +504,7 @@ fun SharePreviewModal(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                             contentDescription = "Back",
-                                            tint = Color(0xFFD4D4D8),
+                                            tint = subtleColor,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -485,7 +512,8 @@ fun SharePreviewModal(
                                             text = "Back to Preview",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFD4D4D8)
+                                            color = subtleColor,
+                                            style = CrispCompactTextStyle
                                         )
                                     }
 
@@ -497,8 +525,9 @@ fun SharePreviewModal(
                                             text = "POSTER GALLERY",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFA1A1AA),
-                                            letterSpacing = 0.5.sp
+                                            color = mutedColor,
+                                            letterSpacing = 0.5.sp,
+                                            style = CrispCompactTextStyle
                                         )
 
                                         IconButton(
@@ -517,7 +546,7 @@ fun SharePreviewModal(
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
                                                 contentDescription = "Refresh",
-                                                tint = Color(0xFFA1A1AA),
+                                                tint = mutedColor,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -536,13 +565,13 @@ fun SharePreviewModal(
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             CircularProgressIndicator(
-                                                color = accentColor,
+                                                color = accentTextColor,
                                                 modifier = Modifier.size(32.dp)
                                             )
                                             Text(
-                                                text = "Loading Gallery...",
+                                                text = "Loading posters...",
                                                 fontSize = 12.sp,
-                                                color = Color(0xFFA1A1AA)
+                                                color = mutedColor
                                             )
                                         }
                                     }
@@ -571,9 +600,10 @@ fun SharePreviewModal(
                                                         scaleOnFocus = 1.04f
                                                     )
                                                     .clip(RoundedCornerShape(12.dp))
+                                                    .background(previewBoxBg)
                                                     .border(
-                                                        width = if (isSelected) 1.5.dp else 0.6.dp,
-                                                        color = if (isSelected) accentColor else Color(0xFF27272A),
+                                                        width = if (isSelected) 2.dp else 0.7.dp,
+                                                        color = if (isSelected) accentColor else modalBorder,
                                                         shape = RoundedCornerShape(12.dp)
                                                     )
                                                     .clickable { handleSelectPoster(imgUrl) }
@@ -612,8 +642,8 @@ fun SharePreviewModal(
                                                         Icon(
                                                             imageVector = Icons.Default.Check,
                                                             contentDescription = "Selected",
-                                                            tint = Color.Black,
-                                                            modifier = Modifier.size(14.dp)
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(13.dp)
                                                         )
                                                     }
                                                 }
@@ -630,7 +660,7 @@ fun SharePreviewModal(
                                         Text(
                                             text = "No posters found in gallery.",
                                             fontSize = 12.sp,
-                                            color = Color(0xFFA1A1AA)
+                                            color = mutedColor
                                         )
                                     }
                                 }
@@ -652,18 +682,20 @@ fun SharePreviewModal(
                                         text = "MESSAGE PREVIEW",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFA1A1AA),
-                                        letterSpacing = 0.5.sp
+                                        color = mutedColor,
+                                        letterSpacing = 0.5.sp,
+                                        style = CrispCompactTextStyle
                                     )
                                     Surface(
-                                        color = Color(0xFF27272A),
+                                        color = badgeBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
                                         Text(
                                             text = "${cleanShareText.length} chars",
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFFA1A1AA),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = mutedColor,
+                                            style = CrispNumericTextStyle,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -681,12 +713,12 @@ fun SharePreviewModal(
                                         )
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
-                                            if (copied) Color(0xFF10B981).copy(alpha = 0.15f)
-                                            else accentColor.copy(alpha = 0.12f)
+                                            if (copied) Color(0xFF10B981).copy(alpha = if (isDark) 0.16f else 0.12f)
+                                            else accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
                                         )
                                         .border(
-                                            width = 1.dp,
-                                            color = if (copied) Color(0xFF10B981).copy(alpha = 0.4f) else accentColor.copy(alpha = 0.35f),
+                                            width = 0.8.dp,
+                                            color = if (copied) successColor.copy(alpha = 0.45f) else accentTextColor.copy(alpha = 0.35f),
                                             shape = RoundedCornerShape(10.dp)
                                         )
                                         .clickable { handleCopy() }
@@ -700,14 +732,15 @@ fun SharePreviewModal(
                                         Icon(
                                             imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                                             contentDescription = null,
-                                            tint = if (copied) Color(0xFF10B981) else accentColor,
+                                            tint = if (copied) successColor else accentTextColor,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
                                             text = if (copied) "Copied!" else "Copy Text",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (copied) Color(0xFF10B981) else accentColor
+                                            color = if (copied) successColor else accentTextColor,
+                                            style = CrispCompactTextStyle
                                         )
                                     }
                                 }
@@ -726,8 +759,8 @@ fun SharePreviewModal(
                                         .width(previewPosterWidth)
                                         .aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFF18181B))
-                                        .border(0.6.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
+                                        .background(previewBoxBg)
+                                        .border(0.7.dp, previewBoxBorder, RoundedCornerShape(16.dp))
                                 ) {
                                     if (!activePosterUrl.isNullOrBlank()) {
                                         val previewPosterRequest = remember(activePosterUrl) {
@@ -758,7 +791,7 @@ fun SharePreviewModal(
                                         ) {
                                             Text(
                                                 text = "No Poster",
-                                                color = Color(0xFFA1A1AA),
+                                                color = mutedColor,
                                                 fontSize = 11.sp
                                             )
                                         }
@@ -778,32 +811,34 @@ fun SharePreviewModal(
                                                 scaleOnFocus = 1.05f
                                             )
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.Black.copy(alpha = 0.82f))
+                                            .background(Color.Black.copy(alpha = 0.84f))
                                             .border(
-                                                width = 1.dp,
-                                                color = accentColor.copy(alpha = 0.5f),
+                                                width = 0.8.dp,
+                                                color = accentColor.copy(alpha = 0.55f),
                                                 shape = RoundedCornerShape(10.dp)
                                             )
                                             .clickable { handleOpenGallery() }
-                                            .padding(vertical = 5.dp, horizontal = 4.dp),
+                                            .padding(vertical = 5.5.dp, horizontal = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
+                                            val posterOverlayFg = if (isCyan) Color(0xFF67E8F9) else Color(0xFFFDE68A)
                                             Icon(
                                                 imageVector = Icons.Default.AddPhotoAlternate,
                                                 contentDescription = null,
-                                                tint = accentColor,
+                                                tint = posterOverlayFg,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = "Change Poster",
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = accentColor,
-                                                maxLines = 1
+                                                color = posterOverlayFg,
+                                                maxLines = 1,
+                                                style = CrispCompactTextStyle
                                             )
                                         }
                                     }
@@ -815,8 +850,8 @@ fun SharePreviewModal(
                                         .weight(1f)
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFF18181B))
-                                        .border(0.6.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
+                                        .background(previewBoxBg)
+                                        .border(0.7.dp, previewBoxBorder, RoundedCornerShape(16.dp))
                                         .clickable { handleCopy() }
                                         .padding(12.dp)
                                 ) {
@@ -830,8 +865,8 @@ fun SharePreviewModal(
                                         Text(
                                             text = cleanShareText,
                                             fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            color = Color(0xFFE4E4E7)
+                                            lineHeight = 17.5.sp,
+                                            color = bodyTextColor
                                         )
                                     }
                                 }
@@ -846,10 +881,10 @@ fun SharePreviewModal(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFF10B981).copy(alpha = 0.14f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    Color(0xFF10B981).copy(alpha = 0.35f)
+                                color = Color(0xFF10B981).copy(alpha = if (isDark) 0.14f else 0.10f),
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    successColor.copy(alpha = 0.35f)
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -861,7 +896,7 @@ fun SharePreviewModal(
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = Color(0xFF10B981),
+                                        tint = successColor,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -869,7 +904,8 @@ fun SharePreviewModal(
                                         text = statusNotice.orEmpty(),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF10B981)
+                                        color = successColor,
+                                        style = CrispCompactTextStyle
                                     )
                                 }
                             }
@@ -881,14 +917,14 @@ fun SharePreviewModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color(0xFF27272A).copy(alpha = 0.8f))
+                            .background(dividerColor)
                     )
 
-                    // Footer with 2 Action Buttons Side-by-Side in Grid
+                    // Footer with 2 Action Buttons Side-by-Side
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF121215))
+                            .background(footerBg)
                             .padding(if (isLandscape) 10.dp else 14.dp)
                     ) {
                         Row(
@@ -908,8 +944,8 @@ fun SharePreviewModal(
                                         scaleOnFocus = 1.03f
                                     )
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF27272A))
-                                    .border(0.6.dp, Color(0xFF3F3F46), RoundedCornerShape(14.dp))
+                                    .background(secondaryBtnBg)
+                                    .border(0.8.dp, secondaryBtnBorder, RoundedCornerShape(14.dp))
                                     .clickable(enabled = !isSharingText && !isSharingBoth) {
                                         handleShareText()
                                     },
@@ -921,7 +957,7 @@ fun SharePreviewModal(
                                 ) {
                                     if (isSharingText) {
                                         CircularProgressIndicator(
-                                            color = Color.White,
+                                            color = secondaryBtnText,
                                             modifier = Modifier.size(16.dp),
                                             strokeWidth = 2.dp
                                         )
@@ -929,7 +965,7 @@ fun SharePreviewModal(
                                         Icon(
                                             imageVector = Icons.Default.Share,
                                             contentDescription = null,
-                                            tint = accentColor,
+                                            tint = accentTextColor,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -937,7 +973,9 @@ fun SharePreviewModal(
                                         text = "Share Text",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
-                                        color = Color.White
+                                        color = secondaryBtnText,
+                                        maxLines = 1,
+                                        style = CrispCompactTextStyle
                                     )
                                 }
                             }
@@ -980,7 +1018,9 @@ fun SharePreviewModal(
                                             text = "Preparing...",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
-                                            color = Color.White
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            style = CrispCompactTextStyle
                                         )
                                     } else {
                                         Icon(
@@ -993,7 +1033,9 @@ fun SharePreviewModal(
                                             text = "Share Both",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
-                                            color = Color.White
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            style = CrispCompactTextStyle
                                         )
                                     }
                                 }

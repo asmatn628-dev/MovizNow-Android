@@ -35,11 +35,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.model.ContentItem
@@ -130,11 +132,25 @@ fun TelegramDownloadModal(
         }
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val modalBg = if (isDark) Color(0xFF18181B) else Color.White
+    val modalBorder = if (isDark) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val headerBg = if (isDark) Color(0xFF09090B) else Color(0xFFFAFAFA)
+    val cardBg = if (isDark) Color(0xFF27272A).copy(alpha = 0.55f) else Color(0xFFF4F4F5)
+    val cardBgSubtle = if (isDark) Color(0xFF27272A).copy(alpha = 0.4f) else Color(0xFFFAFAFA)
+    val cardBorder = if (isDark) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+    val titleColor = if (isDark) Color.White else Color(0xFF09090B)
+    val mutedColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val subtleColor = if (isDark) Color(0xFFD4D4D8) else Color(0xFF3F3F46)
+    val dividerColor = if (isDark) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val telegramAccent = if (isDark) Color(0xFF24A1DE) else Color(0xFF0284C7)
+    val sizeAccent = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+
     AnimatedModalDialog(
         visible = isOpen && contentItem != null,
         onDismissRequest = onClose,
         style = ModalAnimationStyle.CONTAINER,
-        backdropColor = Color.Black.copy(alpha = 0.75f),
+        backdropColor = Color.Black.copy(alpha = if (isDark) 0.75f else 0.65f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
         val closeBtnRequester = remember { FocusRequester() }
@@ -173,8 +189,8 @@ fun TelegramDownloadModal(
         ) {
             Surface(
                 shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
-                color = Color(0xFF18181B),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                color = modalBg,
+                border = androidx.compose.foundation.BorderStroke(1.dp, modalBorder),
                 shadowElevation = 24.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -209,14 +225,14 @@ fun TelegramDownloadModal(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color(0xFF24A1DE).copy(alpha = 0.15f),
+                                    color = telegramAccent.copy(alpha = 0.14f),
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.Send,
                                             contentDescription = null,
-                                            tint = Color(0xFF24A1DE),
+                                            tint = telegramAccent,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -227,12 +243,13 @@ fun TelegramDownloadModal(
                                         text = t("Download via Telegram"),
                                         fontWeight = FontWeight.Black,
                                         fontSize = 16.sp,
-                                        color = Color.White
+                                        color = titleColor,
+                                        style = CrispCompactTextStyle
                                     )
                                     Text(
                                         text = activeContent.title,
                                         fontSize = 12.sp,
-                                        color = Color(0xFFA1A1AA),
+                                        color = mutedColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -249,7 +266,7 @@ fun TelegramDownloadModal(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Close",
-                                    tint = Color(0xFFA1A1AA),
+                                    tint = mutedColor,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -259,8 +276,8 @@ fun TelegramDownloadModal(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF27272A).copy(alpha = 0.55f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3F3F46)),
+                            color = cardBg,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -276,7 +293,7 @@ fun TelegramDownloadModal(
                                     } else {
                                         linkLabel
                                     },
-                                    color = Color.White,
+                                    color = titleColor,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -287,7 +304,7 @@ fun TelegramDownloadModal(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = sizeLabel,
-                                        color = Color(0xFF10B981),
+                                        color = sizeAccent,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -299,7 +316,7 @@ fun TelegramDownloadModal(
 
                         Text(
                             text = t("Are you sure you want to download this file via Telegram?"),
-                            color = Color(0xFFD4D4D8),
+                            color = subtleColor,
                             fontSize = 13.sp,
                             lineHeight = 18.sp
                         )
@@ -314,8 +331,8 @@ fun TelegramDownloadModal(
                                 onClick = animateAndDismiss,
                                 enabled = !isResolvingSingle,
                                 shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3F3F46)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD4D4D8)),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = subtleColor),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
@@ -337,7 +354,7 @@ fun TelegramDownloadModal(
                                 },
                                 enabled = !isResolvingSingle,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
+                                colors = ButtonDefaults.buttonColors(containerColor = telegramAccent),
                                 modifier = Modifier
                                     .weight(1.35f)
                                     .height(44.dp)
@@ -382,7 +399,7 @@ fun TelegramDownloadModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF09090B))
+                                .background(headerBg)
                                 .padding(horizontal = if (isLandscape) 16.dp else 18.dp, vertical = if (isLandscape) 10.dp else 14.dp)
                         ) {
                             Row(
@@ -391,14 +408,14 @@ fun TelegramDownloadModal(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color(0xFF24A1DE).copy(alpha = 0.15f),
+                                    color = telegramAccent.copy(alpha = 0.14f),
                                     modifier = Modifier.size(if (isLandscape) 34.dp else 38.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.Download,
                                             contentDescription = null,
-                                            tint = Color(0xFF24A1DE),
+                                            tint = telegramAccent,
                                             modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp)
                                         )
                                     }
@@ -409,12 +426,13 @@ fun TelegramDownloadModal(
                                         text = t("Telegram Download"),
                                         fontWeight = FontWeight.Black,
                                         fontSize = if (isLandscape) 15.sp else 16.sp,
-                                        color = Color.White
+                                        color = titleColor,
+                                        style = CrispCompactTextStyle
                                     )
                                     Text(
                                         text = activeContent.title,
                                         fontSize = 12.sp,
-                                        color = Color(0xFFA1A1AA),
+                                        color = mutedColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -437,13 +455,13 @@ fun TelegramDownloadModal(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Close",
-                                    tint = Color(0xFFA1A1AA),
+                                    tint = mutedColor,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        HorizontalDivider(color = Color(0xFF27272A), thickness = 0.5.dp)
+                        HorizontalDivider(color = dividerColor, thickness = 0.5.dp)
 
                         // Links Content
                         LazyColumn(
@@ -464,7 +482,7 @@ fun TelegramDownloadModal(
                                         text = t("Movie Links"),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = Color(0xFFA1A1AA),
+                                        color = mutedColor,
                                         letterSpacing = 1.sp
                                     )
                                 }
@@ -477,6 +495,7 @@ fun TelegramDownloadModal(
                                         sizeStr = if (link.size.isNotEmpty()) "${link.size} ${link.unit}" else "",
                                         isResolving = resolvingLinkId == id,
                                         isLandscape = isLandscape,
+                                        isDark = isDark,
                                         buttonHeight = actionBtnHeight,
                                         buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
                                         onDownloadClick = { handleResolveAndDownload(id, link, closeOnSuccess = true) },
@@ -510,7 +529,7 @@ fun TelegramDownloadModal(
                                                 text = "${t("Season")} ${season.seasonNumber}: ${season.title}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Black,
-                                                color = Color.White
+                                                color = titleColor
                                             )
                                         }
 
@@ -525,6 +544,7 @@ fun TelegramDownloadModal(
                                                     sizeStr = if (packLink.size.isNotEmpty()) "${packLink.size} ${packLink.unit}" else "",
                                                     isResolving = resolvingLinkId == id,
                                                     isLandscape = isLandscape,
+                                                    isDark = isDark,
                                                     buttonHeight = actionBtnHeight,
                                                     buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
                                                     onDownloadClick = { handleResolveAndDownload(id, packLink, closeOnSuccess = true) },
@@ -536,8 +556,8 @@ fun TelegramDownloadModal(
                                         itemsIndexed(season.episodes) { eIdx, episode ->
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = Color(0xFF27272A).copy(alpha = 0.4f),
-                                                border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF3F3F46)),
+                                                color = cardBgSubtle,
+                                                border = androidx.compose.foundation.BorderStroke(0.5.dp, cardBorder),
                                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                             ) {
                                                 Column(modifier = Modifier.padding(if (isLandscape) 10.dp else 12.dp)) {
@@ -545,7 +565,7 @@ fun TelegramDownloadModal(
                                                         text = "Ep ${episode.episodeNumber} - ${episode.title}",
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = Color.White
+                                                        color = titleColor
                                                     )
                                                     Spacer(modifier = Modifier.height(6.dp))
                                                     val epLinks = episode.links.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
@@ -559,6 +579,7 @@ fun TelegramDownloadModal(
                                                                 sizeStr = if (l.size.isNotEmpty()) "${l.size} ${l.unit}" else "",
                                                                 isResolving = resolvingLinkId == id,
                                                                 isLandscape = isLandscape,
+                                                                isDark = isDark,
                                                                 buttonHeight = actionBtnHeight,
                                                                 buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
                                                                 onDownloadClick = { handleResolveAndDownload(id, l, closeOnSuccess = true) },
@@ -589,15 +610,22 @@ private fun TelegramLinkCard(
     sizeStr: String,
     isResolving: Boolean,
     isLandscape: Boolean,
+    isDark: Boolean,
     buttonHeight: Dp,
     buttonModifier: Modifier = Modifier,
     onDownloadClick: () -> Unit,
     buttonText: String
 ) {
+    val cardBg = if (isDark) Color(0xFF27272A).copy(alpha = 0.6f) else Color(0xFFF4F4F5)
+    val cardBorder = if (isDark) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+    val titleColor = if (isDark) Color.White else Color(0xFF09090B)
+    val mutedColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val telegramAccent = if (isDark) Color(0xFF24A1DE) else Color(0xFF0284C7)
+
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF27272A).copy(alpha = 0.6f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3F3F46)),
+        color = cardBg,
+        border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
         if (isLandscape) {
@@ -613,7 +641,7 @@ private fun TelegramLinkCard(
                         text = title,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = titleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -621,7 +649,7 @@ private fun TelegramLinkCard(
                         Text(
                             text = sizeStr,
                             fontSize = 11.sp,
-                            color = Color(0xFFA1A1AA),
+                            color = mutedColor,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -631,7 +659,7 @@ private fun TelegramLinkCard(
                     onClick = onDownloadClick,
                     enabled = !isResolving,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
+                    colors = ButtonDefaults.buttonColors(containerColor = telegramAccent),
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     modifier = buttonModifier
                         .widthIn(min = 160.dp, max = 220.dp)
@@ -682,7 +710,7 @@ private fun TelegramLinkCard(
                         text = title,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = titleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -691,7 +719,7 @@ private fun TelegramLinkCard(
                         Text(
                             text = sizeStr,
                             fontSize = 11.sp,
-                            color = Color(0xFFA1A1AA),
+                            color = mutedColor,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -703,7 +731,7 @@ private fun TelegramLinkCard(
                     onClick = onDownloadClick,
                     enabled = !isResolving,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24A1DE)),
+                    colors = ButtonDefaults.buttonColors(containerColor = telegramAccent),
                     modifier = buttonModifier
                         .fillMaxWidth()
                         .height(buttonHeight)

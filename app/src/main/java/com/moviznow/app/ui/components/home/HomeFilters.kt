@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -92,6 +93,9 @@ fun HomeFilters(
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     var showAdvanced by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val activeEmerald = if (isDark) Emerald500 else Emerald600
+    val clearRed = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
     LaunchedEffect(autoFocusSearch, hideSearchInput) {
         if (autoFocusSearch && !hideSearchInput) {
@@ -180,9 +184,9 @@ fun HomeFilters(
             // Clear All Filters Button (if active)
             if (hasActiveFilters) {
                 Surface(
-                    color = Color(0xFFEF4444).copy(alpha = 0.15f),
+                    color = clearRed.copy(alpha = 0.13f),
                     shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                    border = androidx.compose.foundation.BorderStroke(0.6.dp, clearRed.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .tvFocusTarget(
                             label = "Clear All Filters",
@@ -200,12 +204,12 @@ fun HomeFilters(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = null,
-                            tint = Color(0xFFEF4444),
+                            tint = clearRed,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = "Clear",
-                            color = Color(0xFFEF4444),
+                            color = clearRed,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -216,11 +220,11 @@ fun HomeFilters(
             // Advanced Filters Toggle Button
             val isAdvancedActive = showAdvanced || selectedOttPlatform.isNotEmpty() || selectedResolution.isNotEmpty()
             Surface(
-                color = if (isAdvancedActive) Emerald500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+                color = if (isAdvancedActive) activeEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(10.dp),
                 border = androidx.compose.foundation.BorderStroke(
                     0.6.dp,
-                    if (isAdvancedActive) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                    if (isAdvancedActive) activeEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                 ),
                 modifier = Modifier
                     .tvFocusTarget(
@@ -239,12 +243,12 @@ fun HomeFilters(
                     Icon(
                         imageVector = Icons.Default.Tune,
                         contentDescription = null,
-                        tint = if (isAdvancedActive) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isAdvancedActive) activeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "Advanced",
-                        color = if (isAdvancedActive) Emerald500 else MaterialTheme.colorScheme.onSurface,
+                        text = "Advanced Filters",
+                        color = if (isAdvancedActive) activeEmerald else MaterialTheme.colorScheme.onSurface,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -253,7 +257,7 @@ fun HomeFilters(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(Emerald500)
+                                .background(activeEmerald)
                         )
                     }
                 }
@@ -276,6 +280,7 @@ fun HomeFilters(
                     "az" to "A-Z"
                 ),
                 selectedKey = sort,
+                activeAccent = activeEmerald,
                 onSelect = onSortChange
             )
 
@@ -284,50 +289,55 @@ fun HomeFilters(
                 label = when (selectedType) {
                     "movie" -> "Movies"
                     "series" -> "Series"
-                    else -> "Types (All)"
+                    else -> "All Types"
                 },
                 options = listOf(
-                    "" to "Types (All)",
+                    "" to "All Types",
                     "movie" to "Movies",
                     "series" to "Series"
                 ),
                 selectedKey = selectedType,
+                activeAccent = activeEmerald,
                 onSelect = onTypeChange
             )
 
             // Genres Dropdown
-            val genreOptions = listOf("" to "Genres (All)") + genres.map { it.id to it.name }
+            val genreOptions = listOf("" to "All Genres") + genres.map { it.id to it.name }
             FilterDropdownMenu(
-                label = genres.find { it.id == selectedGenre }?.name ?: "Genres",
+                label = genres.find { it.id == selectedGenre }?.name ?: "All Genres",
                 options = genreOptions,
                 selectedKey = selectedGenre,
+                activeAccent = activeEmerald,
                 onSelect = onGenreChange
             )
 
             // Languages Dropdown
-            val langOptions = listOf("" to "Langs (All)") + languages.map { it.id to it.name }
+            val langOptions = listOf("" to "All Languages") + languages.map { it.id to it.name }
             FilterDropdownMenu(
-                label = languages.find { it.id == selectedLanguage }?.name ?: "Langs",
+                label = languages.find { it.id == selectedLanguage }?.name ?: "All Languages",
                 options = langOptions,
                 selectedKey = selectedLanguage,
+                activeAccent = activeEmerald,
                 onSelect = onLanguageChange
             )
 
             // Qualities Dropdown
-            val qualityOptions = listOf("" to "Quals (All)") + qualities.map { it.id to it.name }
+            val qualityOptions = listOf("" to "All Qualities") + qualities.map { it.id to it.name }
             FilterDropdownMenu(
-                label = qualities.find { it.id == selectedQuality }?.name ?: "Quals",
+                label = qualities.find { it.id == selectedQuality }?.name ?: "All Qualities",
                 options = qualityOptions,
                 selectedKey = selectedQuality,
+                activeAccent = activeEmerald,
                 onSelect = onQualityChange
             )
 
             // Years Dropdown
-            val yearOptions = listOf("" to "Years (All)") + uniqueYears.map { it.toString() to it.toString() }
+            val yearOptions = listOf("" to "All Years") + uniqueYears.map { it.toString() to it.toString() }
             FilterDropdownMenu(
-                label = if (selectedYear.isNotEmpty()) selectedYear else "Years",
+                label = if (selectedYear.isNotEmpty()) selectedYear else "All Years",
                 options = yearOptions,
                 selectedKey = selectedYear,
+                activeAccent = activeEmerald,
                 onSelect = onYearChange
             )
         }
@@ -426,6 +436,7 @@ private fun FilterDropdownMenu(
     label: String,
     options: List<Pair<String, String>>,
     selectedKey: String,
+    activeAccent: Color = Emerald600,
     onSelect: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -433,11 +444,11 @@ private fun FilterDropdownMenu(
 
     Box {
         Surface(
-            color = if (isSelected) Emerald500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+            color = if (isSelected) activeAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
             shape = RoundedCornerShape(10.dp),
             border = androidx.compose.foundation.BorderStroke(
                 0.6.dp,
-                if (isSelected) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                if (isSelected) activeAccent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
             ),
             modifier = Modifier
                 .tvFocusTarget(
@@ -457,12 +468,12 @@ private fun FilterDropdownMenu(
                     text = label,
                     fontSize = 11.5.sp,
                     fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    color = if (isSelected) Emerald500 else MaterialTheme.colorScheme.onSurface
+                    color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurface
                 )
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = if (isSelected) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -479,7 +490,7 @@ private fun FilterDropdownMenu(
                         Text(
                             text = display,
                             fontWeight = if (key == selectedKey) FontWeight.Bold else FontWeight.Normal,
-                            color = if (key == selectedKey) Emerald500 else MaterialTheme.colorScheme.onSurface,
+                            color = if (key == selectedKey) activeAccent else MaterialTheme.colorScheme.onSurface,
                             fontSize = 13.sp
                         )
                     },
@@ -518,13 +529,13 @@ private fun SelectableTag(
             )
             .clip(pillShape)
             .background(
-                if (isSelected) Emerald500
+                if (isSelected) Emerald600
                 else MaterialTheme.colorScheme.surface,
                 pillShape
             )
             .border(
                 0.6.dp,
-                if (isSelected) Emerald500
+                if (isSelected) Emerald600
                 else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                 pillShape
             )

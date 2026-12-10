@@ -59,12 +59,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -324,11 +326,27 @@ fun ContentShareModal(
         }
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val modalBg = if (isDark) Color(0xFF18181B) else Color.White
+    val modalBorder = if (isDark) Color(0xFF10B981).copy(alpha = 0.35f) else Color(0xFF059669).copy(alpha = 0.35f)
+    val titleColor = if (isDark) Color.White else Color(0xFF09090B)
+    val mutedColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val bodyColor = if (isDark) Color(0xFFD4D4D8) else Color(0xFF27272A)
+    val cardBg = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF4F4F5)
+    val cardBgSubtle = if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFFAFAFA)
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE4E4E7)
+    val closeBtnBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF4F4F5)
+    val emeraldAccent = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+    val emeraldOnAccent = if (isDark) Color.Black else Color.White
+    val whatsappBg = if (isDark) Color(0xFF25D366).copy(alpha = 0.12f) else Color(0xFF16A34A).copy(alpha = 0.10f)
+    val whatsappBorder = if (isDark) Color(0xFF25D366).copy(alpha = 0.4f) else Color(0xFF16A34A).copy(alpha = 0.35f)
+    val whatsappAccent = if (isDark) Color(0xFF25D366) else Color(0xFF15803D)
+
     AnimatedModalDialog(
         visible = visible,
         onDismissRequest = onDismiss,
         style = ModalAnimationStyle.CONTAINER,
-        backdropColor = Color.Black.copy(alpha = 0.85f),
+        backdropColor = Color.Black.copy(alpha = if (isDark) 0.85f else 0.65f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
         val configuration = LocalConfiguration.current
@@ -363,8 +381,8 @@ fun ContentShareModal(
                     .widthIn(max = modalMaxWidth)
                     .heightIn(max = modalMaxHeight)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF18181B))
-                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                    .background(modalBg)
+                    .border(1.dp, modalBorder, RoundedCornerShape(24.dp))
                     .clickable(enabled = false) {}
                     .padding(if (isLandscape) 16.dp else 20.dp)
             ) {
@@ -399,7 +417,7 @@ fun ContentShareModal(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = "Back",
-                                        tint = Color.White,
+                                        tint = titleColor,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -411,9 +429,10 @@ fun ContentShareModal(
                                     showSeasonSelector -> "Select Seasons"
                                     else -> "Share Content with Links"
                                 },
-                                color = Color.White,
+                                color = titleColor,
                                 fontSize = if (isLandscape) 15.sp else 16.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                style = CrispCompactTextStyle
                             )
                         }
 
@@ -429,12 +448,12 @@ fun ContentShareModal(
                                     scaleOnFocus = 1.12f
                                 )
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
+                                .background(closeBtnBg)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
-                                tint = Color(0xFFA1A1AA),
+                                tint = mutedColor,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -452,13 +471,13 @@ fun ContentShareModal(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = Color(0xFF10B981),
+                                color = emeraldAccent,
                                 modifier = Modifier.size(36.dp),
                                 strokeWidth = 3.dp
                             )
                             Text(
                                 text = extractionProgressText,
-                                color = Color(0xFFD4D4D8),
+                                color = bodyColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -467,7 +486,7 @@ fun ContentShareModal(
                         // Season Selection UI
                         Text(
                             text = "Select which seasons of \"${content.title}\" to include:",
-                            color = Color(0xFFA1A1AA),
+                            color = mutedColor,
                             fontSize = 12.5.sp,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
@@ -492,7 +511,7 @@ fun ContentShareModal(
                                             scaleOnFocus = 1.02f
                                         )
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.05f))
+                                        .background(cardBg)
                                         .clickable {
                                             if (allSelected) selectedSeasonNumbers.clear()
                                             else {
@@ -506,10 +525,10 @@ fun ContentShareModal(
                                     Checkbox(
                                         checked = allSelected,
                                         onCheckedChange = null,
-                                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981))
+                                        colors = CheckboxDefaults.colors(checkedColor = emeraldAccent)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("All Seasons", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("All Seasons", color = titleColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -525,7 +544,7 @@ fun ContentShareModal(
                                             scaleOnFocus = 1.02f
                                         )
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.04f))
+                                        .background(cardBgSubtle)
                                         .clickable {
                                             if (isChecked) selectedSeasonNumbers.remove(season.seasonNumber)
                                             else selectedSeasonNumbers.add(season.seasonNumber)
@@ -536,16 +555,17 @@ fun ContentShareModal(
                                     Checkbox(
                                         checked = isChecked,
                                         onCheckedChange = null,
-                                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981))
+                                        colors = CheckboxDefaults.colors(checkedColor = emeraldAccent)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Season ${season.seasonNumber}", color = Color.White, fontSize = 13.sp)
+                                    Text("Season ${season.seasonNumber}", color = titleColor, fontSize = 13.sp)
                                 }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
 
+                        val seasonWord = if (selectedSeasonNumbers.size == 1) "Season" else "Seasons"
                         Button(
                             onClick = {
                                 showSeasonSelector = false
@@ -562,18 +582,22 @@ fun ContentShareModal(
                                     scaleOnFocus = 1.03f
                                 ),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF10B981),
-                                contentColor = Color.Black
+                                containerColor = emeraldAccent,
+                                contentColor = emeraldOnAccent
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Extract & Share (${selectedSeasonNumbers.size} Seasons)", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Extract & Share (${selectedSeasonNumbers.size} $seasonWord)",
+                                fontWeight = FontWeight.Bold,
+                                style = CrispCompactTextStyle
+                            )
                         }
                     } else if (shareResultText.isNotBlank()) {
                         // Extracted share message preview with Copy & Share Intent
                         Text(
                             text = "Direct streaming and download links have been processed successfully.",
-                            color = Color(0xFF10B981),
+                            color = emeraldAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -585,8 +609,8 @@ fun ContentShareModal(
                                 .fillMaxWidth()
                                 .height(if (isLandscape) 140.dp else 220.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                                .background(cardBgSubtle)
+                                .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
                                 .padding(10.dp)
                         ) {
                             LazyColumn(
@@ -598,7 +622,7 @@ fun ContentShareModal(
                                 item {
                                     Text(
                                         text = shareResultText,
-                                        color = Color(0xFFD4D4D8),
+                                        color = bodyColor,
                                         fontSize = 11.5.sp,
                                         lineHeight = 16.sp
                                     )
@@ -624,8 +648,8 @@ fun ContentShareModal(
                                         scaleOnFocus = 1.03f
                                     )
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
                                     .clickable {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         clipboard.setPrimaryClip(ClipData.newPlainText("MovizNow Share", shareResultText))
@@ -637,11 +661,11 @@ fun ContentShareModal(
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = titleColor,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Copy Text", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Copy Text", color = titleColor, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, style = CrispCompactTextStyle)
                                 }
                             }
 
@@ -657,7 +681,7 @@ fun ContentShareModal(
                                         scaleOnFocus = 1.03f
                                     )
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF10B981))
+                                    .background(emeraldAccent)
                                     .clickable {
                                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
@@ -673,11 +697,11 @@ fun ContentShareModal(
                                     Icon(
                                         imageVector = Icons.Default.Share,
                                         contentDescription = null,
-                                        tint = Color.Black,
+                                        tint = emeraldOnAccent,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Share Now", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Black)
+                                    Text("Share Now", color = emeraldOnAccent, fontSize = 12.5.sp, fontWeight = FontWeight.Black, style = CrispCompactTextStyle)
                                 }
                             }
                         }
@@ -685,7 +709,7 @@ fun ContentShareModal(
                         // Initial Choice: Standard Share with Links or WhatsApp Formatted Share
                         Text(
                             text = "Choose how you'd like to share \"${content.title}\":",
-                            color = Color(0xFFA1A1AA),
+                            color = mutedColor,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(bottom = if (isLandscape) 10.dp else 12.dp)
                         )
@@ -700,8 +724,8 @@ fun ContentShareModal(
                                         scaleOnFocus = 1.025f
                                     )
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.05f))
-                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, emeraldAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                                     .clickable { onModeSelected("standard") }
                                     .padding(if (isLandscape) 12.dp else 14.dp)
                             ) {
@@ -709,20 +733,21 @@ fun ContentShareModal(
                                     Icon(
                                         imageVector = Icons.Default.Share,
                                         contentDescription = null,
-                                        tint = Color(0xFF10B981),
+                                        tint = emeraldAccent,
                                         modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
                                             text = "Share with Direct Links",
-                                            color = Color.White,
+                                            color = titleColor,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 13.5.sp
+                                            fontSize = 13.5.sp,
+                                            style = CrispCompactTextStyle
                                         )
                                         Text(
                                             text = "Includes title, specs, runtime, poster link & extracted downloads.",
-                                            color = Color(0xFFA1A1AA),
+                                            color = mutedColor,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -740,8 +765,8 @@ fun ContentShareModal(
                                         scaleOnFocus = 1.025f
                                     )
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF25D366).copy(alpha = 0.12f))
-                                    .border(1.dp, Color(0xFF25D366).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                    .background(whatsappBg)
+                                    .border(1.dp, whatsappBorder, RoundedCornerShape(14.dp))
                                     .clickable { onModeSelected("whatsapp") }
                                     .padding(if (isLandscape) 12.dp else 14.dp)
                             ) {
@@ -749,20 +774,21 @@ fun ContentShareModal(
                                     Icon(
                                         imageVector = Icons.Default.Share,
                                         contentDescription = null,
-                                        tint = Color(0xFF25D366),
+                                        tint = whatsappAccent,
                                         modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
                                             text = "WhatsApp Formatted Share",
-                                            color = Color(0xFF25D366),
+                                            color = whatsappAccent,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 13.5.sp
+                                            fontSize = 13.5.sp,
+                                            style = CrispCompactTextStyle
                                         )
                                         Text(
                                             text = "Formatted with bold markers, emojis, episode list & WhatsApp contact.",
-                                            color = Color(0xFFA1A1AA),
+                                            color = mutedColor,
                                             fontSize = 11.sp
                                         )
                                     }

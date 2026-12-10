@@ -53,6 +53,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -186,6 +187,7 @@ fun DetailsHeroBanner(
     }
 
     val themeBg = androidx.compose.material3.MaterialTheme.colorScheme.background
+    val isDark = themeBg.luminance() < 0.5f
     val backdropScrimBrush = remember(themeBg) {
         Brush.verticalGradient(
             colors = listOf(
@@ -242,16 +244,17 @@ fun DetailsHeroBanner(
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val subscribedTint = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
                         Icon(
                             imageVector = if (isSubscribedUpcoming) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
                             contentDescription = "Notify Me",
-                            tint = if (isSubscribedUpcoming) Color(0xFF34D399) else Color.Black,
+                            tint = if (isSubscribedUpcoming) subscribedTint else Color.Black,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isSubscribedUpcoming) "Subscribed" else "Notify Me",
-                            color = if (isSubscribedUpcoming) Color(0xFF34D399) else Color.Black,
+                            color = if (isSubscribedUpcoming) subscribedTint else Color.Black,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -438,7 +441,7 @@ fun DetailsHeroBanner(
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = "Sample",
-                                tint = Color(0xFF10B981),
+                                tint = if (isDark) Color(0xFF10B981) else Color(0xFF059669),
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -502,7 +505,7 @@ fun DetailsHeroBanner(
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = "Reviews",
-                                tint = Color(0xFFF59E0B),
+                                tint = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
@@ -523,6 +526,8 @@ fun DetailsHeroBanner(
         Spacer(modifier = Modifier.height(if (isLandscape) 6.dp else 8.dp))
 
         // 4 Action Buttons Row: Watched, Watch Later, Favorite, Share
+        val activeGreenBg = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+        val activeGreenFg = if (isDark) Color.Black else Color.White
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -532,8 +537,8 @@ fun DetailsHeroBanner(
                 icon = if (isWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
                 label = if (isWatched) "Watched" else "Mark Watched",
                 active = isWatched,
-                activeBgColor = Color(0xFF10B981),
-                activeContentColor = Color.Black,
+                activeBgColor = activeGreenBg,
+                activeContentColor = activeGreenFg,
                 pillHeight = actionPillHeight,
                 onClick = onToggleWatched,
                 modifier = Modifier.weight(1f)
@@ -544,8 +549,8 @@ fun DetailsHeroBanner(
                 icon = Icons.Default.AccessTime,
                 label = if (isWatchLater) "Saved" else "Watch Later",
                 active = isWatchLater,
-                activeBgColor = Color(0xFF10B981),
-                activeContentColor = Color.Black,
+                activeBgColor = activeGreenBg,
+                activeContentColor = activeGreenFg,
                 pillHeight = actionPillHeight,
                 onClick = onToggleWatchLater,
                 modifier = Modifier.weight(1f)
@@ -568,9 +573,9 @@ fun DetailsHeroBanner(
                 icon = Icons.Default.Share,
                 label = "Share",
                 active = false,
-                activeBgColor = Color(0xFF10B981),
-                activeContentColor = Color.Black,
-                customIconTint = Color(0xFF22D3EE),
+                activeBgColor = activeGreenBg,
+                activeContentColor = activeGreenFg,
+                customIconTint = if (isDark) Color(0xFF22D3EE) else Color(0xFF0E7490),
                 pillHeight = actionPillHeight,
                 onClick = onShareClick,
                 modifier = Modifier.weight(0.85f)
@@ -855,11 +860,11 @@ fun DetailsHeroBanner(
 
                     Spacer(modifier = Modifier.height(if (isLandscape) 5.dp else 6.dp))
 
-                    // "Click Poster to View More" button matching web MovieDetails.tsx
+                    // "Poster Gallery" button matching web MovieDetails.tsx
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvFocusTarget(label = "View More", shape = RoundedCornerShape(10.dp))
+                            .tvFocusTarget(label = "Poster Gallery", shape = RoundedCornerShape(10.dp))
                             .clip(RoundedCornerShape(10.dp))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
                             .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
@@ -874,16 +879,18 @@ fun DetailsHeroBanner(
                             Icon(
                                 imageVector = Icons.Default.Image,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981),
+                                tint = if (isDark) Color(0xFF10B981) else Color(0xFF059669),
                                 modifier = Modifier.size(11.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "View More",
+                                text = "Poster Gallery",
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = CrispCompactTextStyle
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Icon(
@@ -963,21 +970,30 @@ fun DetailsHeroBanner(
                                     .wrapContentSize()
                                     .clip(pillShape)
                                     .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                Color(0xFFF59E0B).copy(alpha = 0.22f),
-                                                Color(0xFFF97316).copy(alpha = 0.22f)
+                                        if (isDark) {
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0xFFF59E0B).copy(alpha = 0.22f),
+                                                    Color(0xFFF97316).copy(alpha = 0.22f)
+                                                )
                                             )
-                                        ),
+                                        } else {
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0xFFFEF3C7),
+                                                    Color(0xFFFFEDD5)
+                                                )
+                                            )
+                                        },
                                         pillShape
                                     )
-                                    .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.5f), pillShape)
+                                    .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = if (isDark) 0.5f else 0.6f), pillShape)
                                     .padding(horizontal = 8.5.dp, vertical = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (expectedDate.isNotBlank()) "✨ Coming Soon • $expectedDate" else "✨ Coming Soon",
-                                    color = Color(0xFFFBBF24),
+                                    color = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309),
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -1013,12 +1029,16 @@ fun DetailsHeroBanner(
 
                         // IMDb Rating Chip Bubble
                         if (imdbRating.isNotBlank()) {
+                            val imdbAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
                             Box(
                                 modifier = Modifier
                                     .wrapContentSize()
                                     .clip(pillShape)
-                                    .background(Color(0xFFF59E0B).copy(alpha = 0.16f), pillShape)
-                                    .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), pillShape)
+                                    .background(
+                                        if (isDark) Color(0xFFF59E0B).copy(alpha = 0.16f) else Color(0xFFFEF3C7),
+                                        pillShape
+                                    )
+                                    .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = if (isDark) 0.45f else 0.6f), pillShape)
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1029,13 +1049,13 @@ fun DetailsHeroBanner(
                                     Icon(
                                         imageVector = Icons.Default.Star,
                                         contentDescription = null,
-                                        tint = Color(0xFFFBBF24),
+                                        tint = imdbAccent,
                                         modifier = Modifier.size(10.5.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = imdbRating.trim(),
-                                        color = Color(0xFFFBBF24),
+                                        color = imdbAccent,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +64,7 @@ import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
 
 @Composable
 fun TrailerDownloadDropdown(
@@ -73,6 +76,13 @@ fun TrailerDownloadDropdown(
 ) {
     val context = LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val modalBg = if (isDark) Color(0xFF18181B) else Color.White
+    val modalBorder = if (isDark) Color.White.copy(alpha = 0.15f) else Color(0xFFE4E4E7)
+    val titleColor = if (isDark) Color.White else Color(0xFF09090B)
+    val mutedColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val closeBtnBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF4F4F5)
+    val emeraldAccent = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
 
     if (trailerUrl.isBlank() && sampleUrl.isNullOrBlank()) return
 
@@ -87,15 +97,15 @@ fun TrailerDownloadDropdown(
                 scaleOnFocus = 1.08f
             )
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.6f))
-            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+            .background(if (isDark) Color.Black.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.92f))
+            .border(1.dp, if (isDark) Color.White.copy(alpha = 0.2f) else Color(0xFFD4D4D8), RoundedCornerShape(12.dp))
             .clickable { showDialog = true },
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Default.Download,
             contentDescription = "Download Trailer",
-            tint = Color(0xFF10B981),
+            tint = emeraldAccent,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -104,6 +114,7 @@ fun TrailerDownloadDropdown(
         visible = showDialog,
         onDismissRequest = { showDialog = false },
         style = ModalAnimationStyle.CONTAINER,
+        backdropColor = Color.Black.copy(alpha = if (isDark) 0.82f else 0.65f),
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val configuration = LocalConfiguration.current
@@ -136,8 +147,8 @@ fun TrailerDownloadDropdown(
                     .widthIn(max = modalMaxWidth)
                     .heightIn(max = modalMaxHeight)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF18181B))
-                    .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
+                    .background(modalBg)
+                    .border(1.dp, modalBorder, RoundedCornerShape(24.dp))
                     .clickable(enabled = false) {}
                     .padding(if (isLandscape) 16.dp else 20.dp)
             ) {
@@ -157,22 +168,23 @@ fun TrailerDownloadDropdown(
                             Box(
                                 modifier = Modifier
                                     .size(30.dp)
-                                    .background(Color(0xFF10B981).copy(alpha = 0.15f), RoundedCornerShape(8.dp)),
+                                    .background(emeraldAccent.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = null,
-                                    tint = Color(0xFF10B981),
+                                    tint = emeraldAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Trailer & Downloads",
-                                color = Color.White,
+                                color = titleColor,
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                style = CrispCompactTextStyle
                             )
                         }
 
@@ -188,12 +200,12 @@ fun TrailerDownloadDropdown(
                                     scaleOnFocus = 1.12f
                                 )
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
+                                .background(closeBtnBg)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close",
-                                tint = Color(0xFFA1A1AA),
+                                tint = mutedColor,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -204,7 +216,8 @@ fun TrailerDownloadDropdown(
                     // Option 1: Clean Cobalt Download (No ads, direct)
                     DownloadOptionRow(
                         icon = Icons.Default.AutoAwesome,
-                        iconTint = Color(0xFF38BDF8),
+                        iconTint = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                        isDark = isDark,
                         title = "Fast Clean Download",
                         subtitle = "Cobalt video downloader (No ads, 1080p)",
                         badge = "Clean",
@@ -220,7 +233,8 @@ fun TrailerDownloadDropdown(
                     // Option 2: YouTube Watch / Stream
                     DownloadOptionRow(
                         icon = Icons.Default.PlayArrow,
-                        iconTint = Color(0xFFEF4444),
+                        iconTint = if (isDark) Color(0xFFEF4444) else Color(0xFFDC2626),
+                        isDark = isDark,
                         title = "Watch Trailer on YouTube",
                         subtitle = "Official high-definition stream",
                         badge = "HD",
@@ -235,7 +249,8 @@ fun TrailerDownloadDropdown(
                         Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 10.dp))
                         DownloadOptionRow(
                             icon = Icons.Default.Movie,
-                            iconTint = Color(0xFF10B981),
+                            iconTint = emeraldAccent,
+                            isDark = isDark,
                             title = "Download Sample Clip",
                             subtitle = "Direct video sample download",
                             badge = "Sample",
@@ -262,8 +277,8 @@ fun TrailerDownloadDropdown(
                                 scaleOnFocus = 1.03f
                             )
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                            .background(if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFF4F4F5))
+                            .border(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE4E4E7), RoundedCornerShape(12.dp))
                             .clickable {
                                 copyLink(context, trailerUrl)
                                 Toast.makeText(context, "Trailer link copied", Toast.LENGTH_SHORT).show()
@@ -274,15 +289,16 @@ fun TrailerDownloadDropdown(
                             Icon(
                                 imageVector = Icons.Default.ContentCopy,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981),
+                                tint = emeraldAccent,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Copy Trailer Link",
-                                color = Color.White,
+                                color = titleColor,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                style = CrispCompactTextStyle
                             )
                         }
                     }
@@ -296,11 +312,17 @@ fun TrailerDownloadDropdown(
 private fun DownloadOptionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     iconTint: Color,
+    isDark: Boolean,
     title: String,
     subtitle: String,
     badge: String,
     onClick: () -> Unit
 ) {
+    val titleColor = if (isDark) Color.White else Color(0xFF09090B)
+    val subtitleColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+    val rowBg = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFFAFAFA)
+    val rowBorder = if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFE4E4E7)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -311,8 +333,8 @@ private fun DownloadOptionRow(
                 scaleOnFocus = 1.02f
             )
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .background(rowBg)
+            .border(0.8.dp, rowBorder, RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .padding(12.dp)
     ) {
@@ -328,7 +350,7 @@ private fun DownloadOptionRow(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .background(iconTint.copy(alpha = 0.15f), RoundedCornerShape(10.dp)),
+                        .background(iconTint.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -342,13 +364,14 @@ private fun DownloadOptionRow(
                 Column {
                     Text(
                         text = title,
-                        color = Color.White,
+                        color = titleColor,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        style = CrispCompactTextStyle
                     )
                     Text(
                         text = subtitle,
-                        color = Color(0xFFA1A1AA),
+                        color = subtitleColor,
                         fontSize = 11.sp
                     )
                 }
@@ -356,15 +379,16 @@ private fun DownloadOptionRow(
 
             Box(
                 modifier = Modifier
-                    .background(iconTint.copy(alpha = 0.15f), RoundedCornerShape(6.dp))
-                    .border(0.5.dp, iconTint.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                    .background(iconTint.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                    .border(0.6.dp, iconTint.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = badge,
                     color = iconTint,
                     fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    style = CrispCompactTextStyle
                 )
             }
         }

@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -125,6 +127,10 @@ fun MovieSpecificationsCard(
         )
     }
 
+    val isDark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldAccent = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+    val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+
     val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
@@ -151,13 +157,13 @@ fun MovieSpecificationsCard(
                         Icon(
                             imageVector = Icons.Default.Movie,
                             contentDescription = null,
-                            tint = Color(0xFF10B981),
+                            tint = emeraldAccent,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isSeries) "SERIES SPECIFICATIONS" else "MOVIE SPECIFICATIONS",
-                            color = Color(0xFF10B981),
+                            color = emeraldAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 1.sp
@@ -165,7 +171,7 @@ fun MovieSpecificationsCard(
                         if (isEnriching || fetchingImdb) {
                             Spacer(modifier = Modifier.width(8.dp))
                             CircularProgressIndicator(
-                                color = Color(0xFF10B981),
+                                color = emeraldAccent,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(13.dp)
                             )
@@ -198,7 +204,7 @@ fun MovieSpecificationsCard(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "IMDb",
-                                color = Color(0xFFD97706),
+                                color = amberAccent,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black
                             )
@@ -206,7 +212,7 @@ fun MovieSpecificationsCard(
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = null,
-                                tint = Color(0xFFF59E0B),
+                                tint = amberAccent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
@@ -395,8 +401,8 @@ fun MovieSpecificationsCard(
                                         modifier = Modifier
                                             .wrapContentSize()
                                             .clip(pillShape)
-                                            .background(Color(0xFF10B981).copy(alpha = 0.14f), pillShape)
-                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), pillShape)
+                                            .background(emeraldAccent.copy(alpha = 0.14f), pillShape)
+                                            .border(1.dp, emeraldAccent.copy(alpha = 0.35f), pillShape)
                                             .padding(horizontal = 9.dp, vertical = 3.5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -407,19 +413,17 @@ fun MovieSpecificationsCard(
                                             Icon(
                                                 imageVector = Icons.Default.ClosedCaption,
                                                 contentDescription = "Subtitles",
-                                                tint = Color(0xFF10B981),
+                                                tint = emeraldAccent,
                                                 modifier = Modifier.size(12.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "Subtitle: Yes",
-                                                color = Color(0xFF10B981),
+                                                text = "Subtitles Available",
+                                                color = emeraldAccent,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
-                                                style = androidx.compose.ui.text.TextStyle(
-                                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
-                                                )
+                                                style = CrispCompactTextStyle
                                             )
                                         }
                                     }
@@ -573,13 +577,13 @@ fun MovieSpecificationsCard(
                                             Icon(
                                                 imageVector = Icons.Default.AutoAwesome,
                                                 contentDescription = null,
-                                                tint = Color(0xFF10B981),
+                                                tint = emeraldAccent,
                                                 modifier = Modifier.size(11.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "اردو",
-                                                color = Color(0xFF10B981),
+                                                color = emeraldAccent,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -591,8 +595,8 @@ fun MovieSpecificationsCard(
                                         modifier = Modifier
                                             .tvFocusTarget(shape = RoundedCornerShape(8.dp))
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .background(emeraldAccent.copy(alpha = 0.14f))
+                                            .border(1.dp, emeraldAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                                             .clickable {
                                                 val cached = romanSynopsis
                                                     ?: translationService.getCachedTranslation(content.description, "Roman Urdu")
@@ -624,13 +628,13 @@ fun MovieSpecificationsCard(
                                             Icon(
                                                 imageVector = Icons.Default.AutoAwesome,
                                                 contentDescription = null,
-                                                tint = Color(0xFF10B981),
+                                                tint = emeraldAccent,
                                                 modifier = Modifier.size(11.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "Roman Urdu",
-                                                color = Color(0xFF10B981),
+                                                color = emeraldAccent,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -652,13 +656,13 @@ fun MovieSpecificationsCard(
                                     Icon(
                                         imageVector = Icons.Default.AutoAwesome,
                                         contentDescription = null,
-                                        tint = Color(0xFFD97706),
+                                        tint = amberAccent,
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Buy VIP to Translate",
-                                        color = Color(0xFFD97706),
+                                        color = amberAccent,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -679,14 +683,14 @@ fun MovieSpecificationsCard(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             CircularProgressIndicator(
-                                color = Color(0xFF10B981),
+                                color = emeraldAccent,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (activePendingMode == "urdu") "اردو میں ترجمہ ہو رہا ہے..." else "Translating to Roman Urdu...",
-                                color = Color(0xFF10B981),
+                                color = emeraldAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -713,7 +717,7 @@ fun MovieSpecificationsCard(
                     if (displayedSynopsis.length > 180) {
                         Text(
                             text = if (isExpandedSynopsis) "Show Less" else "Read More",
-                            color = Color(0xFF10B981),
+                            color = emeraldAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
