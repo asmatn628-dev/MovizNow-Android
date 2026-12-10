@@ -364,6 +364,7 @@ fun PosterLightboxModal(
                         AsyncImage(
                             model = displayImages[page],
                             contentDescription = "$title gallery image ${page + 1}",
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {

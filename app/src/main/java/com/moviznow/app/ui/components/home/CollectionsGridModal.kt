@@ -193,6 +193,7 @@ fun CollectionsGridModal(
                                     model = imageRequest,
                                     contentDescription = collection.title,
                                     contentScale = ContentScale.Crop,
+                                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

@@ -30,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.GenreItem
 import com.moviznow.app.data.model.LanguageItem
@@ -509,15 +508,15 @@ private fun MinimalSearchResultRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Left side: Minimal Poster
+            // Left side: Minimal Poster (reuses cached 32-bit HD poster request)
+            val posterReq = remember(item.posterUrl) {
+                buildPosterImageRequest(context, item.posterUrl, isSmall = true)
+            }
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(item.posterUrl)
-                    .crossfade(true)
-                    .size(120, 180)
-                    .build(),
+                model = posterReq,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                 modifier = Modifier
                     .width(36.dp)
                     .height(50.dp)

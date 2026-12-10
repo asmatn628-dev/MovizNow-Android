@@ -159,10 +159,10 @@ fun DetailsHeroBanner(
 
     val backdropRequest = remember(backdrop) {
         val cleanBackdrop = backdrop.trim()
-        val cacheKey = "${cleanBackdrop}_960x540"
+        val cacheKey = "${cleanBackdrop}_1280x720"
         ImageRequest.Builder(context.applicationContext)
             .data(cleanBackdrop)
-            .size(960, 540)
+            .size(1280, 720)
             .precision(Precision.INEXACT)
             .memoryCacheKey(cacheKey)
             .placeholderMemoryCacheKey(cacheKey)
@@ -170,18 +170,18 @@ fun DetailsHeroBanner(
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
-            .allowRgb565(true)
+            .allowRgb565(false)
             .crossfade(false)
             .build()
     }
 
     val posterRequest = remember(content.posterUrl) {
         val cleanPoster = content.posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
-        // Match ContentCard's exact RAM cache key (340x510) so the poster renders on Frame 0 with zero flicker
-        val cacheKey = "${cleanPoster}_340x510"
+        // Match ContentCard's exact RAM cache key (500x750) so the poster renders on Frame 0 with zero flicker
+        val cacheKey = "${cleanPoster}_500x750"
         ImageRequest.Builder(context.applicationContext)
             .data(cleanPoster)
-            .size(340, 510)
+            .size(500, 750)
             .precision(Precision.INEXACT)
             .memoryCacheKey(cacheKey)
             .placeholderMemoryCacheKey(cacheKey)
@@ -189,7 +189,7 @@ fun DetailsHeroBanner(
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)
-            .allowRgb565(true)
+            .allowRgb565(false)
             .crossfade(false)
             .build()
     }
@@ -598,6 +598,7 @@ fun DetailsHeroBanner(
                 model = backdropRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(backdropHeight)
@@ -856,6 +857,7 @@ fun DetailsHeroBanner(
                             model = posterRequest,
                             contentDescription = content.title,
                             contentScale = ContentScale.Crop,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

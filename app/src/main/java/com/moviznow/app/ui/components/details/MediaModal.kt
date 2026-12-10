@@ -811,9 +811,10 @@ fun MediaModal(
                                     ) {
                                         if (cand.posterPath.isNotBlank()) {
                                             AsyncImage(
-                                                model = "https://image.tmdb.org/t/p/w185${cand.posterPath}",
+                                                model = "https://image.tmdb.org/t/p/w342${cand.posterPath}",
                                                 contentDescription = cand.title,
                                                 contentScale = ContentScale.Crop,
+                                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         } else {

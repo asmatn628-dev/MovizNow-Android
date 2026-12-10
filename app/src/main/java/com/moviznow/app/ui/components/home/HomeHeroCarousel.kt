@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -124,17 +125,17 @@ fun HomeHeroCarousel(
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .allowHardware(true)
-                        .allowRgb565(true)
+                        .allowRgb565(false)
                         .crossfade(false)
                         .build()
                 )
             }
             if (poster.isNotEmpty()) {
-                val posterKey = "hero_poster_${poster}_420x630"
+                val posterKey = "hero_poster_${poster}_500x750"
                 loader.enqueue(
                     ImageRequest.Builder(appCtx)
                         .data(poster)
-                        .size(420, 630)
+                        .size(500, 750)
                         .precision(Precision.INEXACT)
                         .memoryCacheKey(posterKey)
                         .placeholderMemoryCacheKey(posterKey)
@@ -142,7 +143,7 @@ fun HomeHeroCarousel(
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .allowHardware(true)
-                        .allowRgb565(true)
+                        .allowRgb565(false)
                         .crossfade(false)
                         .build()
                 )
@@ -220,15 +221,15 @@ fun HomeHeroCarousel(
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .allowHardware(true)
-                            .allowRgb565(true)
+                            .allowRgb565(false)
                             .crossfade(false)
                             .build()
                     }
                     val posterRequest = remember(posterUrl) {
-                        val posterKey = "hero_poster_${posterUrl}_420x630"
+                        val posterKey = "hero_poster_${posterUrl}_500x750"
                         ImageRequest.Builder(context.applicationContext)
                             .data(posterUrl)
-                            .size(420, 630)
+                            .size(500, 750)
                             .precision(Precision.INEXACT)
                             .memoryCacheKey(posterKey)
                             .placeholderMemoryCacheKey(posterKey)
@@ -236,7 +237,7 @@ fun HomeHeroCarousel(
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .allowHardware(true)
-                            .allowRgb565(true)
+                            .allowRgb565(false)
                             .crossfade(false)
                             .build()
                     }
@@ -285,6 +286,7 @@ fun HomeHeroCarousel(
                             model = backdropRequest,
                             contentDescription = formattedTitle,
                             contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
@@ -664,6 +666,7 @@ fun HomeHeroCarousel(
                                     model = posterRequest,
                                     contentDescription = formattedTitle,
                                     contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.High,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -13,6 +14,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
@@ -47,6 +52,37 @@ private val LightColorScheme = lightColorScheme(
     outline = Zinc200
 )
 
+private val CrispPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
+
+private fun TextStyle.crisp(
+    tracking: TextUnit,
+    lineHeightOverride: TextUnit = lineHeight
+): TextStyle = copy(
+    platformStyle = CrispPlatformTextStyle,
+    letterSpacing = tracking,
+    lineHeight = lineHeightOverride
+)
+
+private val BaseM3Typography = Typography()
+
+val MovizNowTypography = Typography(
+    displayLarge = BaseM3Typography.displayLarge.crisp((-0.5).sp),
+    displayMedium = BaseM3Typography.displayMedium.crisp((-0.3).sp),
+    displaySmall = BaseM3Typography.displaySmall.crisp((-0.2).sp),
+    headlineLarge = BaseM3Typography.headlineLarge.crisp((-0.3).sp),
+    headlineMedium = BaseM3Typography.headlineMedium.crisp((-0.2).sp),
+    headlineSmall = BaseM3Typography.headlineSmall.crisp((-0.15).sp),
+    titleLarge = BaseM3Typography.titleLarge.crisp((-0.2).sp),
+    titleMedium = BaseM3Typography.titleMedium.crisp((-0.1).sp),
+    titleSmall = BaseM3Typography.titleSmall.crisp(0.sp),
+    bodyLarge = BaseM3Typography.bodyLarge.crisp(0.sp, lineHeightOverride = TextUnit.Unspecified),
+    bodyMedium = BaseM3Typography.bodyMedium.crisp(0.sp),
+    bodySmall = BaseM3Typography.bodySmall.crisp(0.sp),
+    labelLarge = BaseM3Typography.labelLarge.crisp(0.1.sp),
+    labelMedium = BaseM3Typography.labelMedium.crisp(0.15.sp),
+    labelSmall = BaseM3Typography.labelSmall.crisp(0.15.sp)
+)
+
 @Composable
 fun MovizNowTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -74,6 +110,7 @@ fun MovizNowTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = MovizNowTypography,
         content = content
     )
 }

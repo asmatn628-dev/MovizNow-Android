@@ -179,6 +179,7 @@ fun CuratedCollectionsOverview(
                                 model = req,
                                 contentDescription = collection.title,
                                 contentScale = ContentScale.Crop,
+                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

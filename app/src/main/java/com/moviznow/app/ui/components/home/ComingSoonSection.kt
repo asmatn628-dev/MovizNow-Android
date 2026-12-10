@@ -1044,6 +1044,7 @@ fun ComingSoonSection(
                                                 model = imgUrl,
                                                 contentDescription = "${currentSelected.title} gallery ${index + 1}",
                                                 contentScale = ContentScale.Crop,
+                                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             // Enlarge indicator badge
@@ -1513,6 +1514,7 @@ private fun TmdbComingSoonCard(
                         model = imageRequest,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

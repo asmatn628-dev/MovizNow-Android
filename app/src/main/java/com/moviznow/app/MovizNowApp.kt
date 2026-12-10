@@ -136,7 +136,7 @@ class MovizNowApp : Application(), ImageLoaderFactory {
             .memoryCachePolicy(CachePolicy.ENABLED)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.32)
+                    .maxSizePercent(0.28)
                     .strongReferencesEnabled(true)
                     .weakReferencesEnabled(true)
                     .build()
@@ -152,7 +152,7 @@ class MovizNowApp : Application(), ImageLoaderFactory {
             .decoderDispatcher(Dispatchers.Default.limitedParallelism(4))
             .bitmapFactoryMaxParallelism(4)
             .allowHardware(true)
-            .allowRgb565(true)
+            .allowRgb565(false)
             .respectCacheHeaders(false)
             .crossfade(false)
             .build()

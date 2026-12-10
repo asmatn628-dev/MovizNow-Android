@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -53,17 +54,17 @@ const val DEFAULT_FALLBACK_POSTER =
 
 private val CinemaCardBorderBrush = Brush.linearGradient(
     colors = listOf(
-        Color.White.copy(alpha = 0.11f),
+        Color.White.copy(alpha = 0.14f),
         Color(0xFF232836),
-        Color.White.copy(alpha = 0.06f)
+        Color.White.copy(alpha = 0.08f)
     )
 )
 
 private val LightCardBorderBrush = Brush.linearGradient(
     colors = listOf(
+        Color(0xFFD4D4D8),
         Color(0xFFE4E4E7),
-        Color(0xFFD4D4D8).copy(alpha = 0.7f),
-        Color(0xFFE4E4E7)
+        Color(0xFFD4D4D8)
     )
 )
 
@@ -102,8 +103,8 @@ fun buildPosterImageRequest(
     isSmall: Boolean = false
 ): ImageRequest {
     val cleanUrl = posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
-    val targetW = if (isSmall) 260 else 340
-    val targetH = if (isSmall) 390 else 510
+    val targetW = if (isSmall) 360 else 500
+    val targetH = if (isSmall) 540 else 750
     val cacheKey = "${cleanUrl}_${targetW}x${targetH}"
     return ImageRequest.Builder(context.applicationContext)
         .data(cleanUrl)
@@ -115,7 +116,7 @@ fun buildPosterImageRequest(
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
         .allowHardware(true)
-        .allowRgb565(true)
+        .allowRgb565(false)
         .crossfade(false)
         .build()
 }
@@ -384,7 +385,7 @@ fun ContentCard(
             .drawWithCache {
                 val outerCorner = CornerRadius(outerRadiusDp.toPx(), outerRadiusDp.toPx())
                 val innerCorner = CornerRadius(innerRadiusDp.toPx(), innerRadiusDp.toPx())
-                val strokePx = if (isRecentlyOpened) 1.5.dp.toPx() else 1.dp.toPx()
+                val strokePx = if (isRecentlyOpened) 1.5.dp.toPx() else 0.85.dp.toPx()
                 onDrawBehind {
                     drawRoundRect(
                         brush = outerBorderBrush,
@@ -398,7 +399,7 @@ fun ContentCard(
                     )
                 }
             }
-            .padding(if (isRecentlyOpened) 1.5.dp else 1.dp)
+            .padding(if (isRecentlyOpened) 1.5.dp else 0.85.dp)
             .tvFocusTarget(
                 label = cardFocusLabel,
                 category = cardCategory,
@@ -423,6 +424,7 @@ fun ContentCard(
                     model = imageRequest,
                     contentDescription = content.title,
                     contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.Medium,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -791,11 +793,12 @@ fun ContentCard(
                 Text(
                     text = formattedTitle,
                     fontSize = if (useCompactFooter) 11.5.sp else 13.5.sp,
-                    lineHeight = if (useCompactFooter) 14.5.sp else 17.5.sp,
+                    lineHeight = if (useCompactFooter) 14.5.sp else 17.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = if (useCompactFooter) 2 else 3,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    style = CompactTextStyle
                 )
 
                 // Type, Year & Runtime row with circular dot separator (keeps type clear without cluttering poster)
@@ -809,6 +812,7 @@ fun ContentCard(
                         text = typeTag,
                         fontSize = if (useCompactFooter) 9.5.sp else 10.5.sp,
                         fontWeight = FontWeight.Bold,
+                        style = CompactTextStyle,
                         color = if (content.type.equals("series", ignoreCase = true)) {
                             if (isDark) Color(0xFFC084FC) else Color(0xFF9333EA)
                         } else {
@@ -827,7 +831,8 @@ fun ContentCard(
                             text = content.year.toString(),
                             fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = CompactTextStyle
                         )
                     }
 
@@ -844,7 +849,8 @@ fun ContentCard(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = CompactTextStyle
                         )
                     }
                 }
@@ -864,7 +870,8 @@ fun ContentCard(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = CompactTextStyle
                         )
                     }
 
@@ -875,7 +882,8 @@ fun ContentCard(
                             fontWeight = FontWeight.Bold,
                             color = if (isDark) Color(0xFF10B981) else Color(0xFF059669),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = CompactTextStyle
                         )
                     }
                 }
