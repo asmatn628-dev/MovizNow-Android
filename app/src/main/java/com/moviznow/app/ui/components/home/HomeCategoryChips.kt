@@ -42,11 +42,12 @@ fun HomeCategoryChips(
     val scrollState = rememberScrollState()
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 0.dp,
         border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+            0.6.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -105,12 +106,12 @@ fun HomeCategoryChips(
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         if (isFilterActiveOrOpen) Color(0xFFF59E0B).copy(alpha = 0.15f)
-                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                        else MaterialTheme.colorScheme.surface
                     )
                     .border(
-                        1.dp,
+                        0.6.dp,
                         if (isFilterActiveOrOpen) Color(0xFFF59E0B).copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                         RoundedCornerShape(12.dp)
                     )
                     .clickable(onClick = onToggleFilters)
@@ -171,10 +172,10 @@ private fun CategoryPill(
             .then(
                 if (isSelected) Modifier.background(activeBrush)
                 else Modifier
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
+                    .background(MaterialTheme.colorScheme.surface)
                     .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                        0.6.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                         RoundedCornerShape(12.dp)
                     )
             )

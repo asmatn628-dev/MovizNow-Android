@@ -38,6 +38,7 @@ import com.moviznow.app.data.model.GenreItem
 import com.moviznow.app.data.model.LanguageItem
 import com.moviznow.app.data.model.QualityItem
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
 
@@ -147,10 +148,10 @@ fun HomeFilters(
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                     focusedBorderColor = Emerald500,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
@@ -181,7 +182,7 @@ fun HomeFilters(
                 Surface(
                     color = Color(0xFFEF4444).copy(alpha = 0.15f),
                     shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
+                    border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
                     modifier = Modifier
                         .tvFocusTarget(
                             label = "Clear All Filters",
@@ -215,11 +216,11 @@ fun HomeFilters(
             // Advanced Filters Toggle Button
             val isAdvancedActive = showAdvanced || selectedOttPlatform.isNotEmpty() || selectedResolution.isNotEmpty()
             Surface(
-                color = if (isAdvancedActive) Emerald500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = if (isAdvancedActive) Emerald500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(10.dp),
                 border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (isAdvancedActive) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    0.6.dp,
+                    if (isAdvancedActive) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                 ),
                 modifier = Modifier
                     .tvFocusTarget(
@@ -338,9 +339,9 @@ fun HomeFilters(
             exit = shrinkVertically() + fadeOut()
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                border = androidx.compose.foundation.BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -432,11 +433,11 @@ private fun FilterDropdownMenu(
 
     Box {
         Surface(
-            color = if (isSelected) Emerald500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            color = if (isSelected) Emerald500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
             shape = RoundedCornerShape(10.dp),
             border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (isSelected) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                0.6.dp,
+                if (isSelected) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
             ),
             modifier = Modifier
                 .tvFocusTarget(
@@ -504,7 +505,7 @@ private fun SelectableTag(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = RoundedCornerShape(6.dp)
     Box(
         modifier = Modifier
             .wrapContentSize()
@@ -518,13 +519,13 @@ private fun SelectableTag(
             .clip(pillShape)
             .background(
                 if (isSelected) Emerald500
-                else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                else MaterialTheme.colorScheme.surface,
                 pillShape
             )
             .border(
-                1.dp,
+                0.6.dp,
                 if (isSelected) Emerald500
-                else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                 pillShape
             )
             .clickable(onClick = onClick)
@@ -537,9 +538,7 @@ private fun SelectableTag(
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            style = androidx.compose.ui.text.TextStyle(
-                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
-            )
+            style = CrispCompactTextStyle
         )
     }
 }

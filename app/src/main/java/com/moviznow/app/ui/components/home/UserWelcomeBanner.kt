@@ -25,8 +25,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,13 +32,13 @@ import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
+import com.moviznow.app.ui.theme.CrispNumericTextStyle
 import com.moviznow.app.util.RoleUtils
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val CompactBannerTextStyle = TextStyle(
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
+private val CompactBannerTextStyle = CrispCompactTextStyle
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -172,9 +170,9 @@ fun UserWelcomeBanner(
     }
 
     val welcomeAccentColor = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
-    val pillBgColor = if (isDark) Color(0xFF27272A).copy(alpha = 0.85f) else Color(0xFFF4F4F5).copy(alpha = 0.92f)
-    val pillBorderColor = if (isDark) Color(0xFF3F3F46).copy(alpha = 0.65f) else Color(0xFFE4E4E7).copy(alpha = 0.85f)
-    val bottomDividerColor = if (isDark) Color(0xFF27272A).copy(alpha = 0.8f) else Color(0xFFE4E4E7).copy(alpha = 0.8f)
+    val pillBgColor = if (isDark) Color(0xFF171B24) else Color(0xFFF4F4F5)
+    val pillBorderColor = if (isDark) Color(0xFF282F3D) else Color(0xFFE4E4E7)
+    val bottomDividerColor = if (isDark) Color(0xFF1E2430) else Color(0xFFE4E4E7)
 
     Column(
         modifier = modifier
@@ -200,7 +198,7 @@ fun UserWelcomeBanner(
             Surface(
                 color = roleBg,
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, roleBorder),
+                border = BorderStroke(0.6.dp, roleBorder),
                 modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Text(
@@ -218,7 +216,7 @@ fun UserWelcomeBanner(
             Surface(
                 color = statusBg,
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, statusBorder),
+                border = BorderStroke(0.6.dp, statusBorder),
                 modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Row(
@@ -252,7 +250,7 @@ fun UserWelcomeBanner(
             Surface(
                 color = pillBgColor,
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, pillBorderColor),
+                border = BorderStroke(0.6.dp, pillBorderColor),
                 modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Row(
@@ -302,7 +300,7 @@ fun UserWelcomeBanner(
                             color = expiryValueColor,
                             fontWeight = FontWeight.Bold,
                             fontFamily = if (isLifetime) FontFamily.Default else FontFamily.Monospace,
-                            style = CompactBannerTextStyle
+                            style = if (isLifetime) CompactBannerTextStyle else CrispNumericTextStyle
                         )
                     }
                     if (showTopUpPlus) {
@@ -337,8 +335,8 @@ fun UserWelcomeBanner(
                 color = if (isRefreshing) welcomeAccentColor.copy(alpha = 0.18f) else pillBgColor,
                 shape = CircleShape,
                 border = BorderStroke(
-                    1.dp,
-                    if (isRefreshing) welcomeAccentColor.copy(alpha = 0.5f) else pillBorderColor
+                    0.6.dp,
+                    if (isRefreshing) welcomeAccentColor.copy(alpha = 0.55f) else pillBorderColor
                 ),
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
@@ -425,7 +423,7 @@ fun UserWelcomeBanner(
         Spacer(modifier = Modifier.height(8.dp))
         HorizontalDivider(
             color = bottomDividerColor,
-            thickness = 1.dp
+            thickness = 0.5.dp
         )
     }
 }

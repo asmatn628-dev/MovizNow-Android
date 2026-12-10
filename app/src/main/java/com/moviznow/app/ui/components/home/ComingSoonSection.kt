@@ -49,8 +49,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.repository.TmdbItemExtraDetails
 import com.moviznow.app.data.repository.TmdbRepository
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import com.moviznow.app.ui.components.QualityPill
 import com.moviznow.app.ui.components.ResponsiveCardLayout
 import com.moviznow.app.ui.components.buildPosterImageRequest
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.rememberResponsiveCardLayout
 import com.moviznow.app.ui.components.details.OttBadge
 import com.moviznow.app.ui.components.details.PosterLightboxModal
@@ -427,11 +430,11 @@ fun ComingSoonSection(
                 Brush.verticalGradient(
                     colors = listOf(
                         Color(0xFF10B981).copy(alpha = 0.08f),
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                        MaterialTheme.colorScheme.surface
                     )
                 )
             )
-            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.25f), RoundedCornerShape(20.dp))
+            .border(0.6.dp, Color(0xFF10B981).copy(alpha = 0.28f), RoundedCornerShape(20.dp))
             .padding(vertical = 14.dp)
     ) {
         // Top Header Row: Title + Subtitle + Share + Refresh + View All + Collapse
@@ -551,7 +554,7 @@ fun ComingSoonSection(
                             )
                             .clip(pillShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant, pillShape)
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), pillShape)
+                            .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), pillShape)
                             .clickable { isViewAllOpen = true }
                             .padding(horizontal = 10.dp, vertical = 4.5.dp),
                         contentAlignment = Alignment.Center
@@ -677,7 +680,7 @@ fun ComingSoonSection(
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f)),
+                            border = BorderStroke(0.6.dp, Color(0xFF10B981).copy(alpha = 0.45f)),
                             modifier = Modifier.tvFocusTarget(
                                 label = "Try Again",
                                 category = "BUTTON",
@@ -770,7 +773,8 @@ fun ComingSoonSection(
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            tonalElevation = 0.dp,
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
         ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Modal Header
@@ -997,8 +1001,8 @@ fun ComingSoonSection(
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                tonalElevation = 8.dp
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                tonalElevation = 0.dp
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(
@@ -1033,18 +1037,32 @@ fun ComingSoonSection(
                                                     scaleOnFocus = 1.03f
                                                 )
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(14.dp))
+                                                .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
                                                 .clickable {
                                                     lightboxImages = galleryList
                                                     lightboxInitialIndex = index
                                                     isLightboxOpen = true
                                                 }
                                         ) {
+                                            val galleryRequest = remember(imgUrl) {
+                                                val hdUrl = optimizeImageUrlForHd(imgUrl, 780)
+                                                ImageRequest.Builder(context.applicationContext)
+                                                    .data(hdUrl)
+                                                    .size(640, 960)
+                                                    .scale(Scale.FILL)
+                                                    .precision(Precision.AUTOMATIC)
+                                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                                    .allowHardware(true)
+                                                    .allowRgb565(false)
+                                                    .crossfade(false)
+                                                    .build()
+                                            }
                                             AsyncImage(
-                                                model = imgUrl,
+                                                model = galleryRequest,
                                                 contentDescription = "${currentSelected.title} gallery ${index + 1}",
                                                 contentScale = ContentScale.Crop,
-                                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                                                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             // Enlarge indicator badge
@@ -1123,7 +1141,7 @@ fun ComingSoonSection(
                                             .wrapContentSize()
                                             .clip(pillShape)
                                             .background(Color(0xFF10B981).copy(alpha = 0.14f), pillShape)
-                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), pillShape)
+                                            .border(0.6.dp, Color(0xFF10B981).copy(alpha = 0.4f), pillShape)
                                             .padding(horizontal = 8.5.dp, vertical = 3.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1156,7 +1174,7 @@ fun ComingSoonSection(
                                             .wrapContentSize()
                                             .clip(pillShape)
                                             .background(Color(0xFFF59E0B).copy(alpha = 0.15f), pillShape)
-                                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), pillShape)
+                                            .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.4f), pillShape)
                                             .padding(horizontal = 8.dp, vertical = 3.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1188,7 +1206,7 @@ fun ComingSoonSection(
                                         platform = ott,
                                         isSmall = false,
                                         showName = true,
-                                        showIcon = false
+                                        showIcon = true
                                     )
                                 }
                             }
@@ -1211,7 +1229,7 @@ fun ComingSoonSection(
                                                 .wrapContentSize()
                                                 .clip(pillShape)
                                                 .background(MaterialTheme.colorScheme.surfaceVariant, pillShape)
-                                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), pillShape)
+                                                .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), pillShape)
                                                 .padding(horizontal = 10.dp, vertical = 3.5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -1233,7 +1251,7 @@ fun ComingSoonSection(
                                 Surface(
                                     color = Color(0xFFF59E0B).copy(alpha = 0.12f),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
+                                    border = BorderStroke(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .tvFocusTarget(
@@ -1514,7 +1532,7 @@ private fun TmdbComingSoonCard(
                         model = imageRequest,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
-                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -1538,8 +1556,8 @@ private fun TmdbComingSoonCard(
                         .align(Alignment.TopStart)
                         .padding(6.dp)
                         .wrapContentSize()
-                        .background(Color.Black.copy(alpha = 0.78f), pillShape)
-                        .border(0.8.dp, Color(0xFF10B981).copy(alpha = 0.45f), pillShape)
+                        .background(Color.Black.copy(alpha = 0.82f), pillShape)
+                        .border(0.6.dp, Color(0xFF10B981).copy(alpha = 0.5f), pillShape)
                         .padding(horizontal = 6.5.dp, vertical = 2.5.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1586,7 +1604,7 @@ private fun TmdbComingSoonCard(
                             platform = item.ottPlatform,
                             isSmall = true,
                             showName = true,
-                            showIcon = false
+                            showIcon = true
                         )
                     }
 
@@ -1707,8 +1725,8 @@ private fun ComingSoonViewAllCard(
             )
             .clickable { onClick() },
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f))
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(0.6.dp, Color(0xFF10B981).copy(alpha = 0.4f))
     ) {
         Column(
             modifier = Modifier

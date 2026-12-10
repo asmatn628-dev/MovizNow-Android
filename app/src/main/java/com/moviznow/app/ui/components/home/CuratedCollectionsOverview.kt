@@ -52,9 +52,9 @@ private val CuratedScrimBrush = Brush.verticalGradient(
     )
 )
 private val CuratedPurple = Color(0xFF9333EA)
-private val CuratedBorderColor = CuratedPurple.copy(alpha = 0.3f)
+private val CuratedBorderColor = CuratedPurple.copy(alpha = 0.35f)
 private val CuratedBadgeBg = CuratedPurple.copy(alpha = 0.3f)
-private val CuratedBadgeBorder = BorderStroke(1.dp, CuratedPurple.copy(alpha = 0.5f))
+private val CuratedBadgeBorder = BorderStroke(0.6.dp, CuratedPurple.copy(alpha = 0.5f))
 
 @Composable
 fun CuratedCollectionsOverview(
@@ -91,7 +91,7 @@ fun CuratedCollectionsOverview(
                         .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(CuratedPurple.copy(alpha = 0.15f))
-                        .border(1.dp, CuratedPurple.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                        .border(0.6.dp, CuratedPurple.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -168,7 +168,7 @@ fun CuratedCollectionsOverview(
                             )
                             .clip(CuratedCardShape)
                             .background(Zinc800)
-                            .border(1.dp, CuratedBorderColor, CuratedCardShape)
+                            .border(0.6.dp, CuratedBorderColor, CuratedCardShape)
                             .clickable(onClick = onCardClick)
                     ) {
                         if (posterUrl.isNotEmpty()) {
@@ -179,7 +179,7 @@ fun CuratedCollectionsOverview(
                                 model = req,
                                 contentDescription = collection.title,
                                 contentScale = ContentScale.Crop,
-                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -249,8 +249,8 @@ fun CuratedCollectionsOverview(
                                     scaleOnFocus = 1.04f
                                 )
                                 .clip(CuratedCardShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                .border(1.dp, CuratedBorderColor, CuratedCardShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(0.6.dp, CuratedBorderColor, CuratedCardShape)
                                 .clickable(onClick = onViewAll),
                             contentAlignment = Alignment.Center
                         ) {

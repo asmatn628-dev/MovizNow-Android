@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -400,16 +401,21 @@ private fun NotificationItemRow(
     ) {
         // Thumbnail poster
         if (!notification.posterUrl.isNullOrEmpty()) {
+            val ctx = LocalContext.current
+            val thumbReq = remember(notification.posterUrl) {
+                buildPosterImageRequest(ctx, notification.posterUrl, isSmall = true)
+            }
             AsyncImage(
-                model = notification.posterUrl,
+                model = thumbReq,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
                 modifier = Modifier
                     .size(width = 44.dp, height = 60.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .border(
-                        0.5.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                        0.6.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                         RoundedCornerShape(8.dp)
                     )
             )

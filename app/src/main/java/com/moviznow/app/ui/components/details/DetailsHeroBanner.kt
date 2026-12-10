@@ -64,10 +64,14 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.util.ContentFormatters
-import com.moviznow.app.ui.components.DEFAULT_FALLBACK_POSTER
+import com.moviznow.app.ui.components.buildPosterImageRequest
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
+import com.moviznow.app.ui.theme.CrispNumericTextStyle
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -158,12 +162,13 @@ fun DetailsHeroBanner(
     }
 
     val backdropRequest = remember(backdrop) {
-        val cleanBackdrop = backdrop.trim()
+        val cleanBackdrop = optimizeImageUrlForHd(backdrop.trim(), 1280)
         val cacheKey = "${cleanBackdrop}_1280x720"
         ImageRequest.Builder(context.applicationContext)
             .data(cleanBackdrop)
             .size(1280, 720)
-            .precision(Precision.INEXACT)
+            .scale(Scale.FILL)
+            .precision(Precision.AUTOMATIC)
             .memoryCacheKey(cacheKey)
             .placeholderMemoryCacheKey(cacheKey)
             .diskCacheKey(cleanBackdrop)
@@ -176,22 +181,8 @@ fun DetailsHeroBanner(
     }
 
     val posterRequest = remember(content.posterUrl) {
-        val cleanPoster = content.posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
-        // Match ContentCard's exact RAM cache key (500x750) so the poster renders on Frame 0 with zero flicker
-        val cacheKey = "${cleanPoster}_500x750"
-        ImageRequest.Builder(context.applicationContext)
-            .data(cleanPoster)
-            .size(500, 750)
-            .precision(Precision.INEXACT)
-            .memoryCacheKey(cacheKey)
-            .placeholderMemoryCacheKey(cacheKey)
-            .diskCacheKey(cleanPoster)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .allowHardware(true)
-            .allowRgb565(false)
-            .crossfade(false)
-            .build()
+        // Share ContentCard's exact HD RAM cache key so the poster renders on Frame 0 with zero flash
+        buildPosterImageRequest(context, content.posterUrl, isSmall = false)
     }
 
     val themeBg = androidx.compose.material3.MaterialTheme.colorScheme.background
@@ -241,8 +232,8 @@ fun DetailsHeroBanner(
                         .then(
                             if (isSubscribedUpcoming) {
                                 Modifier.border(
-                                    1.dp,
-                                    Color(0xFF10B981).copy(alpha = 0.4f),
+                                    0.6.dp,
+                                    Color(0xFF10B981).copy(alpha = 0.45f),
                                     RoundedCornerShape(12.dp)
                                 )
                             } else Modifier
@@ -439,7 +430,7 @@ fun DetailsHeroBanner(
                             .tvFocusTarget(label = "Sample", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                             .clickable { onSampleClick() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -503,7 +494,7 @@ fun DetailsHeroBanner(
                             .tvFocusTarget(label = "Reviews", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                             .clickable { onReviewsClick() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -641,8 +632,8 @@ fun DetailsHeroBanner(
                         )
                         .tvFocusTarget(label = "Back", shape = RoundedCornerShape(50))
                         .clip(RoundedCornerShape(50))
-                        .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                        .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                        .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(50))
                         .clickable { onBack() }
                         .padding(horizontal = 14.dp, vertical = if (isLandscape) 6.dp else 8.dp),
                     contentAlignment = Alignment.Center
@@ -675,8 +666,8 @@ fun DetailsHeroBanner(
                                 modifier = Modifier
                                     .tvFocusTarget(label = "Share", shape = RoundedCornerShape(50))
                                     .clip(RoundedCornerShape(50))
-                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                                    .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                    .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(50))
                                     .clickable(enabled = !isConSharing) { onConShareClick() }
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
@@ -718,8 +709,8 @@ fun DetailsHeroBanner(
                             modifier = Modifier
                                 .tvFocusTarget(label = "Home", shape = RoundedCornerShape(50))
                                 .clip(RoundedCornerShape(50))
-                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                                .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(50))
                                 .clickable { onHome() }
                                 .padding(horizontal = 14.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
@@ -751,8 +742,8 @@ fun DetailsHeroBanner(
                             modifier = Modifier
                                 .tvFocusTarget(label = "Home", shape = RoundedCornerShape(50))
                                 .clip(RoundedCornerShape(50))
-                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                                .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(50))
                                 .clickable { onHome() }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
@@ -779,8 +770,8 @@ fun DetailsHeroBanner(
                                 modifier = Modifier
                                     .tvFocusTarget(label = "Share", shape = RoundedCornerShape(50))
                                     .clip(RoundedCornerShape(50))
-                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                                    .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(50))
+                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                    .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(50))
                                     .clickable(enabled = !isConSharing) { onConShareClick() }
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
@@ -850,7 +841,7 @@ fun DetailsHeroBanner(
                             .tvFocusTarget(label = "Poster", shape = RoundedCornerShape(16.dp))
                             .clip(RoundedCornerShape(16.dp))
                             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.5.dp, glowBrush, RoundedCornerShape(16.dp))
+                            .border(1.dp, glowBrush, RoundedCornerShape(16.dp))
                             .clickable { onPosterClick() }
                     ) {
                         AsyncImage(
@@ -870,8 +861,8 @@ fun DetailsHeroBanner(
                             .fillMaxWidth()
                             .tvFocusTarget(label = "View More", shape = RoundedCornerShape(10.dp))
                             .clip(RoundedCornerShape(10.dp))
-                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f))
-                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
+                            .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                             .clickable { onPosterClick() }
                             .padding(horizontal = 6.dp, vertical = if (isLandscape) 4.dp else 5.dp),
                         contentAlignment = Alignment.Center
@@ -911,10 +902,8 @@ fun DetailsHeroBanner(
                     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)
                 ) {
                     // Badges FlowRow: Perfect Capsule Chip Bubbles with exact label text
-                    val pillShape = RoundedCornerShape(50)
-                    val compactBadgeTextStyle = androidx.compose.ui.text.TextStyle(
-                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
-                    )
+                    val pillShape = RoundedCornerShape(6.dp)
+                    val compactBadgeTextStyle = CrispCompactTextStyle
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -948,8 +937,8 @@ fun DetailsHeroBanner(
                                 modifier = Modifier
                                     .wrapContentSize()
                                     .clip(pillShape)
-                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f), pillShape)
-                                    .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), pillShape)
+                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant, pillShape)
+                                    .border(0.6.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), pillShape)
                                     .padding(horizontal = 8.5.dp, vertical = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -959,7 +948,7 @@ fun DetailsHeroBanner(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    style = compactBadgeTextStyle
+                                    style = CrispNumericTextStyle
                                 )
                             }
                         }
@@ -982,7 +971,7 @@ fun DetailsHeroBanner(
                                         ),
                                         pillShape
                                     )
-                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f), pillShape)
+                                    .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.5f), pillShape)
                                     .padding(horizontal = 8.5.dp, vertical = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1007,7 +996,7 @@ fun DetailsHeroBanner(
                                     .wrapContentSize()
                                     .clip(pillShape)
                                     .background(qBgColor, pillShape)
-                                    .border(0.5.dp, qTextColor.copy(alpha = 0.25f), pillShape)
+                                    .border(0.5.dp, qTextColor.copy(alpha = 0.28f), pillShape)
                                     .padding(horizontal = 8.5.dp, vertical = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1029,7 +1018,7 @@ fun DetailsHeroBanner(
                                     .wrapContentSize()
                                     .clip(pillShape)
                                     .background(Color(0xFFF59E0B).copy(alpha = 0.16f), pillShape)
-                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), pillShape)
+                                    .border(0.6.dp, Color(0xFFF59E0B).copy(alpha = 0.45f), pillShape)
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1050,19 +1039,19 @@ fun DetailsHeroBanner(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        style = compactBadgeTextStyle
+                                        style = CrispNumericTextStyle
                                     )
                                 }
                             }
                         }
 
-                        // OTT Chip Bubble (Exact label only, no extra icon)
+                        // OTT Chip Bubble with Crisp Vector Icon
                         if (content.ottPlatform.isNotBlank()) {
                             OttBadge(
                                 platform = content.ottPlatform,
                                 isSmall = false,
                                 showName = true,
-                                showIcon = false
+                                showIcon = true
                             )
                         }
                     }
@@ -1123,7 +1112,7 @@ private fun ActionPill(
                 else inactiveBg
             )
             .border(
-                1.dp,
+                0.6.dp,
                 if (active) activeBgColor
                 else inactiveBorder,
                 RoundedCornerShape(12.dp)

@@ -49,8 +49,14 @@ import com.moviznow.app.data.download.DownloadStatus
 import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.FilterQuality
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -361,10 +367,25 @@ fun PosterLightboxModal(
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        val rawPageUrl = displayImages[page]
+                        val fullHdRequest = remember(rawPageUrl) {
+                            val hdUrl = optimizeImageUrlForHd(rawPageUrl, 1600)
+                            ImageRequest.Builder(context.applicationContext)
+                                .data(hdUrl)
+                                .size(2048, 2048)
+                                .scale(Scale.FIT)
+                                .precision(Precision.AUTOMATIC)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .allowHardware(true)
+                                .allowRgb565(false)
+                                .crossfade(false)
+                                .build()
+                        }
                         AsyncImage(
-                            model = displayImages[page],
+                            model = fullHdRequest,
                             contentDescription = "$title gallery image ${page + 1}",
-                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -493,12 +514,27 @@ fun PosterLightboxModal(
                                             }
                                         }
                                 ) {
+                                    val thumbRequest = remember(imgUrl) {
+                                        val hdThumbUrl = optimizeImageUrlForHd(imgUrl, 500)
+                                        ImageRequest.Builder(context.applicationContext)
+                                            .data(hdThumbUrl)
+                                            .size(240, 360)
+                                            .scale(Scale.FILL)
+                                            .precision(Precision.AUTOMATIC)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .allowHardware(true)
+                                            .allowRgb565(false)
+                                            .crossfade(false)
+                                            .build()
+                                    }
                                     AsyncImage(
-                                        model = imgUrl,
+                                        model = thumbRequest,
                                         contentDescription = "Thumbnail ${index + 1}",
+                                        filterQuality = FilterQuality.High,
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop,
-                                        alpha = if (isSelected) 1f else 0.5f
+                                        alpha = if (isSelected) 1f else 0.55f
                                     )
                                 }
                             }

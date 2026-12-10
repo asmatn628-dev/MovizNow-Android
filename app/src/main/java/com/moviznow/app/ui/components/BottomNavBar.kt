@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
 
@@ -53,12 +54,12 @@ fun BottomNavBar(
     if (isVertical) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             modifier = modifier.fillMaxHeight()
         ) {
             Row(modifier = Modifier.fillMaxHeight()) {
                 VerticalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                     thickness = 0.5.dp,
                     modifier = Modifier.fillMaxHeight()
                 )
@@ -146,6 +147,7 @@ fun BottomNavBar(
                             }
                             Text(
                                 text = screen.title,
+                                style = CrispCompactTextStyle,
                                 fontSize = 10.sp,
                                 fontWeight = if (showTvFocus || isSelected) FontWeight.ExtraBold else FontWeight.Medium,
                                 color = when {
@@ -164,11 +166,16 @@ fun BottomNavBar(
         return
     }
 
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        modifier = modifier
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+            thickness = 0.5.dp
+        )
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
         bottomNavScreens.forEach { screen ->
             val isSelected = currentRoute == screen.route
             var isFocused by remember(screen.route) { mutableStateOf(false) }
@@ -222,7 +229,7 @@ fun BottomNavBar(
                 label = {
                     Text(
                         text = screen.title,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = CrispCompactTextStyle,
                         fontSize = 11.sp,
                         fontWeight = if (showTvFocus || isSelected) FontWeight.ExtraBold else FontWeight.Medium,
                         color = if (showTvFocus) Emerald400 else Color.Unspecified,
@@ -238,6 +245,7 @@ fun BottomNavBar(
                     unselectedTextColor = if (showTvFocus) Emerald400 else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             )
+        }
         }
     }
 }

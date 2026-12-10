@@ -88,7 +88,7 @@ fun RecentlyViewedSection(
                         .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Emerald500.copy(alpha = 0.15f))
-                        .border(1.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                        .border(0.6.dp, Emerald500.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

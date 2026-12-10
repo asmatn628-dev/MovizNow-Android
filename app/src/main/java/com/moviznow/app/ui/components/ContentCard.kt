@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.ImdbRatingRepository
@@ -50,7 +52,59 @@ import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.details.OttBadge
 
 const val DEFAULT_FALLBACK_POSTER =
-    "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=400&auto=format&fit=crop&q=80"
+    "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=600&auto=format&fit=crop&q=85"
+
+private val TMDB_SIZE_REGEX = Regex("/t/p/(?:w\\d+|original)/")
+private val UNSPLASH_W_REGEX = Regex("([?&])w=\\d+")
+private val UNSPLASH_Q_REGEX = Regex("([?&])q=\\d+")
+private val GOOGLE_AVATAR_SIZE_REGEX = Regex("=s\\d+(-[a-zA-Z]+)?")
+
+fun optimizeImageUrlForHd(rawUrl: String, targetWidth: Int = 600): String {
+    val clean = rawUrl.trim()
+    if (clean.isEmpty()) return ""
+
+    if (clean.contains("image.tmdb.org/t/p/", ignoreCase = true)) {
+        val tmdbSize = when {
+            targetWidth <= 500 -> "w500"
+            targetWidth <= 850 -> "w780"
+            targetWidth <= 1350 -> "w1280"
+            else -> "original"
+        }
+        return clean.replace(TMDB_SIZE_REGEX, "/t/p/$tmdbSize/")
+    }
+
+    if (clean.contains("images.unsplash.com", ignoreCase = true)) {
+        var result = if (UNSPLASH_W_REGEX.containsMatchIn(clean)) {
+            clean.replace(UNSPLASH_W_REGEX, "$1w=$targetWidth")
+        } else {
+            val sep = if (clean.contains("?")) "&" else "?"
+            "$clean${sep}w=$targetWidth"
+        }
+        result = if (UNSPLASH_Q_REGEX.containsMatchIn(result)) {
+            result.replace(UNSPLASH_Q_REGEX, "$1q=85")
+        } else {
+            "$result&q=85"
+        }
+        if (!result.contains("auto=format", ignoreCase = true)) {
+            result = "$result&auto=format"
+        }
+        return result
+    }
+
+    if (clean.contains("googleusercontent.com", ignoreCase = true)) {
+        val avatarSize = targetWidth.coerceIn(192, 512)
+        return if (GOOGLE_AVATAR_SIZE_REGEX.containsMatchIn(clean)) {
+            clean.replace(GOOGLE_AVATAR_SIZE_REGEX) { match ->
+                val suffix = match.groupValues.getOrElse(1) { "" }
+                "=s$avatarSize$suffix"
+            }
+        } else {
+            clean
+        }
+    }
+
+    return clean
+}
 
 private val CinemaCardBorderBrush = Brush.linearGradient(
     colors = listOf(
@@ -74,25 +128,33 @@ private val RecentlyOpenedBrush = Brush.linearGradient(
 
 private val PosterBottomScrimBrush = Brush.verticalGradient(
     0.0f to Color.Transparent,
-    0.65f to Color.Transparent,
-    1.0f to Color.Black.copy(alpha = 0.58f)
+    0.68f to Color.Transparent,
+    1.0f to Color.Black.copy(alpha = 0.56f)
 )
 
-private val PillShape = RoundedCornerShape(50)
+private val CardBadgeShape = RoundedCornerShape(6.dp)
+private val CrispLineHeight = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None
+)
 private val CompactTextStyle = androidx.compose.ui.text.TextStyle(
-    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = CrispLineHeight
+)
+private val CompactNumericTextStyle = CompactTextStyle.copy(
+    fontFeatureSettings = "tnum"
 )
 
-private val CardInnerShapeNormal = RoundedCornerShape(14.5.dp)
-private val CardInnerShapeSmall = RoundedCornerShape(10.5.dp)
+private val CardInnerShapeNormal = RoundedCornerShape(14.4.dp)
+private val CardInnerShapeSmall = RoundedCornerShape(10.4.dp)
 
-private val WatchedBadgeBg = Color(0xFF059669).copy(alpha = 0.92f)
-private val ImdbBadgeBg = Color(0xFF09090B).copy(alpha = 0.84f)
+private val WatchedBadgeBg = Color(0xFF059669).copy(alpha = 0.94f)
+private val ImdbBadgeBg = Color(0xFF09090B).copy(alpha = 0.88f)
 private val ImdbBadgeBorder = Color(0xFFFACC15).copy(alpha = 0.45f)
 private val StarYellow = Color(0xFFFACC15)
 private val DraftBadgeBg = Color(0xFFF59E0B)
 private val ScoBadgeBg = Color(0xFFEC4899)
-private val VipGoldBadgeBg = Color(0xFF09090B).copy(alpha = 0.88f)
+private val VipGoldBadgeBg = Color(0xFF09090B).copy(alpha = 0.90f)
 private val VipGoldAccent = Color(0xFFFBBF24)
 private val PendingGoldBadgeBg = Color(0xFFF59E0B)
 private val SeasonBadgeBg = Color(0xFF10B981)
@@ -102,17 +164,19 @@ fun buildPosterImageRequest(
     posterUrl: String,
     isSmall: Boolean = false
 ): ImageRequest {
-    val cleanUrl = posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
-    val targetW = if (isSmall) 360 else 500
-    val targetH = if (isSmall) 540 else 750
-    val cacheKey = "${cleanUrl}_${targetW}x${targetH}"
+    val rawClean = posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER }
+    val optimizedUrl = optimizeImageUrlForHd(rawClean, if (isSmall) 500 else 780)
+    val targetW = if (isSmall) 500 else 640
+    val targetH = if (isSmall) 750 else 960
+    val cacheKey = "${optimizedUrl}_${targetW}x${targetH}"
     return ImageRequest.Builder(context.applicationContext)
-        .data(cleanUrl)
+        .data(optimizedUrl)
         .size(targetW, targetH)
-        .precision(Precision.INEXACT)
+        .scale(Scale.FILL)
+        .precision(Precision.AUTOMATIC)
         .memoryCacheKey(cacheKey)
         .placeholderMemoryCacheKey(cacheKey)
-        .diskCacheKey(cleanUrl)
+        .diskCacheKey(optimizedUrl)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
         .allowHardware(true)
@@ -165,20 +229,20 @@ fun QualityPill(
     Box(
         modifier = modifier
             .wrapContentSize()
-            .background(qBgColor, PillShape)
-            .border(0.5.dp, qTextColor.copy(alpha = 0.2f), PillShape)
+            .background(qBgColor, CardBadgeShape)
+            .border(0.5.dp, qTextColor.copy(alpha = 0.22f), CardBadgeShape)
             .padding(
                 horizontal = if (isSmall) 6.dp else 7.dp,
-                vertical = if (isSmall) 2.dp else 2.5.dp
+                vertical = if (isSmall) 2.5.dp else 3.dp
             ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = cleanLabel,
             color = qTextColor,
-            fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+            fontSize = if (isSmall) 7.5.sp else 8.5.sp,
             fontWeight = FontWeight.Black,
-            letterSpacing = 0.2.sp,
+            letterSpacing = 0.15.sp,
             maxLines = 1,
             style = CompactTextStyle
         )
@@ -370,22 +434,22 @@ fun ContentCard(
         else -> LightCardBorderBrush
     }
     val surfaceColor = MaterialTheme.colorScheme.surface
-    val outerRadiusDp = if (isSmall) 12.dp else 16.dp
-    val innerRadiusDp = if (isSmall) 10.5.dp else 14.5.dp
+    val outerRadiusDp = if (isSmall) 11.dp else 15.dp
+    val innerRadiusDp = if (isSmall) 10.4.dp else 14.4.dp
 
     val cardCategory = if (content.type.equals("series", ignoreCase = true)) "SERIES" else "MOVIE"
     val cardFocusLabel = remember(formattedTitle, content.year) {
         if (content.year > 0) "$formattedTitle (${content.year})" else formattedTitle
     }
 
-    // Sleek Obsidian card frame with subtle hairline accent (1dp border -> elevated surface)
+    // Sleek Obsidian card frame with true hairline border
     Box(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(cardWidth))
             .drawWithCache {
                 val outerCorner = CornerRadius(outerRadiusDp.toPx(), outerRadiusDp.toPx())
                 val innerCorner = CornerRadius(innerRadiusDp.toPx(), innerRadiusDp.toPx())
-                val strokePx = if (isRecentlyOpened) 1.5.dp.toPx() else 0.85.dp.toPx()
+                val strokePx = if (isRecentlyOpened) 1.5.dp.toPx() else 0.6.dp.toPx()
                 onDrawBehind {
                     drawRoundRect(
                         brush = outerBorderBrush,
@@ -399,7 +463,7 @@ fun ContentCard(
                     )
                 }
             }
-            .padding(if (isRecentlyOpened) 1.5.dp else 0.85.dp)
+            .padding(if (isRecentlyOpened) 1.5.dp else 0.6.dp)
             .tvFocusTarget(
                 label = cardFocusLabel,
                 category = cardCategory,
@@ -424,7 +488,7 @@ fun ContentCard(
                     model = imageRequest,
                     contentDescription = content.title,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -436,8 +500,9 @@ fun ContentCard(
                 )
 
                 // TOP-LEFT BADGES: Watched, IMDb Rating, Draft, SCO, Pending/Restricted Lock
-                val pillShape = PillShape
+                val badgeShape = CardBadgeShape
                 val compactTextStyle = CompactTextStyle
+                val compactNumStyle = CompactNumericTextStyle
 
                 Column(
                     modifier = Modifier
@@ -451,30 +516,30 @@ fun ContentCard(
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(WatchedBadgeBg, pillShape)
+                                .background(WatchedBadgeBg, badgeShape)
                                 .padding(
                                     horizontal = if (isSmall) 5.5.dp else 6.5.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                    vertical = if (isSmall) 2.5.dp else 3.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 modifier = Modifier.wrapContentSize(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Watched",
                                     tint = Color.White,
-                                    modifier = Modifier.size(if (isSmall) 8.dp else 9.dp)
+                                    modifier = Modifier.size(if (isSmall) 8.5.dp else 9.5.dp)
                                 )
                                 Text(
                                     text = "WATCHED",
                                     color = Color.White,
-                                    fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                    fontSize = if (isSmall) 7.5.sp else 8.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.2.sp,
+                                    letterSpacing = 0.15.sp,
                                     maxLines = 1,
                                     style = compactTextStyle
                                 )
@@ -487,32 +552,32 @@ fun ContentCard(
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(ImdbBadgeBg, pillShape)
-                                .border(0.8.dp, ImdbBadgeBorder, pillShape)
+                                .background(ImdbBadgeBg, badgeShape)
+                                .border(0.5.dp, ImdbBadgeBorder, badgeShape)
                                 .padding(
                                     horizontal = if (isSmall) 5.5.dp else 6.5.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                    vertical = if (isSmall) 2.5.dp else 3.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 modifier = Modifier.wrapContentSize(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Star,
                                     contentDescription = null,
                                     tint = StarYellow,
-                                    modifier = Modifier.size(if (isSmall) 8.5.dp else 10.dp)
+                                    modifier = Modifier.size(if (isSmall) 9.dp else 10.5.dp)
                                 )
                                 Text(
                                     text = cleanRating,
                                     color = StarYellow,
-                                    fontSize = if (isSmall) 8.sp else 9.5.sp,
+                                    fontSize = if (isSmall) 8.5.sp else 10.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 1,
-                                    style = compactTextStyle
+                                    style = compactNumStyle
                                 )
                             }
                         }
@@ -523,17 +588,17 @@ fun ContentCard(
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(DraftBadgeBg, pillShape)
+                                .background(DraftBadgeBg, badgeShape)
                                 .padding(
                                     horizontal = if (isSmall) 5.5.dp else 6.5.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                    vertical = if (isSmall) 2.5.dp else 3.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "DRAFT",
                                 color = Color.White,
-                                fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                fontSize = if (isSmall) 7.5.sp else 8.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 style = compactTextStyle
@@ -546,10 +611,10 @@ fun ContentCard(
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(ScoBadgeBg, pillShape)
+                                .background(ScoBadgeBg, badgeShape)
                                 .padding(
                                     horizontal = if (isSmall) 5.5.dp else 6.5.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                    vertical = if (isSmall) 2.5.dp else 3.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -562,12 +627,12 @@ fun ContentCard(
                                     imageVector = Icons.Default.Star,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(if (isSmall) 7.5.dp else 8.5.dp)
+                                    modifier = Modifier.size(if (isSmall) 8.dp else 9.dp)
                                 )
                                 Text(
                                     text = "SCO",
                                     color = Color.White,
-                                    fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                    fontSize = if (isSmall) 7.5.sp else 8.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     style = compactTextStyle
@@ -576,20 +641,20 @@ fun ContentCard(
                         }
                     }
 
-                    // 5. VIP / Pending Aspirational Badge (replaces negative red RESTRICTED pill)
+                    // 5. VIP / Pending Aspirational Badge
                     if (isLocked) {
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(if (isPending) PendingGoldBadgeBg else VipGoldBadgeBg, pillShape)
+                                .background(if (isPending) PendingGoldBadgeBg else VipGoldBadgeBg, badgeShape)
                                 .border(
-                                    0.8.dp,
+                                    0.5.dp,
                                     if (isPending) Color.Transparent else VipGoldAccent.copy(alpha = 0.65f),
-                                    pillShape
+                                    badgeShape
                                 )
                                 .padding(
                                     horizontal = if (isSmall) 5.5.dp else 6.5.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                    vertical = if (isSmall) 2.5.dp else 3.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -602,14 +667,14 @@ fun ContentCard(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = null,
                                     tint = if (isPending) Color.Black else VipGoldAccent,
-                                    modifier = Modifier.size(if (isSmall) 7.5.dp else 8.5.dp)
+                                    modifier = Modifier.size(if (isSmall) 8.dp else 9.dp)
                                 )
                                 Text(
                                     text = if (isPending) "UNLOCK" else "VIP",
                                     color = if (isPending) Color.Black else VipGoldAccent,
-                                    fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                    fontSize = if (isSmall) 7.5.sp else 8.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.3.sp,
+                                    letterSpacing = 0.25.sp,
                                     maxLines = 1,
                                     style = compactTextStyle
                                 )
@@ -635,13 +700,13 @@ fun ContentCard(
                         )
                     }
 
-                    // 2. OTT Platform Chip Bubble (shown on normal cards to keep small cards clean)
+                    // 2. OTT Platform Chip Bubble (with crisp brand icon matching Web ContentCard)
                     if (effectiveOttPlatform.isNotBlank() && !isSmall) {
                         OttBadge(
                             platform = effectiveOttPlatform,
                             isSmall = true,
                             showName = true,
-                            showIcon = false
+                            showIcon = true
                         )
                     }
 
@@ -650,20 +715,20 @@ fun ContentCard(
                         Box(
                             modifier = Modifier
                                 .wrapContentSize()
-                                .background(SeasonBadgeBg, pillShape)
+                                .background(SeasonBadgeBg, badgeShape)
                                 .padding(
                                     horizontal = if (isSmall) 6.dp else 7.dp,
-                                    vertical = if (isSmall) 2.dp else 2.5.dp
+                                    vertical = if (isSmall) 2.5.dp else 3.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = matchingSeasonBadgeText,
                                 color = Color.White,
-                                fontSize = if (isSmall) 6.5.sp else 7.5.sp,
+                                fontSize = if (isSmall) 7.5.sp else 8.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
-                                style = compactTextStyle
+                                style = compactNumStyle
                             )
                         }
                     }
@@ -675,17 +740,17 @@ fun ContentCard(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(start = if (isSmall) 5.dp else 6.dp, bottom = if (playbackProgressFraction != null) 8.dp else 6.dp)
-                            .background(Color(0xFF09090B).copy(alpha = 0.86f), pillShape)
-                            .border(0.8.dp, SeasonBadgeBg.copy(alpha = 0.7f), pillShape)
+                            .background(Color(0xFF09090B).copy(alpha = 0.88f), badgeShape)
+                            .border(0.5.dp, SeasonBadgeBg.copy(alpha = 0.7f), badgeShape)
                             .padding(horizontal = 6.dp, vertical = 2.5.dp)
                     ) {
                         Text(
                             text = resumeLabel,
                             color = Color(0xFF34D399),
-                            fontSize = if (isSmall) 7.sp else 8.sp,
+                            fontSize = if (isSmall) 7.5.sp else 8.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
-                            style = compactTextStyle
+                            style = compactNumStyle
                         )
                     }
                 }
@@ -786,14 +851,15 @@ fun ContentCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(if (useCompactFooter) 7.dp else 10.dp),
-                verticalArrangement = Arrangement.spacedBy(if (useCompactFooter) 2.dp else 3.dp)
+                    .padding(if (useCompactFooter) 7.5.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (useCompactFooter) 2.5.dp else 3.5.dp)
             ) {
-                // Title: up to 3 lines on normal portrait cards, 2 lines on small/landscape cards so full card fits vertically
+                // Title: up to 3 lines on normal portrait cards, 2 lines on small/landscape cards
                 Text(
                     text = formattedTitle,
-                    fontSize = if (useCompactFooter) 11.5.sp else 13.5.sp,
-                    lineHeight = if (useCompactFooter) 14.5.sp else 17.sp,
+                    fontSize = if (useCompactFooter) 12.sp else 14.sp,
+                    lineHeight = if (useCompactFooter) 15.sp else 17.5.sp,
+                    letterSpacing = (-0.15).sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = if (useCompactFooter) 2 else 3,
@@ -801,7 +867,7 @@ fun ContentCard(
                     style = CompactTextStyle
                 )
 
-                // Type, Year & Runtime row with circular dot separator (keeps type clear without cluttering poster)
+                // Type, Year & Runtime row with circular dot separator
                 val typeTag = if (content.type.equals("series", ignoreCase = true)) "Series" else "Movie"
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -810,7 +876,7 @@ fun ContentCard(
                 ) {
                     Text(
                         text = typeTag,
-                        fontSize = if (useCompactFooter) 9.5.sp else 10.5.sp,
+                        fontSize = if (useCompactFooter) 10.sp else 11.sp,
                         fontWeight = FontWeight.Bold,
                         style = CompactTextStyle,
                         color = if (content.type.equals("series", ignoreCase = true)) {
@@ -823,34 +889,34 @@ fun ContentCard(
                     if (content.year > 0) {
                         Box(
                             modifier = Modifier
-                                .size(3.dp)
+                                .size(2.5.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.outline)
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
                         )
                         Text(
                             text = content.year.toString(),
-                            fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
+                            fontSize = if (useCompactFooter) 10.sp else 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = CompactTextStyle
+                            style = CompactNumericTextStyle
                         )
                     }
 
                     if (formattedRuntime.isNotBlank()) {
                         Box(
                             modifier = Modifier
-                                .size(3.dp)
+                                .size(2.5.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.outline)
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
                         )
                         Text(
                             text = formattedRuntime,
-                            fontSize = if (useCompactFooter) 9.5.sp else 11.sp,
+                            fontSize = if (useCompactFooter) 10.sp else 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = CompactTextStyle
+                            style = CompactNumericTextStyle
                         )
                     }
                 }
@@ -858,15 +924,15 @@ fun ContentCard(
                 // Genres & Languages section (always shown on full cards and in landscape mode)
                 if (showFullDetails && (genresText.isNotEmpty() || languagesText.isNotEmpty())) {
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                        thickness = 1.dp,
-                        modifier = Modifier.padding(top = if (useCompactFooter) 2.dp else 4.dp, bottom = 1.dp)
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(top = if (useCompactFooter) 2.dp else 3.dp, bottom = 1.dp)
                     )
 
                     if (genresText.isNotEmpty()) {
                         Text(
                             text = genresText,
-                            fontSize = if (useCompactFooter) 9.5.sp else 10.5.sp,
+                            fontSize = if (useCompactFooter) 10.sp else 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -878,9 +944,9 @@ fun ContentCard(
                     if (languagesText.isNotEmpty()) {
                         Text(
                             text = languagesText,
-                            fontSize = if (useCompactFooter) 10.sp else 11.sp,
+                            fontSize = if (useCompactFooter) 10.5.sp else 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color(0xFF10B981) else Color(0xFF059669),
+                            color = if (isDark) Color(0xFF34D399) else Color(0xFF059669),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = CompactTextStyle

@@ -16,14 +16,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.util.ContentFormatters
 
-private val OttPillShape = RoundedCornerShape(50)
+private val OttBadgeShape = RoundedCornerShape(6.dp)
 private val OttCompactTextStyle = TextStyle(
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None
+    )
 )
 
 @Composable
@@ -40,16 +45,16 @@ fun OttBadge(
 
     val bgColor = remember(config.primaryColorHex) { Color(config.primaryColorHex) }
     val textColor = remember(config.textColorHex) { Color(config.textColorHex) }
-    val borderColor = remember(config.textColorHex) { textColor.copy(alpha = 0.3f) }
+    val borderColor = remember(config.textColorHex) { textColor.copy(alpha = 0.28f) }
 
     Box(
         modifier = modifier
             .wrapContentSize()
-            .background(bgColor, OttPillShape)
-            .border(0.5.dp, borderColor, OttPillShape)
+            .background(bgColor, OttBadgeShape)
+            .border(0.5.dp, borderColor, OttBadgeShape)
             .padding(
                 horizontal = if (isSmall) 6.dp else 8.dp,
-                vertical = if (isSmall) 2.dp else 3.dp
+                vertical = if (isSmall) 2.5.dp else 3.5.dp
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -61,17 +66,17 @@ fun OttBadge(
                 OttLogoIcon(
                     platformKey = config.key,
                     tint = textColor,
-                    size = if (isSmall) 8.dp else 10.dp,
-                    modifier = Modifier.padding(end = if (showName) 3.dp else 0.dp)
+                    size = if (isSmall) 9.dp else 11.dp,
+                    modifier = Modifier.padding(end = if (showName) 3.5.dp else 0.dp)
                 )
             }
             if (showName) {
                 Text(
                     text = exactLabel,
                     color = textColor,
-                    fontSize = if (isSmall) 7.5.sp else 9.5.sp,
+                    fontSize = if (isSmall) 8.sp else 10.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.2.sp,
+                    letterSpacing = 0.15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = OttCompactTextStyle

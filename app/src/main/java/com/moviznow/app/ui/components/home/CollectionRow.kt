@@ -112,7 +112,7 @@ fun CollectionRow(
                         .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(iconBackground)
-                        .border(1.dp, iconTint.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                        .border(0.6.dp, iconTint.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -288,9 +288,9 @@ fun CollectionRow(
                                         scaleOnFocus = 1.04f
                                     )
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .border(
-                                        1.dp,
+                                        0.6.dp,
                                         iconTint.copy(alpha = 0.4f),
                                         RoundedCornerShape(14.dp)
                                     )

@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
@@ -37,12 +38,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.border
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.context.AppLanguage
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.context.AppThemeMode
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
@@ -283,10 +289,25 @@ fun SettingsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (!userProfile?.photoUrl.isNullOrBlank()) {
+                                    val avatarReq = remember(userProfile?.photoUrl) {
+                                        val hdUrl = optimizeImageUrlForHd(userProfile?.photoUrl.orEmpty(), 256)
+                                        ImageRequest.Builder(context.applicationContext)
+                                            .data(hdUrl)
+                                            .size(256, 256)
+                                            .scale(Scale.FILL)
+                                            .precision(Precision.AUTOMATIC)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .allowHardware(true)
+                                            .allowRgb565(false)
+                                            .crossfade(false)
+                                            .build()
+                                    }
                                     AsyncImage(
-                                        model = userProfile?.photoUrl,
+                                        model = avatarReq,
                                         contentDescription = "Profile Photo",
                                         contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .clip(RoundedCornerShape(18.dp))
@@ -811,8 +832,8 @@ fun SettingsScreen(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                tonalElevation = 6.dp,
+                border = androidx.compose.foundation.BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = dialogMaxWidth)
@@ -921,8 +942,8 @@ fun SettingsScreen(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                tonalElevation = 6.dp,
+                border = androidx.compose.foundation.BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = dialogMaxWidth)

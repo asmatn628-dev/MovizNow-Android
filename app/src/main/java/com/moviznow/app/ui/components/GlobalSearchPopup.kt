@@ -201,9 +201,9 @@ fun GlobalSearchPopup(
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-            tonalElevation = 8.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 16.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .safeDrawingPadding()
@@ -350,7 +350,7 @@ fun GlobalSearchPopup(
                 }
 
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                     thickness = 0.5.dp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
@@ -485,9 +485,9 @@ private fun MinimalSearchResultRow(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusTarget(
@@ -516,7 +516,7 @@ private fun MinimalSearchResultRow(
                 model = posterReq,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 modifier = Modifier
                     .width(36.dp)
                     .height(50.dp)

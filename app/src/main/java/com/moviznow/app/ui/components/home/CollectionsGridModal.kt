@@ -80,7 +80,8 @@ fun CollectionsGridModal(
                 .fillMaxHeight(if (isLandscape) 0.94f else 0.85f),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.background,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            tonalElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
@@ -146,7 +147,10 @@ fun CollectionsGridModal(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                    thickness = 0.5.dp
+                )
 
                 // Collections Grid
                 val uniqueCollections = remember(collections) { collections.distinctBy { it.id } }
@@ -178,7 +182,7 @@ fun CollectionsGridModal(
                                 )
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Zinc800)
-                                .border(1.dp, Color(0xFF9333EA).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                .border(0.6.dp, Color(0xFF9333EA).copy(alpha = 0.4f), RoundedCornerShape(16.dp))
                                 .clickable {
                                     onSelectCollection(collection)
                                     onClose()
@@ -193,7 +197,7 @@ fun CollectionsGridModal(
                                     model = imageRequest,
                                     contentDescription = collection.title,
                                     contentScale = ContentScale.Crop,
-                                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -220,8 +224,8 @@ fun CollectionsGridModal(
                             ) {
                                 Surface(
                                     color = Color(0xFF9333EA).copy(alpha = 0.3f),
-                                    shape = RoundedCornerShape(4.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF9333EA).copy(alpha = 0.5f))
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFF9333EA).copy(alpha = 0.5f))
                                 ) {
                                     Text(
                                         text = "Collection",

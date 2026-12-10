@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -48,6 +49,7 @@ import com.moviznow.app.data.util.ZipVideoEntry
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.ZipViewerModal
+import com.moviznow.app.ui.components.buildPosterImageRequest
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
@@ -823,6 +825,7 @@ fun DownloadsScreen(
                         model = previewModel,
                         contentDescription = activePreviewTask.fileName.ifBlank { activePreviewTask.title },
                         contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(12.dp))
@@ -1409,12 +1412,15 @@ private fun DownloadTaskCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val dlContext = LocalContext.current
                 val thumbModel: Any? = remember(task.id, task.status, task.filePath, task.posterUrl) {
                     val localFile = File(task.filePath)
                     if (task.isImage && isCompleted && localFile.exists()) {
                         localFile
                     } else {
-                        task.posterUrl.takeIf { it.isNotBlank() }
+                        task.posterUrl.takeIf { it.isNotBlank() }?.let { url ->
+                            buildPosterImageRequest(dlContext, url, isSmall = true)
+                        }
                     }
                 }
                 // Poster or File Type Icon
@@ -1423,6 +1429,7 @@ private fun DownloadTaskCard(
                         model = thumbModel,
                         contentDescription = task.title,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .width(50.dp)
                             .height(70.dp)
@@ -2071,10 +2078,15 @@ private fun DownloadSeriesPackCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (group.posterUrl.isNotBlank()) {
+                    val packContext = LocalContext.current
+                    val packPosterRequest = remember(group.posterUrl) {
+                        buildPosterImageRequest(packContext, group.posterUrl, isSmall = true)
+                    }
                     AsyncImage(
-                        model = group.posterUrl,
+                        model = packPosterRequest,
                         contentDescription = group.seriesTitle,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .width(50.dp)
                             .height(70.dp)

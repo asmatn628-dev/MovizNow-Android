@@ -928,10 +928,11 @@ fun HomeScreen(
             // Persistent Quick-Search Pill Bar (instant access to global search without hunting header icon)
             item(key = "home_quick_search_bar", contentType = "quick_search") {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(14.dp),
+                    tonalElevation = 0.dp,
                     border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
+                        0.6.dp,
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
                     ),
                     modifier = Modifier
@@ -1002,7 +1003,7 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(18.dp),
                         border = androidx.compose.foundation.BorderStroke(
-                            1.2.dp,
+                            0.8.dp,
                             Color(0xFFF59E0B).copy(alpha = 0.55f)
                         ),
                         modifier = Modifier
@@ -1133,7 +1134,7 @@ fun HomeScreen(
                     Surface(
                         color = Color(0xFFD97706).copy(alpha = 0.15f),
                         shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.4f)),
+                        border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFFD97706).copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -1184,7 +1185,7 @@ fun HomeScreen(
                     Surface(
                         color = Color(0xFFDC2626).copy(alpha = 0.15f),
                         shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.4f)),
+                        border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFFDC2626).copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -1336,7 +1337,7 @@ fun HomeScreen(
                     Surface(
                         color = Color(0xFF9333EA).copy(alpha = 0.15f),
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF9333EA).copy(alpha = 0.4f)),
+                        border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFF9333EA).copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 2.dp)
@@ -1847,7 +1848,7 @@ fun HomeScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
                     .padding(horizontal = 18.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)

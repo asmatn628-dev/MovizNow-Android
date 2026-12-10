@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.*
+import com.moviznow.app.ui.components.buildPosterImageRequest
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
@@ -946,10 +948,14 @@ fun MembershipScreen(
                                     .clickable { onContentClick(movie.id) }
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {
+                                    val posterRequest = remember(movie.posterUrl) {
+                                        buildPosterImageRequest(context, movie.posterUrl, isSmall = true)
+                                    }
                                     AsyncImage(
-                                        model = movie.posterUrl,
+                                        model = posterRequest,
                                         contentDescription = movie.title,
                                         contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }

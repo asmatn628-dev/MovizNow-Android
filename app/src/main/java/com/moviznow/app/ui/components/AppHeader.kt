@@ -14,19 +14,29 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.R
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
+import com.moviznow.app.ui.theme.CrispNumericTextStyle
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.ObsidianBg
 import com.moviznow.app.ui.theme.VipGold
@@ -68,11 +78,31 @@ fun AppHeader(
         "Profile & Account Menu"
     }
 
+    val context = LocalContext.current
+    val avatarRequest = remember(userProfile?.photoUrl) {
+        val rawUrl = userProfile?.photoUrl?.trim().orEmpty()
+        if (rawUrl.isEmpty()) null
+        else {
+            val hdUrl = optimizeImageUrlForHd(rawUrl, 256)
+            ImageRequest.Builder(context.applicationContext)
+                .data(hdUrl)
+                .size(128, 128)
+                .scale(Scale.FILL)
+                .precision(Precision.AUTOMATIC)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .allowHardware(true)
+                .allowRgb565(false)
+                .crossfade(false)
+                .build()
+        }
+    }
+
     if (isVertical) {
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            tonalElevation = 6.dp,
-            shadowElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = modifier.fillMaxHeight()
         ) {
             Row(modifier = Modifier.fillMaxHeight()) {
@@ -120,7 +150,7 @@ fun AppHeader(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (isDarkTheme) ObsidianBg else Color.White,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                            border = androidx.compose.foundation.BorderStroke(0.6.dp, Emerald500.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .size(36.dp)
                                 .tvFocusTarget(
@@ -156,8 +186,8 @@ fun AppHeader(
                         Surface(
                             shape = CircleShape,
                             color = if (hasActiveFilter || isSearchActive) Emerald500.copy(alpha = 0.15f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                            border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(0.8.dp, Emerald500) else null,
                             modifier = Modifier.size(36.dp)
                         ) {
                             IconButton(
@@ -183,7 +213,7 @@ fun AppHeader(
                             Surface(
                                 shape = CircleShape,
                                 color = Color(0xFFEF4444).copy(alpha = 0.15f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
+                                border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 IconButton(
@@ -209,7 +239,7 @@ fun AppHeader(
                         if (onToggleTheme != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 IconButton(
@@ -250,7 +280,7 @@ fun AppHeader(
                         if (showCartButton) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 IconButton(
@@ -284,7 +314,8 @@ fun AppHeader(
                                                     text = cartItemCount.toString(),
                                                     color = Color.Black,
                                                     fontSize = 8.sp,
-                                                    fontWeight = FontWeight.Black
+                                                    fontWeight = FontWeight.Black,
+                                                    style = CrispNumericTextStyle
                                                 )
                                             }
                                         }
@@ -322,8 +353,8 @@ fun AppHeader(
                         // User Profile Avatar Menu
                         Surface(
                             shape = CircleShape,
-                            color = if (!isGuest) Emerald500.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                            border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500) else null,
+                            color = if (!isGuest) Emerald500.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
                             modifier = Modifier.size(36.dp)
                         ) {
                             IconButton(
@@ -336,10 +367,12 @@ fun AppHeader(
                                     scaleOnFocus = 1.12f
                                 )
                             ) {
-                                if (userProfile != null && userProfile.photoUrl.isNotEmpty()) {
+                                if (avatarRequest != null) {
                                     AsyncImage(
-                                        model = userProfile.photoUrl,
+                                        model = avatarRequest,
                                         contentDescription = "User Avatar",
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
                                         modifier = Modifier
                                             .size(28.dp)
                                             .clip(CircleShape)
@@ -369,7 +402,7 @@ fun AppHeader(
                     }
                 }
                 VerticalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                     thickness = 0.5.dp,
                     modifier = Modifier.fillMaxHeight()
                 )
@@ -379,11 +412,12 @@ fun AppHeader(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-        tonalElevation = 6.dp,
-        shadowElevation = 4.dp,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -437,7 +471,7 @@ fun AppHeader(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (isDarkTheme) ObsidianBg else Color.White,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                        border = androidx.compose.foundation.BorderStroke(0.6.dp, Emerald500.copy(alpha = 0.45f)),
                         modifier = Modifier.size(34.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -471,8 +505,8 @@ fun AppHeader(
                 Surface(
                     shape = CircleShape,
                     color = if (hasActiveFilter || isSearchActive) Emerald500.copy(alpha = 0.15f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                    border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                    border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(0.8.dp, Emerald500) else null,
                     modifier = Modifier.size(36.dp)
                 ) {
                     IconButton(
@@ -499,7 +533,7 @@ fun AppHeader(
                     Surface(
                         shape = CircleShape,
                         color = Color(0xFFEF4444).copy(alpha = 0.15f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
+                        border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
                         modifier = Modifier.size(36.dp)
                     ) {
                         IconButton(
@@ -526,7 +560,7 @@ fun AppHeader(
                 if (onToggleTheme != null) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.size(36.dp)
                     ) {
                         IconButton(
@@ -568,7 +602,7 @@ fun AppHeader(
                 if (showCartButton) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.size(36.dp)
                     ) {
                         IconButton(
@@ -602,7 +636,8 @@ fun AppHeader(
                                             text = cartItemCount.toString(),
                                             color = Color.Black,
                                             fontSize = 8.sp,
-                                            fontWeight = FontWeight.Black
+                                            fontWeight = FontWeight.Black,
+                                            style = CrispNumericTextStyle
                                         )
                                     }
                                 }
@@ -641,7 +676,8 @@ fun AppHeader(
                                 text = t("Login"),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color.Black
+                                color = Color.Black,
+                                style = CrispCompactTextStyle
                             )
                         }
                     }
@@ -650,8 +686,8 @@ fun AppHeader(
                 // User Profile Avatar Menu
                 Surface(
                     shape = CircleShape,
-                    color = if (!isGuest) Emerald500.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                    border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.5.dp, Emerald500) else null,
+                    color = if (!isGuest) Emerald500.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
+                    border = if (!isGuest) androidx.compose.foundation.BorderStroke(1.dp, Emerald500) else null,
                     modifier = Modifier.size(36.dp)
                 ) {
                     IconButton(
@@ -664,10 +700,12 @@ fun AppHeader(
                             scaleOnFocus = 1.12f
                         )
                     ) {
-                        if (userProfile != null && userProfile.photoUrl.isNotEmpty()) {
+                        if (avatarRequest != null) {
                             AsyncImage(
-                                model = userProfile.photoUrl,
+                                model = avatarRequest,
                                 contentDescription = "User Avatar",
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(CircleShape)
@@ -695,6 +733,11 @@ fun AppHeader(
                     }
                 }
             }
+        }
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+            thickness = 0.5.dp
+        )
         }
     }
 }

@@ -42,6 +42,7 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.AutoMetadataEnricher
@@ -50,12 +51,16 @@ import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.DEFAULT_FALLBACK_POSTER
 import com.moviznow.app.ui.components.QualityPill
 import com.moviznow.app.ui.components.details.OttBadge
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.CrispCompactTextStyle
+import com.moviznow.app.ui.theme.CrispNumericTextStyle
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
 import com.moviznow.app.ui.theme.ObsidianBg
 import com.moviznow.app.ui.theme.ObsidianBorder
 import com.moviznow.app.ui.theme.ObsidianSurface
+import com.moviznow.app.ui.theme.Slate300
 import com.moviznow.app.ui.theme.VipGold
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -104,21 +109,24 @@ fun HomeHeroCarousel(
         }
     }
 
-    // Pre-warm all featured slide backdrops & posters with identical cache keys so scrolling back never flashes
+    // Pre-warm all featured slide backdrops & posters with identical HD cache keys so scrolling back never flashes
     LaunchedEffect(featuredItemIds) {
         val loader = context.imageLoader
         val appCtx = context.applicationContext
         items.forEach { rawItem ->
             val item = AutoMetadataEnricher.applyCachedEnrichment(appCtx, rawItem, updateAccessTimestamp = false)
-            val bg = item.backdropUrl.trim().ifEmpty { item.posterUrl.trim() }
-            val poster = item.posterUrl.trim().ifEmpty { item.backdropUrl.trim() }
+            val rawBg = item.backdropUrl.trim().ifEmpty { item.posterUrl.trim() }
+            val rawPoster = item.posterUrl.trim().ifEmpty { item.backdropUrl.trim() }
+            val bg = optimizeImageUrlForHd(rawBg, 1280)
+            val poster = optimizeImageUrlForHd(rawPoster, 780)
             if (bg.isNotEmpty()) {
                 val bgKey = "hero_bg_${bg}_1280x720"
                 loader.enqueue(
                     ImageRequest.Builder(appCtx)
                         .data(bg)
                         .size(1280, 720)
-                        .precision(Precision.INEXACT)
+                        .scale(Scale.FILL)
+                        .precision(Precision.AUTOMATIC)
                         .memoryCacheKey(bgKey)
                         .placeholderMemoryCacheKey(bgKey)
                         .diskCacheKey(bg)
@@ -131,12 +139,13 @@ fun HomeHeroCarousel(
                 )
             }
             if (poster.isNotEmpty()) {
-                val posterKey = "hero_poster_${poster}_500x750"
+                val posterKey = "hero_poster_${poster}_780x1170"
                 loader.enqueue(
                     ImageRequest.Builder(appCtx)
                         .data(poster)
-                        .size(500, 750)
-                        .precision(Precision.INEXACT)
+                        .size(780, 1170)
+                        .scale(Scale.FILL)
+                        .precision(Precision.AUTOMATIC)
                         .memoryCacheKey(posterKey)
                         .placeholderMemoryCacheKey(posterKey)
                         .diskCacheKey(poster)
@@ -172,8 +181,9 @@ fun HomeHeroCarousel(
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = if (isDark) ObsidianBg else Color(0xFFF8FAFC),
-            border = BorderStroke(1.dp, if (isDark) ObsidianBorder else Color(0xFFE4E4E7)),
+            border = BorderStroke(0.6.dp, if (isDark) ObsidianBorder else Color(0xFFE4E4E7)),
             shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(bannerHeight)
@@ -204,17 +214,20 @@ fun HomeHeroCarousel(
                     }
                     val hasDedicatedBackdrop = item.backdropUrl.isNotBlank()
                     val backdropUrl = remember(item.backdropUrl, item.posterUrl) {
-                        item.backdropUrl.trim().ifEmpty { item.posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER } }
+                        val raw = item.backdropUrl.trim().ifEmpty { item.posterUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER } }
+                        optimizeImageUrlForHd(raw, 1280)
                     }
                     val posterUrl = remember(item.posterUrl, item.backdropUrl) {
-                        item.posterUrl.trim().ifEmpty { item.backdropUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER } }
+                        val raw = item.posterUrl.trim().ifEmpty { item.backdropUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER } }
+                        optimizeImageUrlForHd(raw, 780)
                     }
                     val backdropRequest = remember(backdropUrl) {
                         val bgKey = "hero_bg_${backdropUrl}_1280x720"
                         ImageRequest.Builder(context.applicationContext)
                             .data(backdropUrl)
                             .size(1280, 720)
-                            .precision(Precision.INEXACT)
+                            .scale(Scale.FILL)
+                            .precision(Precision.AUTOMATIC)
                             .memoryCacheKey(bgKey)
                             .placeholderMemoryCacheKey(bgKey)
                             .diskCacheKey(backdropUrl)
@@ -226,11 +239,12 @@ fun HomeHeroCarousel(
                             .build()
                     }
                     val posterRequest = remember(posterUrl) {
-                        val posterKey = "hero_poster_${posterUrl}_500x750"
+                        val posterKey = "hero_poster_${posterUrl}_780x1170"
                         ImageRequest.Builder(context.applicationContext)
                             .data(posterUrl)
-                            .size(500, 750)
-                            .precision(Precision.INEXACT)
+                            .size(780, 1170)
+                            .scale(Scale.FILL)
+                            .precision(Precision.AUTOMATIC)
                             .memoryCacheKey(posterKey)
                             .placeholderMemoryCacheKey(posterKey)
                             .diskCacheKey(posterUrl)
@@ -273,7 +287,7 @@ fun HomeHeroCarousel(
                     }
 
                     val titleColor = if (isDark) Color.White else Color(0xFF09090B)
-                    val metaTextColor = if (isDark) Color(0xFFD4D4D8) else Color(0xFF3F3F46)
+                    val metaTextColor = if (isDark) Slate300 else Color(0xFF3F3F46)
                     val scrimColor = if (isDark) ObsidianBg else Color.White
 
                     Box(
@@ -394,10 +408,10 @@ fun HomeHeroCarousel(
                                             modifier = Modifier
                                                 .size(26.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isDark) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.82f))
+                                                .background(if (isDark) Color.Black.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.88f))
                                                 .border(
-                                                    0.8.dp,
-                                                    if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF09090B).copy(alpha = 0.10f),
+                                                    0.6.dp,
+                                                    if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF09090B).copy(alpha = 0.12f),
                                                     CircleShape
                                                 )
                                                 .tvFocusTarget(
@@ -419,10 +433,11 @@ fun HomeHeroCarousel(
 
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isDark) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.82f),
+                                        color = if (isDark) Color.Black.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.88f),
+                                        tonalElevation = 0.dp,
                                         border = BorderStroke(
-                                            0.8.dp,
-                                            if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF09090B).copy(alpha = 0.10f)
+                                            0.6.dp,
+                                            if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF09090B).copy(alpha = 0.12f)
                                         )
                                     ) {
                                         Text(
@@ -431,6 +446,7 @@ fun HomeHeroCarousel(
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
                                             color = metaTextColor,
+                                            style = CrispNumericTextStyle,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                         )
                                     }
@@ -446,10 +462,10 @@ fun HomeHeroCarousel(
                                             modifier = Modifier
                                                 .size(26.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isDark) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.82f))
+                                                .background(if (isDark) Color.Black.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.88f))
                                                 .border(
-                                                    0.8.dp,
-                                                    if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF09090B).copy(alpha = 0.10f),
+                                                    0.6.dp,
+                                                    if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF09090B).copy(alpha = 0.12f),
                                                     CircleShape
                                                 )
                                                 .tvFocusTarget(
@@ -506,7 +522,8 @@ fun HomeHeroCarousel(
                                                 text = cleanRating,
                                                 color = if (isDark) Color(0xFFFACC15) else Color(0xFFB45309),
                                                 fontSize = 11.sp,
-                                                fontWeight = FontWeight.Black
+                                                fontWeight = FontWeight.Black,
+                                                style = CrispNumericTextStyle
                                             )
                                         }
                                     }
@@ -525,6 +542,7 @@ fun HomeHeroCarousel(
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = metaTextColor,
+                                            style = CrispCompactTextStyle,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
@@ -537,6 +555,7 @@ fun HomeHeroCarousel(
                                     fontSize = if (isLandscape) 19.sp else 21.sp,
                                     fontWeight = FontWeight.Black,
                                     color = titleColor,
+                                    letterSpacing = (-0.3).sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     lineHeight = 24.sp
@@ -546,7 +565,7 @@ fun HomeHeroCarousel(
                                     Text(
                                         text = effectiveDescription,
                                         fontSize = 11.sp,
-                                        color = metaTextColor.copy(alpha = 0.88f),
+                                        color = metaTextColor,
                                         maxLines = if (isLandscape) 1 else 2,
                                         overflow = TextOverflow.Ellipsis,
                                         lineHeight = 14.5.sp
@@ -558,7 +577,7 @@ fun HomeHeroCarousel(
                                         text = "Cast: ${effectiveCast.joinToString(", ")}",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = metaTextColor.copy(alpha = 0.82f),
+                                        color = metaTextColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -608,7 +627,7 @@ fun HomeHeroCarousel(
                                     OutlinedButton(
                                         onClick = { onToggleWatchLater(item.id) },
                                         border = BorderStroke(
-                                            1.dp,
+                                            0.6.dp,
                                             when {
                                                 isWatchListed -> Emerald500.copy(alpha = 0.6f)
                                                 isDark -> Color.White.copy(alpha = 0.22f)
@@ -652,10 +671,11 @@ fun HomeHeroCarousel(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isDark) ObsidianSurface else Color.White,
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (isDark) Color.White.copy(alpha = 0.24f) else Color(0xFF09090B).copy(alpha = 0.12f)
+                                    0.6.dp,
+                                    if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF09090B).copy(alpha = 0.12f)
                                 ),
                                 shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier
                                     .width(if (isLandscape) 94.dp else 82.dp)
                                     .aspectRatio(2f / 3f)

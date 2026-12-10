@@ -22,9 +22,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -35,6 +37,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.context.AppLanguage
 import com.moviznow.app.data.context.AppThemeMode
 import com.moviznow.app.data.model.UserProfile
@@ -112,10 +118,10 @@ fun UserProfileMenu(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                0.6.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
             ),
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 20.dp,
             modifier = modifier
                 .fillMaxWidth()
@@ -162,7 +168,7 @@ fun UserProfileMenu(
                 }
 
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
                     thickness = 0.5.dp
                 )
 
@@ -217,9 +223,25 @@ fun UserProfileMenu(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (userProfile != null && userProfile.photoUrl.isNotBlank()) {
+                                        val avatarReq = remember(userProfile.photoUrl) {
+                                            val hdUrl = optimizeImageUrlForHd(userProfile.photoUrl, 256)
+                                            ImageRequest.Builder(context.applicationContext)
+                                                .data(hdUrl)
+                                                .size(256, 256)
+                                                .scale(Scale.FILL)
+                                                .precision(Precision.AUTOMATIC)
+                                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                                .diskCachePolicy(CachePolicy.ENABLED)
+                                                .allowHardware(true)
+                                                .allowRgb565(false)
+                                                .crossfade(false)
+                                                .build()
+                                        }
                                         AsyncImage(
-                                            model = userProfile.photoUrl,
+                                            model = avatarReq,
                                             contentDescription = "Avatar",
+                                            contentScale = ContentScale.Crop,
+                                            filterQuality = FilterQuality.High,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -888,8 +910,8 @@ fun UserProfileMenu(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                tonalElevation = 8.dp,
+                border = androidx.compose.foundation.BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .widthIn(max = if (isLandscape) 540.dp else 460.dp)

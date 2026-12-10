@@ -74,10 +74,16 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.repository.TmdbRepository
 import kotlinx.coroutines.Dispatchers
@@ -316,8 +322,9 @@ fun SharePreviewModal(
             Surface(
                 shape = RoundedCornerShape(if (isLandscape) 20.dp else 26.dp),
                 color = Color(0xFF09090B), // zinc-950
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                border = androidx.compose.foundation.BorderStroke(0.6.dp, Color(0xFF27272A)),
                 shadowElevation = 18.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = if (isLandscape) 640.dp else 520.dp)
@@ -565,16 +572,31 @@ fun SharePreviewModal(
                                                     )
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .border(
-                                                        width = if (isSelected) 2.dp else 1.dp,
+                                                        width = if (isSelected) 1.5.dp else 0.6.dp,
                                                         color = if (isSelected) accentColor else Color(0xFF27272A),
                                                         shape = RoundedCornerShape(12.dp)
                                                     )
                                                     .clickable { handleSelectPoster(imgUrl) }
                                             ) {
+                                                val galleryItemRequest = remember(imgUrl) {
+                                                    val hdUrl = optimizeImageUrlForHd(imgUrl, 780)
+                                                    ImageRequest.Builder(context.applicationContext)
+                                                        .data(hdUrl)
+                                                        .size(500, 750)
+                                                        .scale(Scale.FILL)
+                                                        .precision(Precision.AUTOMATIC)
+                                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                                        .allowHardware(true)
+                                                        .allowRgb565(false)
+                                                        .crossfade(false)
+                                                        .build()
+                                                }
                                                 AsyncImage(
-                                                    model = imgUrl,
+                                                    model = galleryItemRequest,
                                                     contentDescription = null,
                                                     contentScale = ContentScale.Crop,
+                                                    filterQuality = FilterQuality.High,
                                                     modifier = Modifier.fillMaxSize()
                                                 )
                                                 if (isSelected) {
@@ -705,13 +727,28 @@ fun SharePreviewModal(
                                         .aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0xFF18181B))
-                                        .border(1.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
+                                        .border(0.6.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
                                 ) {
                                     if (!activePosterUrl.isNullOrBlank()) {
+                                        val previewPosterRequest = remember(activePosterUrl) {
+                                            val hdUrl = optimizeImageUrlForHd(activePosterUrl.orEmpty(), 780)
+                                            ImageRequest.Builder(context.applicationContext)
+                                                .data(hdUrl)
+                                                .size(500, 750)
+                                                .scale(Scale.FILL)
+                                                .precision(Precision.AUTOMATIC)
+                                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                                .diskCachePolicy(CachePolicy.ENABLED)
+                                                .allowHardware(true)
+                                                .allowRgb565(false)
+                                                .crossfade(false)
+                                                .build()
+                                        }
                                         AsyncImage(
-                                            model = activePosterUrl,
+                                            model = previewPosterRequest,
                                             contentDescription = content.title,
                                             contentScale = ContentScale.Crop,
+                                            filterQuality = FilterQuality.High,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -779,7 +816,7 @@ fun SharePreviewModal(
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0xFF18181B))
-                                        .border(1.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
+                                        .border(0.6.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
                                         .clickable { handleCopy() }
                                         .padding(12.dp)
                                 ) {
@@ -872,7 +909,7 @@ fun SharePreviewModal(
                                     )
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0xFF27272A))
-                                    .border(1.dp, Color(0xFF3F3F46), RoundedCornerShape(14.dp))
+                                    .border(0.6.dp, Color(0xFF3F3F46), RoundedCornerShape(14.dp))
                                     .clickable(enabled = !isSharingText && !isSharingBoth) {
                                         handleShareText()
                                     },
