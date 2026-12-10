@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 
 @Composable
 fun OfflineBanner(
@@ -74,6 +76,16 @@ fun OfflineBanner(
     val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.115f).coerceIn(38f, 44f).dp else 50.dp
     val haloOuterSize = if (isLandscape) 80.dp else 110.dp
     val haloInnerSize = if (isLandscape) 60.dp else 80.dp
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val gateBg = MaterialTheme.colorScheme.background
+    val titleColor = MaterialTheme.colorScheme.onSurface
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    val outlineTextColor = MaterialTheme.colorScheme.onSurface
+    val blueHaloIconTint = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val amberHaloIconTint = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val retryPrimaryBg = if (isDark) Emerald500 else Emerald600
+    val retryPrimaryFg = if (isDark) Color.Black else Color.White
 
     if (!isAuthorizedRole) {
         val isLoggedIn = userProfile != null && !userProfile.isGuest
@@ -82,7 +94,7 @@ fun OfflineBanner(
             visible = true,
             onDismissRequest = {},
             style = ModalAnimationStyle.FULLSCREEN,
-            backdropColor = Color(0xFF09090B),
+            backdropColor = gateBg,
             dismissOnBackdropClick = false,
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)
         ) {
@@ -96,7 +108,7 @@ fun OfflineBanner(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF09090B))
+                    .background(gateBg)
                     .safeDrawingPadding()
                     .padding(horizontal = 20.dp, vertical = if (isLandscape) 12.dp else 24.dp),
                 contentAlignment = Alignment.Center
@@ -131,7 +143,7 @@ fun OfflineBanner(
                                     Icon(
                                         imageVector = Icons.Default.Login,
                                         contentDescription = null,
-                                        tint = Color(0xFF60A5FA),
+                                        tint = blueHaloIconTint,
                                         modifier = Modifier.size(if (isLandscape) 28.dp else 36.dp)
                                     )
                                 }
@@ -143,14 +155,14 @@ fun OfflineBanner(
                             text = t("Login to access offline"),
                             fontSize = if (isLandscape) 19.sp else 22.sp,
                             fontWeight = FontWeight.Black,
-                            color = Color.White,
+                            color = titleColor,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = t("Please connect to the internet and login to enjoy offline access."),
                             fontSize = 13.sp,
-                            color = Color(0xFFA1A1AA),
+                            color = mutedColor,
                             textAlign = TextAlign.Center,
                             lineHeight = 19.sp,
                             modifier = Modifier.widthIn(max = 380.dp)
@@ -181,8 +193,8 @@ fun OfflineBanner(
                             OutlinedButton(
                                 onClick = onRetryConnection,
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD4D4D8)),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = outlineTextColor),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, outlineBorder),
                                 modifier = btnMod
                                     .height(actionBtnHeight)
                                     .tvFocusTarget(
@@ -228,7 +240,7 @@ fun OfflineBanner(
                                     Icon(
                                         imageVector = Icons.Default.WorkspacePremium,
                                         contentDescription = null,
-                                        tint = Color(0xFFFBBF24),
+                                        tint = amberHaloIconTint,
                                         modifier = Modifier.size(if (isLandscape) 28.dp else 36.dp)
                                     )
                                 }
@@ -240,14 +252,14 @@ fun OfflineBanner(
                             text = t("Buy VIP membership to access offline"),
                             fontSize = if (isLandscape) 19.sp else 22.sp,
                             fontWeight = FontWeight.Black,
-                            color = Color.White,
+                            color = titleColor,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = t("Offline Access is a premium feature exclusive to VIP members. Please connect to the internet and buy a VIP membership to enjoy uninterrupted offline access."),
                             fontSize = 13.sp,
-                            color = Color(0xFFA1A1AA),
+                            color = mutedColor,
                             textAlign = TextAlign.Center,
                             lineHeight = 19.sp,
                             modifier = Modifier.widthIn(max = 420.dp)
@@ -278,8 +290,8 @@ fun OfflineBanner(
                             OutlinedButton(
                                 onClick = onRetryConnection,
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD4D4D8)),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = outlineTextColor),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, outlineBorder),
                                 modifier = btnMod
                                     .height(actionBtnHeight)
                                     .tvFocusTarget(
@@ -317,7 +329,7 @@ fun OfflineBanner(
             visible = true,
             onDismissRequest = {},
             style = ModalAnimationStyle.FULLSCREEN,
-            backdropColor = Color(0xFF09090B),
+            backdropColor = gateBg,
             dismissOnBackdropClick = false,
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)
         ) {
@@ -331,7 +343,7 @@ fun OfflineBanner(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF09090B))
+                    .background(gateBg)
                     .safeDrawingPadding()
                     .padding(horizontal = 20.dp, vertical = if (isLandscape) 12.dp else 24.dp),
                 contentAlignment = Alignment.Center
@@ -356,7 +368,7 @@ fun OfflineBanner(
                             Icon(
                                 imageVector = Icons.Default.WifiOff,
                                 contentDescription = null,
-                                tint = Color(0xFFEF4444),
+                                tint = if (isDark) Color(0xFFEF4444) else Color(0xFFDC2626),
                                 modifier = Modifier.size(if (isLandscape) 28.dp else 36.dp)
                             )
                         }
@@ -366,14 +378,14 @@ fun OfflineBanner(
                         text = t("No Internet Connection"),
                         fontSize = if (isLandscape) 19.sp else 22.sp,
                         fontWeight = FontWeight.Black,
-                        color = Color.White,
+                        color = titleColor,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = t("You are currently offline and we don't have any cached data to show you. Please connect to the internet and try again."),
                         fontSize = 13.sp,
-                        color = Color(0xFFA1A1AA),
+                        color = mutedColor,
                         textAlign = TextAlign.Center,
                         lineHeight = 19.sp,
                         modifier = Modifier.widthIn(max = 380.dp)
@@ -382,7 +394,10 @@ fun OfflineBanner(
                     Button(
                         onClick = onRetryConnection,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = retryPrimaryBg,
+                            contentColor = retryPrimaryFg
+                        ),
                         modifier = Modifier
                             .fillMaxWidth(if (isLandscape) 0.6f else 1f)
                             .height(actionBtnHeight)
@@ -394,9 +409,9 @@ fun OfflineBanner(
                                 scaleOnFocus = 1.03f
                             )
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.Black)
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp), tint = retryPrimaryFg)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = t("Try Again"), fontWeight = FontWeight.Bold, color = Color.Black)
+                        Text(text = t("Try Again"), fontWeight = FontWeight.Bold, color = retryPrimaryFg)
                     }
                 }
             }

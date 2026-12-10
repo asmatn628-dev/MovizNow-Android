@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,7 @@ import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 
 @Composable
 fun VersionInfoModal(
@@ -65,6 +67,16 @@ fun VersionInfoModal(
         val modalMaxHeight = (screenHeightDp * 0.90f).dp
         val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
         val scrollState = rememberScrollState()
+        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val emeraldAccent = if (isDark) Emerald400 else Emerald600
+        val indigoAccent = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+        val indigoNumColor = if (isDark) Color(0xFF6366F1) else Color(0xFF4338CA)
+        val skyAccent = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+        val skyNumColor = if (isDark) Color(0xFF0284C7) else Color(0xFF0369A1)
+        val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+        val amberNumColor = if (isDark) Color(0xFFD97706) else Color(0xFF92400E)
+        val primaryBtnBg = if (isDark) Emerald500 else Emerald600
+        val primaryBtnFg = if (isDark) Color.Black else Color.White
 
         Surface(
             modifier = Modifier
@@ -105,7 +117,7 @@ fun VersionInfoModal(
                             Icon(
                                 imageVector = Icons.Default.Info,
                                 contentDescription = null,
-                                tint = Emerald400,
+                                tint = emeraldAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -122,13 +134,13 @@ fun VersionInfoModal(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Surface(
-                                    color = Emerald500.copy(alpha = 0.15f),
+                                    color = emeraldAccent.copy(alpha = 0.15f),
                                     shape = RoundedCornerShape(6.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f))
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, emeraldAccent.copy(alpha = 0.4f))
                                 ) {
                                     Text(
                                         text = "v$versionName",
-                                        color = Emerald400,
+                                        color = emeraldAccent,
                                         fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
@@ -184,7 +196,7 @@ fun VersionInfoModal(
                             Icon(
                                 imageVector = Icons.Default.Schedule,
                                 contentDescription = null,
-                                tint = Emerald500,
+                                tint = emeraldAccent,
                                 modifier = Modifier.size(15.dp)
                             )
                             Column {
@@ -198,19 +210,19 @@ fun VersionInfoModal(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace,
-                                    color = Emerald500
+                                    color = emeraldAccent
                                 )
                             }
                         }
                         Surface(
-                            color = Emerald500.copy(alpha = 0.2f),
+                            color = emeraldAccent.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(4.dp)
                         ) {
                             Text(
                                 text = "PKT",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Emerald500,
+                                color = emeraldAccent,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                             )
                         }
@@ -230,18 +242,18 @@ fun VersionInfoModal(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("MAJOR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF818CF8))
-                            Text(major, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = Color(0xFF6366F1))
+                            Text("MAJOR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = indigoAccent)
+                            Text(major, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = indigoNumColor)
                         }
                         Text(".", fontSize = 20.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.outline)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("MINOR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
-                            Text(minor, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = Color(0xFF0284C7))
+                            Text("MINOR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = skyAccent)
+                            Text(minor, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = skyNumColor)
                         }
                         Text(".", fontSize = 20.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.outline)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("PATCH", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFBBF24))
-                            Text(patch, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = Color(0xFFD97706))
+                            Text("PATCH", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = amberAccent)
+                            Text(patch, fontSize = 22.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = amberNumColor)
                         }
                     }
                 }
@@ -257,7 +269,7 @@ fun VersionInfoModal(
                                 title = "Major ($major)",
                                 description = "Core architecture, unified layout integration & major features.",
                                 icon = Icons.Default.Layers,
-                                accent = Color(0xFF818CF8)
+                                accent = indigoAccent
                             )
                         }
                         Box(modifier = Modifier.weight(1f)) {
@@ -265,7 +277,7 @@ fun VersionInfoModal(
                                 title = "Minor ($minor)",
                                 description = "Catalog sync improvements, streaming links & OTT categories.",
                                 icon = Icons.Default.Build,
-                                accent = Color(0xFF38BDF8)
+                                accent = skyAccent
                             )
                         }
                         Box(modifier = Modifier.weight(1f)) {
@@ -273,7 +285,7 @@ fun VersionInfoModal(
                                 title = "Patch ($patch)",
                                 description = "Bug fixes, memory optimizations & fast offline caching.",
                                 icon = Icons.Default.Schedule,
-                                accent = Color(0xFFFBBF24)
+                                accent = amberAccent
                             )
                         }
                     }
@@ -283,19 +295,19 @@ fun VersionInfoModal(
                             title = "Major ($major)",
                             description = "Core application architecture, unified web layout integration, and major feature updates.",
                             icon = Icons.Default.Layers,
-                            accent = Color(0xFF818CF8)
+                            accent = indigoAccent
                         )
                         VersionTierCard(
                             title = "Minor ($minor)",
                             description = "Catalog sync improvements, enhanced streaming links, and newly added OTT categories.",
                             icon = Icons.Default.Build,
-                            accent = Color(0xFF38BDF8)
+                            accent = skyAccent
                         )
                         VersionTierCard(
                             title = "Patch ($patch)",
                             description = "Bug fixes, memory optimizations, and fast offline asset caching.",
                             icon = Icons.Default.Schedule,
-                            accent = Color(0xFFFBBF24)
+                            accent = amberAccent
                         )
                     }
                 }
@@ -309,8 +321,8 @@ fun VersionInfoModal(
                 Button(
                     onClick = animateAndDismiss,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Emerald500,
-                        contentColor = Color.Black
+                        containerColor = primaryBtnBg,
+                        contentColor = primaryBtnFg
                     ),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),

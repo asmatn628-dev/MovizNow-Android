@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -76,21 +77,26 @@ fun UserProfileMenu(
     val role = if (isGuest) "guest" else (userProfile?.role ?: "user")
     val status = if (isGuest) "active" else RoleUtils.getEffectiveStatus(userProfile)
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val emeraldBtnBg = if (isDark) Emerald500 else Color(0xFF059669)
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+
     val roleBadgeColor = when (role.lowercase()) {
-        "admin" -> Color(0xFFA855F7)
-        "owner", "vip" -> Color(0xFFF59E0B)
-        "basic" -> Color(0xFF0284C7)
-        "manager" -> Emerald500
-        "content_manager" -> Color(0xFF3B82F6)
-        "trial" -> Color(0xFFEAB308)
-        else -> Color(0xFF71717A)
+        "admin" -> if (isDark) Color(0xFFC084FC) else Color(0xFF7E22CE)
+        "owner", "vip" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+        "basic" -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0369A1)
+        "manager" -> emeraldAccent
+        "content_manager" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+        "trial" -> if (isDark) Color(0xFFFACC15) else Color(0xFFA16207)
+        else -> if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
     }
 
     val statusBadgeColor = when (status.lowercase()) {
-        "active" -> Emerald500
-        "expired", "suspended" -> Color(0xFFEF4444)
-        "pending" -> Color(0xFFF59E0B)
-        else -> Color(0xFF71717A)
+        "active" -> emeraldAccent
+        "expired", "suspended" -> if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+        "pending" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+        else -> if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
     }
 
     val profileListState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -330,7 +336,7 @@ fun UserProfileMenu(
                                         text = "Login to Access All Features",
                                         fontWeight = FontWeight.Black,
                                         fontSize = 12.sp,
-                                        color = Emerald500
+                                        color = emeraldAccent
                                     )
                                     Text(
                                         text = "Sign in to unlock full movies, requests, and sync favorites across devices.",
@@ -343,7 +349,10 @@ fun UserProfileMenu(
                                             onDismiss()
                                             onLoginClick()
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = emeraldBtnBg,
+                                            contentColor = emeraldBtnFg
+                                        ),
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                         modifier = Modifier
@@ -390,7 +399,10 @@ fun UserProfileMenu(
                                         onDismiss()
                                         onNavigate("top_up")
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = emeraldBtnBg,
+                                        contentColor = emeraldBtnFg
+                                    ),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier
@@ -775,8 +787,8 @@ fun UserProfileMenu(
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald500),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = emeraldAccent),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, emeraldAccent.copy(alpha = 0.45f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = btnMod
                             .height(actionBtnHeight)
@@ -789,7 +801,7 @@ fun UserProfileMenu(
                     ) {
                         if (isRefreshingData) {
                             CircularProgressIndicator(
-                                color = Emerald500,
+                                color = emeraldAccent,
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
                             )
@@ -805,6 +817,7 @@ fun UserProfileMenu(
 
                 val authBtn: @Composable (Modifier) -> Unit = { btnMod ->
                     if (userProfile != null && !userProfile.isGuest) {
+                        val signOutTint = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
                         Button(
                             onClick = {
                                 onDismiss()
@@ -812,10 +825,10 @@ fun UserProfileMenu(
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFEF4444).copy(alpha = 0.15f),
-                                contentColor = Color(0xFFEF4444)
+                                containerColor = signOutTint.copy(alpha = 0.14f),
+                                contentColor = signOutTint
                             ),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.4f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, signOutTint.copy(alpha = 0.4f)),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = btnMod
                                 .height(actionBtnHeight)
@@ -837,7 +850,10 @@ fun UserProfileMenu(
                                 onLoginClick()
                             },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = emeraldBtnBg,
+                                contentColor = emeraldBtnFg
+                            ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = btnMod
                                 .height(actionBtnHeight)
@@ -972,8 +988,8 @@ fun UserProfileMenu(
                         Button(
                             onClick = { reqType = "movie" },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (reqType == "movie") Emerald500 else Color.Transparent,
-                                contentColor = if (reqType == "movie") Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                containerColor = if (reqType == "movie") emeraldBtnBg else Color.Transparent,
+                                contentColor = if (reqType == "movie") emeraldBtnFg else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -992,8 +1008,8 @@ fun UserProfileMenu(
                         Button(
                             onClick = { reqType = "series" },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (reqType == "series") Emerald500 else Color.Transparent,
-                                contentColor = if (reqType == "series") Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                containerColor = if (reqType == "series") emeraldBtnBg else Color.Transparent,
+                                contentColor = if (reqType == "series") emeraldBtnFg else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1128,7 +1144,10 @@ fun UserProfileMenu(
                                 }
                             },
                             enabled = !isSubmitting,
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = emeraldBtnBg,
+                                contentColor = emeraldBtnFg
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier
@@ -1142,7 +1161,7 @@ fun UserProfileMenu(
                                 )
                         ) {
                             if (isSubmitting) {
-                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(color = emeraldBtnFg, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
                                 Text("Submit", fontWeight = FontWeight.Bold)
                             }

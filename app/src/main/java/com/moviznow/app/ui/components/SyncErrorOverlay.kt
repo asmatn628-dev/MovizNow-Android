@@ -13,11 +13,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 
 @Composable
 fun SyncErrorOverlay(
@@ -26,21 +28,32 @@ fun SyncErrorOverlay(
     isSyncing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+    val cardBg = MaterialTheme.colorScheme.surface
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val titleColor = MaterialTheme.colorScheme.onSurface
+    val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val errorTint = if (isDark) Color(0xFFEF4444) else Color(0xFFDC2626)
+    val btnBg = if (isDark) Emerald500 else Emerald600
+    val btnFg = if (isDark) Color.Black else Color.White
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF09090B).copy(alpha = 0.95f))
+            .background(scrimColor)
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF18181B)
+                containerColor = cardBg
             ),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 460.dp)
                 .padding(horizontal = 16.dp)
         ) {
             Column(
@@ -54,13 +67,13 @@ fun SyncErrorOverlay(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFDC2626).copy(alpha = 0.15f)),
+                        .background(errorTint.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.CloudOff,
                         contentDescription = "Sync Paused",
-                        tint = Color(0xFFEF4444),
+                        tint = errorTint,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -69,7 +82,7 @@ fun SyncErrorOverlay(
                     text = "Data is not up to date",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = titleColor,
                     textAlign = TextAlign.Center
                 )
 
@@ -77,7 +90,7 @@ fun SyncErrorOverlay(
                     text = "You have been offline for over 50 hours." +
                             if (lastSyncedDate.isNotBlank()) " Data was last synced on $lastSyncedDate." else "",
                     fontSize = 14.sp,
-                    color = Color(0xFFA1A1AA),
+                    color = bodyColor,
                     textAlign = TextAlign.Center,
                     lineHeight = 20.sp
                 )
@@ -85,7 +98,7 @@ fun SyncErrorOverlay(
                 Text(
                     text = "Please connect to the internet to update your app data and continue enjoying MovizNow.",
                     fontSize = 13.sp,
-                    color = Color(0xFF71717A),
+                    color = bodyColor,
                     textAlign = TextAlign.Center
                 )
 
@@ -94,13 +107,16 @@ fun SyncErrorOverlay(
                 Button(
                     onClick = onRetry,
                     enabled = !isSyncing,
-                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = btnBg,
+                        contentColor = btnFg
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     if (isSyncing) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = btnFg,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )
@@ -108,20 +124,20 @@ fun SyncErrorOverlay(
                         Text(
                             text = "Syncing...",
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = btnFg
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = btnFg,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Connect & Sync Now",
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = btnFg
                         )
                     }
                 }

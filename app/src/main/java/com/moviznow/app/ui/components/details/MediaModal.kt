@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -372,6 +374,19 @@ fun MediaModal(
         val actionBtnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 40.dp
         val bodyScrollState = rememberScrollState()
         val closeFocusRequester = remember { FocusRequester() }
+        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val modalBg = if (isDark) Color(0xFF09090B) else MaterialTheme.colorScheme.surface
+        val panelBg = if (isDark) Color(0xFF141418) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        val cardBg = if (isDark) Color(0xFF18181B) else Color.White
+        val chipBg = if (isDark) Color(0xFF27272A) else MaterialTheme.colorScheme.surfaceVariant
+        val titleColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+        val mutedColor = if (isDark) Color(0xFFA1A1AA) else MaterialTheme.colorScheme.onSurfaceVariant
+        val subtleColor = if (isDark) Color(0xFF71717A) else Color(0xFF52525B)
+        val borderCol = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+        val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+        val emeraldSelectedBg = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+        val emeraldOnSelected = if (isDark) Color.Black else Color.White
+        val errorTextCol = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
         LaunchedEffect(isOpen) {
             if (isOpen) {
@@ -393,8 +408,8 @@ fun MediaModal(
                     .widthIn(max = if (isLandscape) 860.dp else 640.dp)
                     .fillMaxHeight(if (isLandscape) 0.96f else 0.92f)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFF09090B))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                    .background(modalBg)
+                    .border(1.dp, borderCol, RoundedCornerShape(22.dp))
                     .clickable(enabled = false) {}
             ) {
                 // 1. Header Bar
@@ -409,13 +424,13 @@ fun MediaModal(
                         Icon(
                             imageVector = Icons.Default.Movie,
                             contentDescription = null,
-                            tint = Color(0xFF10B981),
+                            tint = emeraldAccent,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Master Fetch (Media Details)",
-                            color = Color.White,
+                            color = titleColor,
                             fontSize = if (isLandscape) 15.sp else 16.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -432,24 +447,33 @@ fun MediaModal(
                                 scaleOnFocus = 1.12f
                             )
                             .clip(CircleShape)
-                            .background(Color(0xFF27272A))
+                            .background(chipBg)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color(0xFFA1A1AA),
+                            tint = mutedColor,
                             modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                HorizontalDivider(color = borderCol.copy(alpha = 0.7f))
+
+                val inputColors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = emeraldSelectedBg,
+                    unfocusedBorderColor = borderCol,
+                    focusedTextColor = titleColor,
+                    unfocusedTextColor = titleColor,
+                    focusedPlaceholderColor = mutedColor,
+                    unfocusedPlaceholderColor = mutedColor
+                )
 
                 // 2. Search Controls Bar
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF141418))
+                        .background(panelBg)
                         .padding(if (isLandscape) 10.dp else 12.dp),
                     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)
                 ) {
@@ -465,12 +489,7 @@ fun MediaModal(
                                 placeholder = { Text("TMDB / IMDb ID", fontSize = 11.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(1.1f)
                                     .tvFocusTarget(label = "IMDb/TMDB ID", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -481,12 +500,7 @@ fun MediaModal(
                                 placeholder = { Text("Year", fontSize = 11.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(0.6f)
                                     .tvFocusTarget(label = "Year", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -497,12 +511,7 @@ fun MediaModal(
                                 placeholder = { Text("Primary Title", fontSize = 11.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(1.2f)
                                     .tvFocusTarget(label = "Primary Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -513,12 +522,7 @@ fun MediaModal(
                                 placeholder = { Text("2nd Title", fontSize = 11.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(1f)
                                     .tvFocusTarget(label = "2nd Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -574,12 +578,7 @@ fun MediaModal(
                                 placeholder = { Text("TMDB or IMDb ID (tt...)", fontSize = 11.5.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(1.3f)
                                     .tvFocusTarget(label = "IMDb/TMDB ID", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -590,12 +589,7 @@ fun MediaModal(
                                 placeholder = { Text("Year", fontSize = 11.5.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(0.7f)
                                     .tvFocusTarget(label = "Year", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -612,12 +606,7 @@ fun MediaModal(
                                 placeholder = { Text("Primary Title", fontSize = 11.5.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(1f)
                                     .tvFocusTarget(label = "Primary Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -628,12 +617,7 @@ fun MediaModal(
                                 placeholder = { Text("2nd Title", fontSize = 11.5.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF10B981),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                ),
+                                colors = inputColors,
                                 modifier = Modifier
                                     .weight(1f)
                                     .tvFocusTarget(label = "2nd Title", category = "INPUT", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
@@ -698,7 +682,7 @@ fun MediaModal(
                     }
                 }
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                HorizontalDivider(color = borderCol.copy(alpha = 0.7f))
 
                 // 3. Body Content (Scrollable)
                 Column(
@@ -721,7 +705,7 @@ fun MediaModal(
                         ) {
                             Text(
                                 text = error.orEmpty(),
-                                color = Color(0xFFF87171),
+                                color = errorTextCol,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -736,11 +720,11 @@ fun MediaModal(
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(color = Color(0xFF10B981))
+                                CircularProgressIndicator(color = emeraldAccent)
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = "Fetching details from TMDB, OMDb & KinoCheck...",
-                                    color = Color(0xFFA1A1AA),
+                                    color = mutedColor,
                                     fontSize = 12.5.sp
                                 )
                             }
@@ -756,7 +740,7 @@ fun MediaModal(
                         ) {
                             Text(
                                 text = "SEARCH RESULTS (${filteredSearchResults.size})",
-                                color = Color(0xFFA1A1AA),
+                                color = mutedColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -767,13 +751,13 @@ fun MediaModal(
                                         modifier = Modifier
                                             .tvFocusTarget(label = "Filter $label", category = "CHIP", shape = RoundedCornerShape(50), scaleOnFocus = 1.06f)
                                             .clip(RoundedCornerShape(50))
-                                            .background(if (active) Color(0xFF10B981) else Color(0xFF27272A))
+                                            .background(if (active) emeraldSelectedBg else chipBg)
                                             .clickable { filterType = key }
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
                                             text = label.uppercase(),
-                                            color = if (active) Color.Black else Color(0xFFD4D4D8),
+                                            color = if (active) emeraldOnSelected else mutedColor,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -788,8 +772,8 @@ fun MediaModal(
                                     .fillMaxWidth()
                                     .tvFocusTarget(label = cand.title, category = "RESULT", shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.02f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF18181B))
-                                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                                    .background(cardBg)
+                                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
                                     .clickable {
                                         scope.launch {
                                             loadFullDetails(cand.id, cand.type)
@@ -806,7 +790,7 @@ fun MediaModal(
                                             .width(46.dp)
                                             .height(68.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF27272A)),
+                                            .background(chipBg),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (cand.posterPath.isNotBlank()) {
@@ -821,7 +805,7 @@ fun MediaModal(
                                             Icon(
                                                 imageVector = Icons.Default.Movie,
                                                 contentDescription = null,
-                                                tint = Color(0xFF71717A),
+                                                tint = subtleColor,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -830,7 +814,7 @@ fun MediaModal(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = cand.title,
-                                            color = Color.White,
+                                            color = titleColor,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -845,14 +829,18 @@ fun MediaModal(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
                                                     .background(
-                                                        if (cand.type == "movie") Color(0xFF3B82F6).copy(alpha = 0.25f)
-                                                        else Color(0xFFA855F7).copy(alpha = 0.25f)
+                                                        if (cand.type == "movie") Color(0xFF3B82F6).copy(alpha = if (isDark) 0.25f else 0.14f)
+                                                        else Color(0xFFA855F7).copy(alpha = if (isDark) 0.25f else 0.14f)
                                                     )
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
                                                     text = if (cand.type == "movie") "Movie" else "Series",
-                                                    color = if (cand.type == "movie") Color(0xFF93C5FD) else Color(0xFFD8B4FE),
+                                                    color = if (cand.type == "movie") {
+                                                        if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                                                    } else {
+                                                        if (isDark) Color(0xFFD8B4FE) else Color(0xFF7E22CE)
+                                                    },
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
@@ -860,7 +848,7 @@ fun MediaModal(
                                             if (cand.year.isNotBlank()) {
                                                 Text(
                                                     text = cand.year,
-                                                    color = Color(0xFFA1A1AA),
+                                                    color = mutedColor,
                                                     fontSize = 11.5.sp
                                                 )
                                             }
@@ -881,7 +869,7 @@ fun MediaModal(
                         ) {
                             Text(
                                 text = "FETCHED FIELDS",
-                                color = Color(0xFFA1A1AA),
+                                color = mutedColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -890,8 +878,8 @@ fun MediaModal(
                                 modifier = Modifier
                                     .tvFocusTarget(label = "Swap Titles", category = "BUTTON", shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.06f)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .background(emeraldSelectedBg.copy(alpha = 0.14f))
+                                    .border(1.dp, emeraldSelectedBg.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
                                     .clickable {
                                         fetchedData = data.copy(
                                             title = data.secondTitle,
@@ -904,13 +892,13 @@ fun MediaModal(
                                     Icon(
                                         imageVector = Icons.Default.SwapVert,
                                         contentDescription = "Swap Titles",
-                                        tint = Color(0xFF34D399),
+                                        tint = emeraldAccent,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Swap Titles",
-                                        color = Color(0xFF34D399),
+                                        color = emeraldAccent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -937,7 +925,7 @@ fun MediaModal(
                                             .fillMaxWidth()
                                             .aspectRatio(2f / 3f)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
+                                            .border(1.dp, borderCol, RoundedCornerShape(12.dp))
                                     )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -952,13 +940,13 @@ fun MediaModal(
                                         Checkbox(
                                             checked = selectedFields["posterUrl"] == true,
                                             onCheckedChange = null,
-                                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981)),
+                                            colors = CheckboxDefaults.colors(checkedColor = emeraldSelectedBg),
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Poster",
-                                            color = Color(0xFFD4D4D8),
+                                            color = titleColor,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -1032,10 +1020,10 @@ fun MediaModal(
 
                         // Seasons & Episodes Section for Series
                         if (data.seasons.isNotEmpty()) {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                            HorizontalDivider(color = borderCol.copy(alpha = 0.7f))
                             Text(
                                 text = "Select Seasons & Episode Options:",
-                                color = Color.White,
+                                color = titleColor,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1076,8 +1064,8 @@ fun MediaModal(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF141418))
-                                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                                        .background(panelBg)
+                                        .border(1.dp, borderCol, RoundedCornerShape(14.dp))
                                         .padding(12.dp)
                                 ) {
                                     Row(
@@ -1097,13 +1085,13 @@ fun MediaModal(
                                             Checkbox(
                                                 checked = isSeasonChecked,
                                                 onCheckedChange = null,
-                                                colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981)),
+                                                colors = CheckboxDefaults.colors(checkedColor = emeraldSelectedBg),
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
                                                 text = "Season ${s.seasonNumber}",
-                                                color = Color.White,
+                                                color = titleColor,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.5.sp
                                             )
@@ -1113,7 +1101,7 @@ fun MediaModal(
                                                 if (s.year != "N/A" && s.year.isNotBlank()) append("${s.year} • ")
                                                 append("${s.episodes.size} Episodes")
                                             },
-                                            color = Color(0xFFA1A1AA),
+                                            color = mutedColor,
                                             fontSize = 11.5.sp
                                         )
                                     }
@@ -1132,13 +1120,13 @@ fun MediaModal(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clip(RoundedCornerShape(8.dp))
-                                                        .background(Color(0xFF18181B))
+                                                        .background(cardBg)
                                                         .padding(8.dp),
                                                     verticalAlignment = Alignment.Top
                                                 ) {
                                                     Text(
                                                         text = "${ep.episodeNumber}.",
-                                                        color = Color(0xFF71717A),
+                                                        color = subtleColor,
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         modifier = Modifier.width(24.dp)
@@ -1146,7 +1134,7 @@ fun MediaModal(
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
                                                             text = ep.title,
-                                                            color = Color(0xFFE4E4E7),
+                                                            color = titleColor,
                                                             fontSize = 12.sp,
                                                             fontWeight = FontWeight.SemiBold,
                                                             maxLines = 1,
@@ -1155,7 +1143,7 @@ fun MediaModal(
                                                         if (ep.description.isNotBlank()) {
                                                             Text(
                                                                 text = ep.description,
-                                                                color = Color(0xFF71717A),
+                                                                color = subtleColor,
                                                                 fontSize = 10.5.sp,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis
@@ -1166,7 +1154,7 @@ fun MediaModal(
                                                         Spacer(modifier = Modifier.width(6.dp))
                                                         Text(
                                                             text = ep.duration,
-                                                            color = Color(0xFFA1A1AA),
+                                                            color = mutedColor,
                                                             fontSize = 10.5.sp
                                                         )
                                                     }
@@ -1192,13 +1180,22 @@ private fun FetchedFieldCheckboxRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val rowBg = if (isDark) Color(0xFF141418) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val rowBorder = if (isDark) Color.White.copy(alpha = 0.06f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+    val labelCol = if (isDark) Color(0xFF71717A) else MaterialTheme.colorScheme.onSurfaceVariant
+    val valCol = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val emptyCol = if (isDark) Color(0xFF52525B) else Color(0xFF9CA3AF)
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val emeraldChecked = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusTarget(label = label, category = "CHECKBOX", shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.02f)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF141418))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+            .background(rowBg)
+            .border(1.dp, rowBorder, RoundedCornerShape(10.dp))
             .clickable { onCheckedChange(!checked) }
             .padding(10.dp),
         verticalAlignment = Alignment.Top
@@ -1206,7 +1203,7 @@ private fun FetchedFieldCheckboxRow(
         Checkbox(
             checked = checked,
             onCheckedChange = null,
-            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF10B981)),
+            colors = CheckboxDefaults.colors(checkedColor = emeraldChecked),
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(10.dp))
@@ -1214,7 +1211,7 @@ private fun FetchedFieldCheckboxRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = label.uppercase(),
-                    color = Color(0xFF71717A),
+                    color = labelCol,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1223,12 +1220,12 @@ private fun FetchedFieldCheckboxRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF10B981).copy(alpha = 0.15f))
+                            .background(emeraldChecked.copy(alpha = 0.15f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = badge,
-                            color = Color(0xFF34D399),
+                            color = emeraldAccent,
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1239,13 +1236,13 @@ private fun FetchedFieldCheckboxRow(
             if (value.isNotBlank()) {
                 Text(
                     text = value,
-                    color = Color.White,
+                    color = valCol,
                     fontSize = 12.5.sp
                 )
             } else {
                 Text(
                     text = "None",
-                    color = Color(0xFF52525B),
+                    color = emptyCol,
                     fontSize = 12.sp,
                     fontStyle = FontStyle.Italic
                 )
@@ -1260,18 +1257,25 @@ private fun OptionToggleChip(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val chipUnselectedBg = if (isDark) Color(0xFF18181B) else MaterialTheme.colorScheme.surfaceVariant
+    val chipUnselectedBorder = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val chipUnselectedText = if (isDark) Color(0xFFA1A1AA) else MaterialTheme.colorScheme.onSurfaceVariant
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val emeraldSelected = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+
     Box(
         modifier = Modifier
             .tvFocusTarget(label = label, category = "CHIP", shape = RoundedCornerShape(8.dp), scaleOnFocus = 1.04f)
             .clip(RoundedCornerShape(8.dp))
             .background(
-                if (checked) Color(0xFF10B981).copy(alpha = 0.16f)
-                else Color(0xFF18181B)
+                if (checked) emeraldSelected.copy(alpha = 0.16f)
+                else chipUnselectedBg
             )
             .border(
                 1.dp,
-                if (checked) Color(0xFF10B981).copy(alpha = 0.45f)
-                else Color.White.copy(alpha = 0.12f),
+                if (checked) emeraldSelected.copy(alpha = 0.45f)
+                else chipUnselectedBorder,
                 RoundedCornerShape(8.dp)
             )
             .clickable { onCheckedChange(!checked) }
@@ -1282,14 +1286,14 @@ private fun OptionToggleChip(
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    tint = Color(0xFF34D399),
+                    tint = emeraldAccent,
                     modifier = Modifier.size(13.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
             }
             Text(
                 text = label,
-                color = if (checked) Color(0xFF34D399) else Color(0xFFA1A1AA),
+                color = if (checked) emeraldAccent else chipUnselectedText,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )

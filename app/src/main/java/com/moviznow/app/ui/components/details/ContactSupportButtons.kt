@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +56,10 @@ fun ContactSupportButtons(
     val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    val isDark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val whatsappAccent = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+    val updatesAccent = if (isDark) Color(0xFFC084FC) else Color(0xFF7E22CE)
+    val clipsAccent = if (isDark) Color(0xFFF472B6) else Color(0xFFDB2777)
 
     val cardBg = remember(surfaceVariantColor, surfaceColor) {
         Brush.verticalGradient(
@@ -115,7 +120,7 @@ fun ContactSupportButtons(
                         ) {
                             Text(
                                 text = "WhatsApp",
-                                color = Color(0xFF16A34A),
+                                color = whatsappAccent,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -254,13 +259,13 @@ fun ContactSupportButtons(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
                                 contentDescription = null,
-                                tint = Color(0xFF9333EA),
+                                tint = updatesAccent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "For Updates",
-                                color = Color(0xFF9333EA),
+                                color = updatesAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
@@ -286,13 +291,13 @@ fun ContactSupportButtons(
                             Icon(
                                 imageVector = Icons.Default.Movie,
                                 contentDescription = null,
-                                tint = Color(0xFFEC4899),
+                                tint = clipsAccent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "For Clips",
-                                color = Color(0xFFEC4899),
+                                color = clipsAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
@@ -408,13 +413,13 @@ fun ContactSupportButtons(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
                                 contentDescription = null,
-                                tint = Color(0xFF9333EA),
+                                tint = updatesAccent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "For Updates",
-                                color = Color(0xFF9333EA),
+                                color = updatesAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -439,13 +444,13 @@ fun ContactSupportButtons(
                             Icon(
                                 imageVector = Icons.Default.Movie,
                                 contentDescription = null,
-                                tint = Color(0xFFEC4899),
+                                tint = clipsAccent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "For Clips",
-                                color = Color(0xFFEC4899),
+                                color = clipsAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             )

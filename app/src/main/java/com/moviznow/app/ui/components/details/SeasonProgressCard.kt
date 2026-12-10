@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -598,6 +599,13 @@ private fun SeasonHeaderAndSummaryCard(
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+    val isDark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val emeraldSolidBg = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+    val emeraldOnSolid = if (isDark) Color.Black else Color.White
+    val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val redAccent = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val whatsappAccent = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
 
     val boxChromeModifier = when (cardChrome) {
         SeasonCardChrome.FULL -> Modifier
@@ -636,7 +644,7 @@ private fun SeasonHeaderAndSummaryCard(
                     Icon(
                         imageVector = Icons.Default.Tv,
                         contentDescription = null,
-                        tint = Color(0xFF10B981),
+                        tint = emeraldAccent,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -658,7 +666,7 @@ private fun SeasonHeaderAndSummaryCard(
                     ) {
                         Text(
                             text = "✨ Coming Soon",
-                            color = Color(0xFFD97706),
+                            color = amberAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -675,13 +683,13 @@ private fun SeasonHeaderAndSummaryCard(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = Color(0xFFEF4444),
+                                tint = redAccent,
                                 modifier = Modifier.size(11.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Restricted",
-                                color = Color(0xFFEF4444),
+                                color = redAccent,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -709,12 +717,12 @@ private fun SeasonHeaderAndSummaryCard(
                             .tvFocusTarget(label = "Season ${season.seasonNumber}", shape = RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (isSelected) Color(0xFF10B981)
+                                if (isSelected) emeraldSolidBg
                                 else surfaceVariantColor
                             )
                             .border(
                                 1.dp,
-                                if (isSelected) Color(0xFF10B981)
+                                if (isSelected) emeraldSolidBg
                                 else if (!accessible) Color(0xFFEF4444).copy(alpha = 0.35f)
                                 else outlineColor.copy(alpha = 0.3f),
                                 RoundedCornerShape(12.dp)
@@ -728,7 +736,7 @@ private fun SeasonHeaderAndSummaryCard(
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = "Locked",
-                                    tint = if (isSelected) Color.Black else Color(0xFFEF4444),
+                                    tint = if (isSelected) emeraldOnSolid else redAccent,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -743,7 +751,7 @@ private fun SeasonHeaderAndSummaryCard(
                                         append(" (${season.year})")
                                     }
                                 },
-                                color = if (isSelected) Color.Black else onSurfaceColor,
+                                color = if (isSelected) emeraldOnSolid else onSurfaceColor,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -786,8 +794,8 @@ private fun SeasonHeaderAndSummaryCard(
                                         scaleOnFocus = 1.05f
                                     )
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSeasonInCart) Color(0xFF10B981) else Color(0xFF10B981).copy(alpha = 0.16f))
-                                    .border(1.dp, if (isSeasonInCart) Color(0xFF10B981) else Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                    .background(if (isSeasonInCart) emeraldSolidBg else emeraldSolidBg.copy(alpha = 0.16f))
+                                    .border(1.dp, if (isSeasonInCart) emeraldSolidBg else emeraldSolidBg.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
                                     .clickable {
                                         if (isSeasonInCart) {
                                             onNavigateToCart?.invoke()
@@ -818,13 +826,13 @@ private fun SeasonHeaderAndSummaryCard(
                                     Icon(
                                         imageVector = Icons.Default.ShoppingCart,
                                         contentDescription = null,
-                                        tint = if (isSeasonInCart) Color.White else Color(0xFF10B981),
+                                        tint = if (isSeasonInCart) emeraldOnSolid else emeraldAccent,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = if (isSeasonInCart) "View Cart" else "Add to Cart (Rs $finalSeasonPrice)",
-                                        color = if (isSeasonInCart) Color.White else Color(0xFF10B981),
+                                        color = if (isSeasonInCart) emeraldOnSolid else emeraldAccent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -852,13 +860,13 @@ private fun SeasonHeaderAndSummaryCard(
                                     Icon(
                                         imageVector = Icons.Default.Star,
                                         contentDescription = null,
-                                        tint = Color(0xFFD97706),
+                                        tint = amberAccent,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Get Membership",
-                                        color = Color(0xFFD97706),
+                                        color = amberAccent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -887,7 +895,7 @@ private fun SeasonHeaderAndSummaryCard(
                         ) {
                             Text(
                                 text = "Contact Admin",
-                                color = Color(0xFF16A34A),
+                                color = whatsappAccent,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -952,7 +960,7 @@ private fun SeasonHeaderAndSummaryCard(
                     ) {
                         Text(
                             text = "FULL SEASON MKV",
-                            color = Color(0xFF10B981),
+                            color = emeraldAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 0.8.sp
@@ -1017,7 +1025,7 @@ private fun SeasonHeaderAndSummaryCard(
                     ) {
                         Text(
                             text = "FULL SEASON MKV",
-                            color = Color(0xFF10B981),
+                            color = emeraldAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 0.8.sp
@@ -1068,7 +1076,7 @@ private fun SeasonHeaderAndSummaryCard(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = "SEASON ${currentSeason.seasonNumber} PROGRESS",
-                                        color = Color(0xFF10B981),
+                                        color = emeraldAccent,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Black,
                                         letterSpacing = 0.8.sp
@@ -1078,13 +1086,13 @@ private fun SeasonHeaderAndSummaryCard(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0xFF10B981).copy(alpha = 0.15f))
-                                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                                .background(emeraldSolidBg.copy(alpha = 0.15f))
+                                                .border(1.dp, emeraldSolidBg.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(
                                                 text = "✨ Completed",
-                                                color = Color(0xFF10B981),
+                                                color = emeraldAccent,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -1113,7 +1121,7 @@ private fun SeasonHeaderAndSummaryCard(
                                 ) {
                                     Text(
                                         text = "$percentageInt%",
-                                        color = Color(0xFF10B981),
+                                        color = emeraldAccent,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Black
                                     )
@@ -1124,12 +1132,12 @@ private fun SeasonHeaderAndSummaryCard(
                                         .tvFocusTarget(label = "Mark Season Watched", shape = RoundedCornerShape(10.dp))
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
-                                            if (isAllSeasonWatched) Color(0xFF10B981)
+                                            if (isAllSeasonWatched) emeraldSolidBg
                                             else surfaceColor
                                         )
                                         .border(
                                             1.dp,
-                                            if (isAllSeasonWatched) Color(0xFF10B981)
+                                            if (isAllSeasonWatched) emeraldSolidBg
                                             else outlineColor.copy(alpha = 0.3f),
                                             RoundedCornerShape(10.dp)
                                         )
@@ -1153,13 +1161,13 @@ private fun SeasonHeaderAndSummaryCard(
                                         Icon(
                                             imageVector = if (isAllSeasonWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
                                             contentDescription = "Mark Season Watched",
-                                            tint = if (isAllSeasonWatched) Color.Black else onSurfaceColor,
+                                            tint = if (isAllSeasonWatched) emeraldOnSolid else onSurfaceColor,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = if (isAllSeasonWatched) "Unwatch All" else "Mark All",
-                                            color = if (isAllSeasonWatched) Color.Black else onSurfaceColor,
+                                            color = if (isAllSeasonWatched) emeraldOnSolid else onSurfaceColor,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1172,7 +1180,7 @@ private fun SeasonHeaderAndSummaryCard(
 
                         LinearProgressIndicator(
                             progress = { progressFraction },
-                            color = Color(0xFF10B981),
+                            color = emeraldSolidBg,
                             trackColor = outlineColor.copy(alpha = 0.25f),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1202,7 +1210,7 @@ private fun SeasonHeaderAndSummaryCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "✨ Season ${currentSeason.seasonNumber} Coming Soon",
-                                color = Color(0xFFD97706),
+                                color = amberAccent,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Black
                             )
@@ -1225,7 +1233,7 @@ private fun SeasonHeaderAndSummaryCard(
                                 )
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (isSeasonSubscribed) Color(0xFF10B981).copy(alpha = 0.2f)
+                                    if (isSeasonSubscribed) emeraldSolidBg.copy(alpha = 0.2f)
                                     else Color(0xFFF59E0B)
                                 )
                                 .clickable {
@@ -1242,13 +1250,13 @@ private fun SeasonHeaderAndSummaryCard(
                                 Icon(
                                     imageVector = if (isSeasonSubscribed) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
                                     contentDescription = "Notify",
-                                    tint = if (isSeasonSubscribed) Color(0xFF10B981) else Color.Black,
+                                    tint = if (isSeasonSubscribed) emeraldAccent else Color.Black,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (isSeasonSubscribed) "Subscribed" else "Notify Me",
-                                    color = if (isSeasonSubscribed) Color(0xFF10B981) else Color.Black,
+                                    color = if (isSeasonSubscribed) emeraldAccent else Color.Black,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1299,6 +1307,11 @@ fun EpisodeItemRow(
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val onSurfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+    val isDark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val emeraldSolidBg = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+    val emeraldOnSolid = if (isDark) Color.Black else Color.White
+    val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
 
     var localDescriptionExpanded by rememberSaveable(contentId, seasonNumber, episode.episodeNumber) {
         mutableStateOf(false)
@@ -1364,14 +1377,14 @@ fun EpisodeItemRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                            .background(emeraldSolidBg.copy(alpha = 0.14f))
+                            .border(1.dp, emeraldSolidBg.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "E${episode.episodeNumber}",
-                            color = Color(0xFF10B981),
+                            color = emeraldAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -1427,7 +1440,7 @@ fun EpisodeItemRow(
                                 ) {
                                     Text(
                                         text = "✨ Coming Soon",
-                                        color = Color(0xFFD97706),
+                                        color = amberAccent,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -1439,13 +1452,13 @@ fun EpisodeItemRow(
                                     Icon(
                                         imageVector = Icons.Default.CalendarToday,
                                         contentDescription = null,
-                                        tint = if (isUpcomingEpisode) Color(0xFFD97706) else onSurfaceVariantColor,
+                                        tint = if (isUpcomingEpisode) amberAccent else onSurfaceVariantColor,
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = if (isUpcomingEpisode) "Expected: $formattedAirDate" else formattedAirDate,
-                                        color = if (isUpcomingEpisode) Color(0xFFD97706) else onSurfaceVariantColor,
+                                        color = if (isUpcomingEpisode) amberAccent else onSurfaceVariantColor,
                                         fontSize = 11.sp,
                                         fontWeight = if (isUpcomingEpisode) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -1488,12 +1501,12 @@ fun EpisodeItemRow(
                         )
                         .clip(RoundedCornerShape(10.dp))
                         .background(
-                            if (isWatched) Color(0xFF10B981)
+                            if (isWatched) emeraldSolidBg
                             else surfaceColor
                         )
                         .border(
                             1.dp,
-                            if (isWatched) Color(0xFF10B981)
+                            if (isWatched) emeraldSolidBg
                             else outlineColor.copy(alpha = 0.3f),
                             RoundedCornerShape(10.dp)
                         )
@@ -1503,7 +1516,7 @@ fun EpisodeItemRow(
                     Icon(
                         imageVector = if (isWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
                         contentDescription = if (isWatched) "Watched" else "Mark as Watched",
-                        tint = if (isWatched) Color.Black else onSurfaceVariantColor,
+                        tint = if (isWatched) emeraldOnSolid else onSurfaceVariantColor,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1595,7 +1608,7 @@ fun EpisodeItemRow(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "✨ Coming Soon",
-                                color = Color(0xFFD97706),
+                                color = amberAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1616,7 +1629,7 @@ fun EpisodeItemRow(
                                 )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isSubscribed) Color(0xFF10B981).copy(alpha = 0.2f)
+                                    if (isSubscribed) emeraldSolidBg.copy(alpha = 0.2f)
                                     else Color(0xFFF59E0B)
                                 )
                                 .clickable {
@@ -1633,13 +1646,13 @@ fun EpisodeItemRow(
                                 Icon(
                                     imageVector = if (isSubscribed) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
                                     contentDescription = "Notify",
-                                    tint = if (isSubscribed) Color(0xFF10B981) else Color.Black,
+                                    tint = if (isSubscribed) emeraldAccent else Color.Black,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (isSubscribed) "Subscribed" else "Notify Me",
-                                    color = if (isSubscribed) Color(0xFF10B981) else Color.Black,
+                                    color = if (isSubscribed) emeraldAccent else Color.Black,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1667,6 +1680,9 @@ fun StreamLinkActionCard(
     val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
     val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
+    val isDark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val redAccent = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
 
     val isHubcloud = remember(link.url) {
         val u = link.url.lowercase()
@@ -1772,14 +1788,14 @@ fun StreamLinkActionCard(
                                     else -> Icons.Default.Download
                                 },
                                 contentDescription = primaryActionLabel,
-                                tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                                tint = if (isLocked) redAccent else Color.White,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = primaryActionLabel,
-                            color = if (isLocked) Color(0xFFEF4444) else Color.White,
+                            color = if (isLocked) redAccent else Color.White,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -1793,7 +1809,7 @@ fun StreamLinkActionCard(
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
-                        color = Color(0xFF10B981),
+                        color = emeraldAccent,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1810,7 +1826,7 @@ fun StreamLinkActionCard(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Locked",
-                        tint = Color(0xFFEF4444),
+                        tint = redAccent,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -1820,13 +1836,13 @@ fun StreamLinkActionCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                        .background(emeraldAccent.copy(alpha = 0.14f))
+                        .border(1.dp, emeraldAccent.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = sizeDisplay,
-                        color = Color(0xFF10B981),
+                        color = emeraldAccent,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1855,7 +1871,7 @@ fun StreamLinkActionCard(
                     Icon(
                         imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Send,
                         contentDescription = "Telegram",
-                        tint = if (isLocked) Color(0xFFEF4444) else Color.White,
+                        tint = if (isLocked) redAccent else Color.White,
                         modifier = Modifier.size(14.dp)
                     )
                 }
