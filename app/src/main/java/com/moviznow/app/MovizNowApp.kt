@@ -120,11 +120,11 @@ class MovizNowApp : Application(), ImageLoaderFactory {
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun newImageLoader(): ImageLoader {
         val imageHttpClient = OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
             .dispatcher(
                 Dispatcher().apply {
-                    maxRequests = 24
-                    maxRequestsPerHost = 6
+                    maxRequests = 48
+                    maxRequestsPerHost = 16
                 }
             )
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -148,9 +148,9 @@ class MovizNowApp : Application(), ImageLoaderFactory {
                     .maxSizeBytes(150L * 1024L * 1024L) // 150 MB
                     .build()
             }
-            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(6))
-            .decoderDispatcher(Dispatchers.Default.limitedParallelism(3))
-            .bitmapFactoryMaxParallelism(3)
+            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(12))
+            .decoderDispatcher(Dispatchers.Default.limitedParallelism(4))
+            .bitmapFactoryMaxParallelism(4)
             .allowHardware(true)
             .allowRgb565(true)
             .respectCacheHeaders(false)

@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.ResponsiveCardLayout
+import com.moviznow.app.ui.components.rememberResponsiveCardLayout
 import com.moviznow.app.ui.components.tvFocusTarget
 import kotlinx.coroutines.delay
 
@@ -66,7 +68,8 @@ fun CollectionRow(
     scrollKey: String = "",
     listState: LazyListState = rememberLazyListState(),
     watchedSet: Set<String> = emptySet(),
-    lastOpenedContentId: String? = null
+    lastOpenedContentId: String? = null,
+    responsiveLayout: ResponsiveCardLayout = rememberResponsiveCardLayout()
 ) {
     if (items.isEmpty()) return
 
@@ -261,7 +264,8 @@ fun CollectionRow(
                         isWatched = if (watchedSet.isNotEmpty()) watchedSet.contains(item.id) else watched.contains(item.id),
                         isRecentlyOpened = lastOpenedContentId == item.id,
                         onToggleFavorite = onItemFav,
-                        onToggleWatchLater = onItemWatchLater
+                        onToggleWatchLater = onItemWatchLater,
+                        responsiveLayout = responsiveLayout
                     )
                 }
 

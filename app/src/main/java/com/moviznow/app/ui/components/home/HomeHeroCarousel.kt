@@ -24,7 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,6 +68,8 @@ fun HomeHeroCarousel(
     onToggleWatchLater: (String) -> Unit,
     onUnlockClick: () -> Unit = {},
     onEnrichFeaturedItems: (suspend (List<ContentItem>) -> Unit)? = null,
+    initialPage: Int = 0,
+    onPageChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (featuredItems.isEmpty()) return
@@ -82,7 +83,12 @@ fun HomeHeroCarousel(
 
     val items = remember(featuredItems) { featuredItems.distinctBy { it.id }.take(5) }
     val featuredItemIds = remember(items) { items.map { it.id } }
-    val pagerState = rememberPagerState(pageCount = { items.size })
+    val safeInitialPage = initialPage.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = safeInitialPage, pageCount = { items.size })
+
+    LaunchedEffect(pagerState.currentPage) {
+        onPageChanged(pagerState.currentPage)
+    }
 
     // Fetch missing cast/runtime/synopsis once from TMDB into unified app-wide storage
     LaunchedEffect(featuredItemIds) {
@@ -97,7 +103,7 @@ fun HomeHeroCarousel(
         }
     }
 
-    // Pre-warm all featured slide backdrops & posters so swiping / auto-advance is instant
+    // Pre-warm all featured slide backdrops & posters with identical cache keys so scrolling back never flashes
     LaunchedEffect(featuredItemIds) {
         val loader = context.imageLoader
         val appCtx = context.applicationContext
@@ -106,24 +112,38 @@ fun HomeHeroCarousel(
             val bg = item.backdropUrl.trim().ifEmpty { item.posterUrl.trim() }
             val poster = item.posterUrl.trim().ifEmpty { item.backdropUrl.trim() }
             if (bg.isNotEmpty()) {
+                val bgKey = "hero_bg_${bg}_1280x720"
                 loader.enqueue(
                     ImageRequest.Builder(appCtx)
                         .data(bg)
                         .size(1280, 720)
                         .precision(Precision.INEXACT)
+                        .memoryCacheKey(bgKey)
+                        .placeholderMemoryCacheKey(bgKey)
+                        .diskCacheKey(bg)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
+                        .allowHardware(true)
+                        .allowRgb565(true)
+                        .crossfade(false)
                         .build()
                 )
             }
             if (poster.isNotEmpty()) {
+                val posterKey = "hero_poster_${poster}_420x630"
                 loader.enqueue(
                     ImageRequest.Builder(appCtx)
                         .data(poster)
                         .size(420, 630)
                         .precision(Precision.INEXACT)
+                        .memoryCacheKey(posterKey)
+                        .placeholderMemoryCacheKey(posterKey)
+                        .diskCacheKey(poster)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
+                        .allowHardware(true)
+                        .allowRgb565(true)
+                        .crossfade(false)
                         .build()
                 )
             }
@@ -152,7 +172,7 @@ fun HomeHeroCarousel(
             shape = RoundedCornerShape(22.dp),
             color = if (isDark) ObsidianBg else Color(0xFFF8FAFC),
             border = BorderStroke(1.dp, if (isDark) ObsidianBorder else Color(0xFFE4E4E7)),
-            shadowElevation = if (isDark) 10.dp else 6.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(bannerHeight)
@@ -189,23 +209,35 @@ fun HomeHeroCarousel(
                         item.posterUrl.trim().ifEmpty { item.backdropUrl.trim().ifEmpty { DEFAULT_FALLBACK_POSTER } }
                     }
                     val backdropRequest = remember(backdropUrl) {
+                        val bgKey = "hero_bg_${backdropUrl}_1280x720"
                         ImageRequest.Builder(context.applicationContext)
                             .data(backdropUrl)
                             .size(1280, 720)
                             .precision(Precision.INEXACT)
+                            .memoryCacheKey(bgKey)
+                            .placeholderMemoryCacheKey(bgKey)
+                            .diskCacheKey(backdropUrl)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
-                            .crossfade(true)
+                            .allowHardware(true)
+                            .allowRgb565(true)
+                            .crossfade(false)
                             .build()
                     }
                     val posterRequest = remember(posterUrl) {
+                        val posterKey = "hero_poster_${posterUrl}_420x630"
                         ImageRequest.Builder(context.applicationContext)
                             .data(posterUrl)
                             .size(420, 630)
                             .precision(Precision.INEXACT)
+                            .memoryCacheKey(posterKey)
+                            .placeholderMemoryCacheKey(posterKey)
+                            .diskCacheKey(posterUrl)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
-                            .crossfade(true)
+                            .allowHardware(true)
+                            .allowRgb565(true)
+                            .crossfade(false)
                             .build()
                     }
                     val qualityBadge = remember(item.id, item.quality, item.movieLinks.size) {
@@ -257,7 +289,7 @@ fun HomeHeroCarousel(
                                 .fillMaxSize()
                                 .then(
                                     if (hasDedicatedBackdrop) Modifier.alpha(if (isDark) 0.92f else 0.88f)
-                                    else Modifier.blur(16.dp).alpha(if (isDark) 0.28f else 0.18f)
+                                    else Modifier.alpha(if (isDark) 0.22f else 0.14f)
                                 )
                         )
 
@@ -621,7 +653,7 @@ fun HomeHeroCarousel(
                                     1.dp,
                                     if (isDark) Color.White.copy(alpha = 0.24f) else Color(0xFF09090B).copy(alpha = 0.12f)
                                 ),
-                                shadowElevation = 12.dp,
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .width(if (isLandscape) 94.dp else 82.dp)
                                     .aspectRatio(2f / 3f)

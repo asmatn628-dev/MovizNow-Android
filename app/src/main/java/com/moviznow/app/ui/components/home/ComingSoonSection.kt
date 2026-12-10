@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
@@ -58,7 +59,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import com.moviznow.app.ui.components.QualityPill
+import com.moviznow.app.ui.components.ResponsiveCardLayout
 import com.moviznow.app.ui.components.buildPosterImageRequest
+import com.moviznow.app.ui.components.rememberResponsiveCardLayout
 import com.moviznow.app.ui.components.details.OttBadge
 import com.moviznow.app.ui.components.details.PosterLightboxModal
 import com.moviznow.app.ui.components.details.TrailerVideoPopupModal
@@ -277,13 +280,6 @@ private val RainbowBrush = Brush.linearGradient(
     )
 )
 
-private val OuterGradientBrush = Brush.linearGradient(
-    colors = listOf(
-        Color.Black,
-        Color.White.copy(alpha = 0.20f)
-    )
-)
-
 private val ComingSoonInnerShape = RoundedCornerShape(14.5.dp)
 private val pillShape = RoundedCornerShape(50)
 
@@ -302,6 +298,7 @@ fun ComingSoonSection(
     libraryIndex: ComingSoonLibraryIndex? = null,
     onRefreshTmdb: () -> Unit = {},
     onUpdateTmdbItemOtt: (Int, String, String) -> Unit = { _, _, _ -> },
+    responsiveLayout: ResponsiveCardLayout = rememberResponsiveCardLayout(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -716,7 +713,8 @@ fun ComingSoonSection(
                                 catalogPrintColor = matchedCatalog?.qualityColor.orEmpty(),
                                 isLoadingTrailer = loadingTrailerId == item.id,
                                 onClick = { selectedTmdbItem = item },
-                                onPlayTrailer = { handlePlayTrailer(item) }
+                                onPlayTrailer = { handlePlayTrailer(item) },
+                                responsiveLayout = responsiveLayout
                             )
                         }
 
@@ -905,7 +903,6 @@ fun ComingSoonSection(
                             )
                         }
                     } else {
-                        val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
                         val viewAllGridState = rememberLazyGridState()
                         LazyVerticalGrid(
                             state = viewAllGridState,
@@ -933,6 +930,7 @@ fun ComingSoonSection(
                                     isLoadingTrailer = loadingTrailerId == item.id,
                                     onClick = { selectedTmdbItem = item },
                                     onPlayTrailer = { handlePlayTrailer(item) },
+                                    responsiveLayout = responsiveLayout,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -1449,6 +1447,7 @@ private fun TmdbComingSoonCard(
     isLoadingTrailer: Boolean = false,
     onClick: () -> Unit,
     onPlayTrailer: () -> Unit,
+    responsiveLayout: ResponsiveCardLayout = rememberResponsiveCardLayout(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1461,37 +1460,30 @@ private fun TmdbComingSoonCard(
     }
     val surfaceColor = MaterialTheme.colorScheme.surface
 
-    val responsiveLayout = com.moviznow.app.ui.components.rememberResponsiveCardLayout()
     Box(
         modifier = Modifier
             .width(responsiveLayout.normalCardWidth)
             .then(modifier)
             .drawWithCache {
-                val outerCorner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
-                val rainbowCorner = CornerRadius(15.5.dp.toPx(), 15.5.dp.toPx())
+                val strokePx = 1.25.dp.toPx()
+                val halfStroke = strokePx * 0.5f
+                val insetPx = 1.5.dp.toPx()
+                val rainbowCorner = CornerRadius(15.25.dp.toPx(), 15.25.dp.toPx())
                 val innerCorner = CornerRadius(14.5.dp.toPx(), 14.5.dp.toPx())
-                val inset1 = 0.5.dp.toPx()
-                val inset2 = 1.5.dp.toPx()
-                val inset3 = 2.dp.toPx()
+                val borderStroke = Stroke(width = strokePx)
                 onDrawBehind {
-                    drawRoundRect(brush = OuterGradientBrush, cornerRadius = outerCorner)
-                    drawRoundRect(
-                        brush = RainbowBrush,
-                        topLeft = Offset(inset1, inset1),
-                        size = Size(size.width - inset1 * 2f, size.height - inset1 * 2f),
-                        cornerRadius = rainbowCorner
-                    )
-                    drawRoundRect(
-                        color = Color.Black,
-                        topLeft = Offset(inset2, inset2),
-                        size = Size(size.width - inset2 * 2f, size.height - inset2 * 2f),
-                        cornerRadius = innerCorner
-                    )
                     drawRoundRect(
                         color = surfaceColor,
-                        topLeft = Offset(inset3, inset3),
-                        size = Size(size.width - inset3 * 2f, size.height - inset3 * 2f),
+                        topLeft = Offset(insetPx, insetPx),
+                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
                         cornerRadius = innerCorner
+                    )
+                    drawRoundRect(
+                        brush = RainbowBrush,
+                        topLeft = Offset(halfStroke, halfStroke),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = rainbowCorner,
+                        style = borderStroke
                     )
                 }
             }

@@ -118,6 +118,7 @@ class HomeUiState {
     var pendingCollectionId by mutableStateOf<String?>(null)
 
     var currentPage by mutableIntStateOf(1)
+    var heroCurrentPage by mutableIntStateOf(0)
     var lastOpenedContentId by mutableStateOf<String?>(null)
     var lastSyncedHeaderQuery by mutableStateOf("")
 
@@ -855,7 +856,7 @@ fun HomeScreen(
             .distinctUntilChanged()
             .collectLatest { (firstVisibleRow, lastVisibleRow) ->
                 if (lastVisibleRow >= 0) {
-                    delay(45)
+                    delay(80)
                     val downStart = (lastVisibleRow + 1).coerceAtMost(gridRows.lastIndex)
                     val downEnd = (lastVisibleRow + 3).coerceAtMost(gridRows.lastIndex)
                     for (idx in downStart..downEnd) {
@@ -1387,7 +1388,9 @@ fun HomeScreen(
                                 onNavigateToMembership()
                             }
                         },
-                        onEnrichFeaturedItems = onEnrichHeroItems
+                        onEnrichFeaturedItems = onEnrichHeroItems,
+                        initialPage = homeUiState.heroCurrentPage,
+                        onPageChanged = { homeUiState.heroCurrentPage = it }
                     )
                 }
             }
@@ -1408,7 +1411,8 @@ fun HomeScreen(
                         userProfile = userProfile,
                         listState = homeUiState.recentlyViewedListState,
                         watchedSet = watchedSet,
-                        lastOpenedContentId = homeUiState.lastOpenedContentId
+                        lastOpenedContentId = homeUiState.lastOpenedContentId,
+                        responsiveLayout = responsiveCardLayout
                     )
                 }
             }
@@ -1436,6 +1440,7 @@ fun HomeScreen(
                         listState = homeUiState.trendingListState,
                         watchedSet = watchedSet,
                         lastOpenedContentId = homeUiState.lastOpenedContentId,
+                        responsiveLayout = responsiveCardLayout,
                         onViewAllClick = {
                             if (homeUiState.activeModalCollection?.id != trendingCollection.id) {
                                 homeUiState.collectionModalSortOrder = "default"
@@ -1470,6 +1475,7 @@ fun HomeScreen(
                         listState = homeUiState.newlyAddedListState,
                         watchedSet = watchedSet,
                         lastOpenedContentId = homeUiState.lastOpenedContentId,
+                        responsiveLayout = responsiveCardLayout,
                         onViewAllClick = {
                             if (homeUiState.activeModalCollection?.id != newlyAddedCollection.id) {
                                 homeUiState.collectionModalSortOrder = "default"
@@ -1545,7 +1551,8 @@ fun HomeScreen(
                                 existing.copy(ottPlatform = ottPlatform)
                             } else existing
                         }
-                    }
+                    },
+                    responsiveLayout = responsiveCardLayout
                 )
             }
         }
@@ -1725,7 +1732,8 @@ fun HomeScreen(
                                     isWatched = watchedSet.contains(item.id),
                                     isRecentlyOpened = homeUiState.lastOpenedContentId == item.id,
                                     onToggleFavorite = onItemFav,
-                                    onToggleWatchLater = onItemWatchLater
+                                    onToggleWatchLater = onItemWatchLater,
+                                    responsiveLayout = responsiveCardLayout
                                 )
                             }
                         }

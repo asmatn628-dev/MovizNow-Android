@@ -403,9 +403,10 @@ private class TvFocusIndicationNode(
             }
         }
 
-        // Immediately redraw whenever remote mode or active highlight ownership changes
+        // Immediately redraw ONLY when highlight visibility changes (avoids attach-time invalidateDraw storms during scroll)
         coroutineScope.launch {
             var prevRemoteMode = controller.isRemoteMode
+            var prevOwnsHighlight = false
             snapshotFlow {
                 val remote = controller.isRemoteMode
                 val mode = controller.highlightMode
@@ -418,13 +419,19 @@ private class TvFocusIndicationNode(
                 val ownsHover = mode == TvHighlightMode.HOVER &&
                     !controller.activeHoverIsTarget &&
                     controller.activeHoverId == nodeId
-                Triple(remote, ownsFocus, ownsHover)
-            }.collect { (remoteMode, _, _) ->
+                val ownsHighlight = ownsFocus || ownsHover
+                (if (remote) 1 else 0) or (if (ownsHighlight) 2 else 0)
+            }.collect { flags ->
+                val remoteMode = (flags and 1) != 0
+                val ownsHighlight = (flags and 2) != 0
                 if (remoteMode && !prevRemoteMode && isFocused) {
                     controller.claimFocusIndication(nodeId)
                 }
                 prevRemoteMode = remoteMode
-                invalidateDraw()
+                if (ownsHighlight != prevOwnsHighlight) {
+                    prevOwnsHighlight = ownsHighlight
+                    invalidateDraw()
+                }
             }
         }
     }

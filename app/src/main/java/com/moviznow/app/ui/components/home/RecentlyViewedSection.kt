@@ -34,6 +34,8 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.ui.components.ContentCard
+import com.moviznow.app.ui.components.ResponsiveCardLayout
+import com.moviznow.app.ui.components.rememberResponsiveCardLayout
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 
@@ -53,7 +55,8 @@ fun RecentlyViewedSection(
     userProfile: UserProfile? = null,
     listState: LazyListState = rememberLazyListState(),
     watchedSet: Set<String> = emptySet(),
-    lastOpenedContentId: String? = null
+    lastOpenedContentId: String? = null,
+    responsiveLayout: ResponsiveCardLayout = rememberResponsiveCardLayout()
 ) {
     if (recentlyViewed.isEmpty()) return
 
@@ -186,7 +189,8 @@ fun RecentlyViewedSection(
                         onToggleFavorite = onItemFav,
                         onToggleWatchLater = onItemWatchLater,
                         playbackProgressFraction = progressFraction,
-                        resumeLabel = resumeLabel
+                        resumeLabel = resumeLabel,
+                        responsiveLayout = responsiveLayout
                     )
                 }
             }

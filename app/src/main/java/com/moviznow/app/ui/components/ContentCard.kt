@@ -262,11 +262,11 @@ fun ContentCard(
     onToggleFavorite: (() -> Unit)? = null,
     onToggleWatchLater: (() -> Unit)? = null,
     playbackProgressFraction: Float? = null,
-    resumeLabel: String? = null
+    resumeLabel: String? = null,
+    responsiveLayout: ResponsiveCardLayout = rememberResponsiveCardLayout()
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val responsiveLayout = rememberResponsiveCardLayout()
     val cardWidth: Dp = if (fillWidth) {
         Dp.Unspecified
     } else if (isSmall) {

@@ -1694,6 +1694,22 @@ class MainActivity : AppCompatActivity() {
                                             Unit
                                         }
                                     }
+                                    val onHomeOpenSearch = remember { { isSearchActive = true } }
+                                    val onHomeSubmitMovieRequest = remember(firestoreRepo) {
+                                        { title: String, type: String, year: String, cb: (Boolean, String?) -> Unit ->
+                                            firestoreRepo.submitMovieRequest(title, type, year) { ok, err ->
+                                                if (ok) {
+                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("movie_request")
+                                                }
+                                                cb(ok, err)
+                                            }
+                                        }
+                                    }
+                                    val onHomeEnrichHeroItems: suspend (List<com.moviznow.app.data.model.ContentItem>) -> Unit = remember(catalogRepo) {
+                                        { heroItems ->
+                                            catalogRepo.enrichCarouselItemsOnce(heroItems)
+                                        }
+                                    }
                                     HomeScreen(
                                         allContent = allContent,
                                         userProfile = userProfile,
@@ -1716,21 +1732,14 @@ class MainActivity : AppCompatActivity() {
                                         onNavigateToMembership = onHomeNavigateToMembership,
                                         onNavigateToReviews = onHomeNavigateToReviews,
                                         onNavigate = onHomeNavigate,
-                                        onOpenSearch = { isSearchActive = true },
-                                        onSubmitMovieRequest = { title, type, year, cb ->
-                                            firestoreRepo.submitMovieRequest(title, type, year) { ok, err ->
-                                                if (ok) {
-                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("movie_request")
-                                                }
-                                                cb(ok, err)
-                                            }
-                                        },
+                                        onOpenSearch = onHomeOpenSearch,
+                                        onSubmitMovieRequest = onHomeSubmitMovieRequest,
                                         onClearBackStack = onHomeClearBackStack,
                                         reviews = reviews,
                                         lastExportedAtPkt = lastExportedAtPkt,
                                         newContentAddedVersion = newContentAddedVersion,
                                         homeUiState = homeUiState,
-                                        onEnrichHeroItems = { heroItems -> catalogRepo.enrichCarouselItemsOnce(heroItems) }
+                                        onEnrichHeroItems = onHomeEnrichHeroItems
                                     )
                                 }
                                 "free" -> {
