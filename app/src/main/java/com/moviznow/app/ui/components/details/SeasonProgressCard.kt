@@ -55,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -1676,13 +1677,11 @@ fun StreamLinkActionCard(
     onTelegram: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val surfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val surfaceVariantColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
-    val onSurfaceColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-    val outlineColor = androidx.compose.material3.MaterialTheme.colorScheme.outline
     val isDark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
     val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
     val redAccent = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val amberAccent = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
 
     val isHubcloud = remember(link.url) {
         val u = link.url.lowercase()
@@ -1691,12 +1690,41 @@ fun StreamLinkActionCard(
             u.contains("pixeldrain") || u.contains("tg://") || u.contains("t.me")
     }
 
+    val cardBrush = remember(isDark) {
+        if (isDark) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF18181B),
+                    Color(0xFF18181B),
+                    Color(0xFF064E3B).copy(alpha = 0.22f)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White,
+                    Color(0xFFFAFAFA),
+                    Color(0xFF10B981).copy(alpha = 0.06f)
+                )
+            )
+        }
+    }
+    val cardBorderColor = if (isDark) Color(0xFF27272A) else Color(0xFFE4E4E7)
+    val titleBadgeBg = if (isDark) Color(0xFF27272A).copy(alpha = 0.92f) else Color(0xFFE4E4E7).copy(alpha = 0.85f)
+    val titleBadgeBorder = if (isDark) Color(0xFF3F3F46).copy(alpha = 0.65f) else Color(0xFFD4D4D8).copy(alpha = 0.7f)
+    val titleBadgeTextColor = if (isDark) Color(0xFFF4F4F5) else Color(0xFF18181B)
+
     val actionBrush = remember(isLocked, showPlayButton, surfaceVariantColor) {
         when {
             isLocked -> Brush.horizontalGradient(listOf(surfaceVariantColor, surfaceVariantColor))
             showPlayButton -> PlayActiveBrush
             else -> DownloadActiveBrush
         }
+    }
+    val actionBorderColor = when {
+        isLocked -> Color(0xFFEF4444).copy(alpha = 0.35f)
+        showPlayButton -> Color(0xFF34D399).copy(alpha = 0.35f)
+        else -> Color(0xFF22D3EE).copy(alpha = 0.35f)
     }
 
     val primaryActionLabel = when {
@@ -1719,6 +1747,7 @@ fun StreamLinkActionCard(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (isLocked) Modifier.alpha(0.82f) else Modifier)
             .tvFocusTarget(
                 label = linkDisplayTitle,
                 category = "BUTTON",
@@ -1727,32 +1756,33 @@ fun StreamLinkActionCard(
                 scaleOnFocus = 1.02f
             )
             .clip(RoundedCornerShape(12.dp))
-            .background(surfaceVariantColor.copy(alpha = 0.6f))
-            .border(1.dp, outlineColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .background(cardBrush)
+            .border(1.dp, cardBorderColor, RoundedCornerShape(12.dp))
             .clickable(enabled = !isExtracting) { triggerPrimaryAction() }
-            .padding(horizontal = 9.dp, vertical = 8.dp)
+            .padding(horizontal = 11.dp, vertical = 9.dp)
     ) {
         val showActionButton = maxWidth >= 360.dp && (!isPortraitScreen || configuration.screenWidthDp >= 600)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Left: Title Pill (uses remaining space cleanly without cutting off right-side badges)
             Box(modifier = Modifier.weight(1f)) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(surfaceColor)
-                        .border(1.dp, outlineColor.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(titleBadgeBg)
+                        .border(1.dp, titleBadgeBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = linkDisplayTitle,
-                        color = onSurfaceColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        color = titleBadgeTextColor,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Black,
                         maxLines = if (showActionButton) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1763,14 +1793,11 @@ fun StreamLinkActionCard(
             if (showActionButton) {
                 Box(
                     modifier = Modifier
-                        .height(30.dp)
+                        .height(34.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(actionBrush)
-                        .then(
-                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                            else Modifier
-                        )
-                        .padding(horizontal = 8.dp),
+                        .border(1.dp, actionBorderColor, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 11.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1778,7 +1805,7 @@ fun StreamLinkActionCard(
                             CircularProgressIndicator(
                                 color = Color.White,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         } else {
                             Icon(
@@ -1789,15 +1816,15 @@ fun StreamLinkActionCard(
                                 },
                                 contentDescription = primaryActionLabel,
                                 tint = if (isLocked) redAccent else Color.White,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = primaryActionLabel,
                             color = if (isLocked) redAccent else Color.White,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1805,19 +1832,19 @@ fun StreamLinkActionCard(
                 }
             } else if (isExtracting) {
                 Box(
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(34.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
                         color = emeraldAccent,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             } else if (isLocked && !isHubcloud) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(34.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(surfaceVariantColor)
                         .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
@@ -1827,7 +1854,7 @@ fun StreamLinkActionCard(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Locked",
                         tint = redAccent,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -1835,16 +1862,16 @@ fun StreamLinkActionCard(
             if (sizeDisplay.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(emeraldAccent.copy(alpha = 0.14f))
-                        .border(1.dp, emeraldAccent.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF10B981).copy(alpha = if (isDark) 0.14f else 0.11f))
+                        .border(1.dp, emeraldAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = sizeDisplay,
                         color = emeraldAccent,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1854,16 +1881,17 @@ fun StreamLinkActionCard(
             if (isHubcloud) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(34.dp)
                         .tvFocusTarget(label = "Telegram", shape = RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (isLocked) surfaceVariantColor
-                            else Color(0xFF24A1DE)
+                            else Color(0xFF24A1DE).copy(alpha = if (isDark) 0.14f else 0.10f)
                         )
-                        .then(
-                            if (isLocked) Modifier.border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                            else Modifier
+                        .border(
+                            width = 1.dp,
+                            color = if (isLocked) amberAccent.copy(alpha = 0.38f) else Color(0xFF24A1DE).copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(8.dp)
                         )
                         .clickable { onTelegram() },
                     contentAlignment = Alignment.Center
@@ -1871,8 +1899,8 @@ fun StreamLinkActionCard(
                     Icon(
                         imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Send,
                         contentDescription = "Telegram",
-                        tint = if (isLocked) redAccent else Color.White,
-                        modifier = Modifier.size(14.dp)
+                        tint = if (isLocked) amberAccent else Color(0xFF24A1DE),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -79,6 +80,9 @@ fun DownloadsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
     val tasks by downloadManager.tasks.collectAsState()
     val extractionStatusMap by downloadManager.extractionStatus.collectAsState()
     val threadsPerTask by downloadManager.threadsPerTask.collectAsState()
@@ -369,7 +373,7 @@ fun DownloadsScreen(
                                         Icon(
                                             imageVector = Icons.Default.Pause,
                                             contentDescription = "Pause All",
-                                            tint = Color(0xFFFBBF24),
+                                            tint = amberAccent,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -377,7 +381,7 @@ fun DownloadsScreen(
                                             text = "Pause All",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFFBBF24)
+                                            color = amberAccent
                                         )
                                     }
                                 }
@@ -402,7 +406,7 @@ fun DownloadsScreen(
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = "Resume All",
-                                            tint = Emerald500,
+                                            tint = emeraldAccent,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -410,7 +414,7 @@ fun DownloadsScreen(
                                             text = "Resume All",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Emerald500
+                                            color = emeraldAccent
                                         )
                                     }
                                 }
@@ -1368,13 +1372,20 @@ private fun DownloadTaskCard(
         } else null
     }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val violetAccent = if (isDark) Color(0xFFA78BFA) else Color(0xFF6D28D9)
+    val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val skyAccent = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val redAccent = if (isDark) Color(0xFFEF4444) else Color(0xFFDC2626)
+
     val statusColor = when {
-        isExtracting -> Color(0xFF8B5CF6)
-        task.status == DownloadStatus.DOWNLOADING -> Emerald500
-        task.status == DownloadStatus.QUEUED -> Color(0xFF38BDF8)
-        task.status == DownloadStatus.PAUSED -> Color(0xFFF59E0B)
-        task.status == DownloadStatus.COMPLETED -> Color(0xFF10B981)
-        else -> Color(0xFFEF4444)
+        isExtracting -> violetAccent
+        task.status == DownloadStatus.DOWNLOADING -> emeraldAccent
+        task.status == DownloadStatus.QUEUED -> skyAccent
+        task.status == DownloadStatus.PAUSED -> amberAccent
+        task.status == DownloadStatus.COMPLETED -> emeraldAccent
+        else -> redAccent
     }
 
     val statusLabel = when {
@@ -1501,13 +1512,13 @@ private fun DownloadTaskCard(
                             if (isZipArchive) {
                                 Surface(
                                     shape = RoundedCornerShape(5.dp),
-                                    color = Color(0xFF8B5CF6).copy(alpha = 0.18f)
+                                    color = Color(0xFF8B5CF6).copy(alpha = 0.16f)
                                 ) {
                                     Text(
                                         text = if (hasDirectFile) "ZIP PACK" else "SERIES PACK",
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = Color(0xFFA78BFA),
+                                        color = violetAccent,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -1554,7 +1565,7 @@ private fun DownloadTaskCard(
                                 Icon(
                                     imageVector = Icons.Default.Share,
                                     contentDescription = "Share File",
-                                    tint = Emerald500,
+                                    tint = emeraldAccent,
                                     modifier = Modifier.size(12.5.dp)
                                 )
                             }
@@ -1606,7 +1617,7 @@ private fun DownloadTaskCard(
                             text = extractionProgress.second.ifBlank { "Extracting episodes…" },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFA78BFA),
+                            color = violetAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1617,7 +1628,7 @@ private fun DownloadTaskCard(
                             text = if (task.etaSeconds >= 0L) "$speedStr • ETA $etaStr" else speedStr,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Emerald500,
+                            color = emeraldAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1627,7 +1638,7 @@ private fun DownloadTaskCard(
                         Text(
                             text = task.errorMessage,
                             fontSize = 11.sp,
-                            color = Color(0xFFEF4444),
+                            color = redAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1675,7 +1686,7 @@ private fun DownloadTaskCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CircularProgressIndicator(
-                                    color = Color(0xFFA78BFA),
+                                    color = violetAccent,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -1684,7 +1695,7 @@ private fun DownloadTaskCard(
                                     text = extractionProgress?.second?.ifBlank { "Extracting…" } ?: "Extracting…",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFA78BFA),
+                                    color = violetAccent,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1696,7 +1707,7 @@ private fun DownloadTaskCard(
                             onClick = onPause,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFFF59E0B).copy(alpha = 0.18f),
-                                contentColor = Color(0xFFFBBF24)
+                                contentColor = amberAccent
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -2114,6 +2125,9 @@ private fun DownloadSeriesPackCard(
                     }
                 }
 
+                val isDarkPack = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val emeraldPackAccent = if (isDarkPack) Color(0xFF34D399) else Color(0xFF059669)
+                val violetPackAccent = if (isDarkPack) Color(0xFFA78BFA) else Color(0xFF6D28D9)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2124,25 +2138,25 @@ private fun DownloadSeriesPackCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(5.dp),
-                            color = Color(0xFF10B981).copy(alpha = 0.16f)
+                            color = Color(0xFF10B981).copy(alpha = 0.15f)
                         ) {
                             Text(
                                 text = "COMPLETED",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color(0xFF10B981),
+                                color = emeraldPackAccent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                         Surface(
                             shape = RoundedCornerShape(5.dp),
-                            color = Color(0xFF8B5CF6).copy(alpha = 0.18f)
+                            color = Color(0xFF8B5CF6).copy(alpha = 0.16f)
                         ) {
                             Text(
                                 text = "SERIES",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color(0xFFA78BFA),
+                                color = violetPackAccent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
