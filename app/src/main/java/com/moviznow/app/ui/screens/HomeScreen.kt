@@ -912,14 +912,16 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // User Welcome Banner (with role color, status, expiry, refresh & quick Upgrade CTA)
+            // User Welcome Banner (with role color, status, expiry + top-up, refresh & quick Upgrade CTA)
             item(key = "home_welcome_banner", contentType = "welcome_banner") {
+                val onNavigateToTopUp = remember(onNavigate) { { onNavigate("top_up") } }
                 UserWelcomeBanner(
                     userProfile = userProfile,
                     onRefresh = onRefresh,
                     isRefreshing = isRefreshing,
                     isProfileSyncing = isProfileSyncing,
-                    onNavigateToMembership = onNavigateToMembership
+                    onNavigateToMembership = onNavigateToMembership,
+                    onNavigateToTopUp = onNavigateToTopUp
                 )
             }
 

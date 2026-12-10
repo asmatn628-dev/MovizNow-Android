@@ -366,7 +366,7 @@ fun PaymentVerificationForm(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Mandatory if Transaction ID is empty",
+                                text = "Attaching screenshot makes all other fields optional",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -449,6 +449,7 @@ fun PaymentVerificationForm(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                val hasScreenshotAttached = !compressedScreenshotData.isNullOrBlank()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -470,21 +471,21 @@ fun PaymentVerificationForm(
                     }
 
                     Text(
-                        text = "* Sender Bank mandatory",
+                        text = if (hasScreenshotAttached) "Optional (Screenshot attached)" else "* Required if no screenshot",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Emerald500
                     )
                 }
 
-                // Sender Bank (Mandatory)
+                // Sender Bank (Required only when no screenshot is attached)
                 OutlinedTextField(
                     value = senderBank,
                     onValueChange = {
                         senderBank = it
                         errorMessage = null
                     },
-                    label = { Text("Sender Bank / App * (Required)") },
+                    label = { Text(if (hasScreenshotAttached) "Sender Bank / App (Optional)" else "Sender Bank / App * (Required)") },
                     placeholder = { Text("e.g. EasyPaisa, JazzCash, SadaPay, HBL") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -499,19 +500,22 @@ fun PaymentVerificationForm(
                         )
                 )
 
-                // Transaction ID (Required if Screenshot is not provided)
+                // Transaction ID (Required only when no screenshot is attached)
                 OutlinedTextField(
                     value = trxId,
                     onValueChange = {
                         trxId = it
                         errorMessage = null
                     },
-                    label = { Text("Transaction ID (TID / Ref #)") },
-                    placeholder = { Text("e.g. 2458910284 (Required if no screenshot)") },
+                    label = { Text(if (hasScreenshotAttached) "Transaction ID (Optional)" else "Transaction ID (TID / Ref #) *") },
+                    placeholder = { Text(if (hasScreenshotAttached) "e.g. 2458910284 (Optional)" else "e.g. 2458910284 (Required if no screenshot)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     supportingText = {
-                        Text("Provide Transaction ID or upload a Payment Screenshot above (at least one required).")
+                        Text(
+                            if (hasScreenshotAttached) "Screenshot attached — no other fields are required."
+                            else "Provide Sender Bank & Transaction ID, or upload a Payment Screenshot above."
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -653,11 +657,13 @@ fun PaymentVerificationForm(
                 val hasScreenshot = !compressedScreenshotData.isNullOrBlank()
 
                 val missingList = mutableListOf<String>()
-                if (cleanSenderBank.isBlank()) {
-                    missingList.add("• Sender Bank / App is mandatory and cannot be kept empty.")
-                }
-                if (!hasScreenshot && cleanTrxId.isBlank()) {
-                    missingList.add("• Payment Screenshot OR Transaction ID (TID) — at least one is mandatory.")
+                if (!hasScreenshot) {
+                    if (cleanSenderBank.isBlank()) {
+                        missingList.add("• Sender Bank / App is required when no screenshot is uploaded.")
+                    }
+                    if (cleanTrxId.isBlank()) {
+                        missingList.add("• Payment Screenshot OR Transaction ID (TID) — at least one is mandatory.")
+                    }
                 }
 
                 if (missingList.isNotEmpty()) {

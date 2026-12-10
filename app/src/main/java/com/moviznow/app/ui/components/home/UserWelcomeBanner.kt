@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Refresh
@@ -24,6 +25,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,6 +38,10 @@ import com.moviznow.app.util.RoleUtils
 import kotlinx.coroutines.delay
 import java.util.Locale
 
+private val CompactBannerTextStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserWelcomeBanner(
@@ -43,6 +50,7 @@ fun UserWelcomeBanner(
     isRefreshing: Boolean = false,
     isProfileSyncing: Boolean = false,
     onNavigateToMembership: (() -> Unit)? = null,
+    onNavigateToTopUp: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -185,77 +193,90 @@ fun UserWelcomeBanner(
         // Line 2: Role Badge, Status Badge, Beautified Expiry Date Pill & Unified Refresh Button
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // 1. Role Pill
             Surface(
                 color = roleBg,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(6.dp),
                 border = BorderStroke(1.dp, roleBorder),
                 modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Text(
                     text = roleLabel,
                     color = roleFg,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.5.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    letterSpacing = 0.4.sp,
+                    style = CompactBannerTextStyle,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
                 )
             }
 
             // 2. Status Pill
             Surface(
                 color = statusBg,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(6.dp),
                 border = BorderStroke(1.dp, statusBorder),
                 modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(statusDot)
                     )
                     Text(
                         text = statusLabel,
                         color = statusFg,
-                        fontSize = 10.5.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.2.sp
+                        letterSpacing = 0.2.sp,
+                        style = CompactBannerTextStyle
                     )
                 }
             }
 
-            // 3. Beautified Expiry Date Pill
+            val showUpgradeCta = onNavigateToMembership != null &&
+                !isProfileSyncing &&
+                (effectiveStatus == "pending" || effectiveStatus == "expired" || role == "user" || role == "trial" || role == "basic")
+            val showTopUpPlus = onNavigateToTopUp != null && !showUpgradeCta
+
+            // 3. Beautified Expiry Date Pill (+ Top-Up Button when CTA is not already shown)
             Surface(
                 color = pillBgColor,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(6.dp),
                 border = BorderStroke(1.dp, pillBorderColor),
                 modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(
+                        start = 6.dp,
+                        end = if (showTopUpPlus) 3.dp else 6.dp,
+                        top = 2.5.dp,
+                        bottom = 2.5.dp
+                    )
                 ) {
                     Icon(
                         imageVector = Icons.Default.CalendarMonth,
                         contentDescription = null,
                         tint = welcomeAccentColor,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                     Text(
                         text = "Expiry:",
-                        fontSize = 10.5.sp,
+                        fontSize = 9.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        style = CompactBannerTextStyle
                     )
                     val isLifetime = expiryText.equals("Lifetime", ignoreCase = true)
                     val expiryValueColor = when {
@@ -272,16 +293,41 @@ fun UserWelcomeBanner(
                                 imageVector = Icons.Default.AutoAwesome,
                                 contentDescription = null,
                                 tint = expiryValueColor,
-                                modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(9.5.dp)
                             )
                         }
                         Text(
                             text = expiryText,
-                            fontSize = 10.5.sp,
+                            fontSize = 9.5.sp,
                             color = expiryValueColor,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = if (isLifetime) FontFamily.Default else FontFamily.Monospace
+                            fontFamily = if (isLifetime) FontFamily.Default else FontFamily.Monospace,
+                            style = CompactBannerTextStyle
                         )
+                    }
+                    if (showTopUpPlus) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .tvFocusTarget(
+                                    label = "Top Up",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Top Up",
+                                    shape = RoundedCornerShape(4.dp),
+                                    scaleOnFocus = 1.15f
+                                )
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(welcomeAccentColor)
+                                .clickable { onNavigateToTopUp() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Open Top Up",
+                                tint = if (isDark) Color.Black else Color.White,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -296,7 +342,7 @@ fun UserWelcomeBanner(
                 ),
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
-                    .size(26.dp)
+                    .size(21.dp)
                     .tvFocusTarget(
                         label = if (isRefreshing) "Refreshing App Data..." else "Refresh App Data",
                         category = "ACTION",
@@ -327,7 +373,7 @@ fun UserWelcomeBanner(
                         contentDescription = "Refresh App Data",
                         tint = if (isRefreshing) welcomeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .size(14.dp)
+                            .size(11.5.dp)
                             .then(
                                 if (isRefreshing) Modifier.rotate(rotationAngle) else Modifier
                             )
@@ -336,42 +382,40 @@ fun UserWelcomeBanner(
             }
 
             // 5. Quick Upgrade / Renew CTA Pill for non-VIP paid conversion
-            val showUpgradeCta = onNavigateToMembership != null &&
-                !isProfileSyncing &&
-                (effectiveStatus == "pending" || effectiveStatus == "expired" || role == "user" || role == "trial" || role == "basic")
             if (showUpgradeCta) {
                 Surface(
                     color = Color(0xFFF59E0B),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
                         .tvFocusTarget(
                             label = if (effectiveStatus == "expired") "Renew VIP" else "Get VIP",
                             category = "BUTTON",
                             actionHint = "OK • Plans",
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             scaleOnFocus = 1.06f
                         )
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { onNavigateToMembership?.invoke() }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
                             tint = Color.Black,
-                            modifier = Modifier.size(11.dp)
+                            modifier = Modifier.size(9.5.dp)
                         )
                         Text(
                             text = if (effectiveStatus == "expired") "RENEW VIP" else if (effectiveStatus == "pending") "ACTIVATE" else "GO VIP",
                             color = Color.Black,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 0.4.sp
+                            letterSpacing = 0.3.sp,
+                            style = CompactBannerTextStyle
                         )
                     }
                 }
