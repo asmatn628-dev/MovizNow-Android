@@ -3,18 +3,150 @@ package com.moviznow.app.data.updater
 import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.repository.FirestoreRepository
 import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.data.util.SafeStorage
+import com.moviznow.app.data.util.UsersUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 object SyncUserDataManager {
 
+    private val ADMIN_PROTECTED_FIELDS = setOf(
+        "role",
+        "status",
+        "expiryDate",
+        "permissions",
+        "isUserManager",
+        "managedBy",
+        "assignedContent",
+        "trialActivated",
+        "conshare",
+        "previousStatus",
+        "expiryNoticeSent",
+        "expiryNoticeSentDate",
+        "lastExpiryNoticeFor",
+        "lastExpiryNoticeSentAt",
+        "createdAt",
+        "isAdmin",
+        "isOwner",
+        "approvedBy",
+        "approvedAt",
+        "suspendedReason",
+        "requirePasswordReset",
+        "welcomeEmailSent"
+    )
+
+    private val RESOLVED_ORDER_STATUSES = setOf("approved", "declined", "rejected", "cancelled")
+    private val RESOLVED_REPORT_STATUSES = setOf("resolved", "fixed", "declined", "rejected")
+    private val RESOLVED_REQUEST_STATUSES = setOf("approved", "added", "completed", "declined", "rejected")
+
     @Volatile
     var lastSyncException: Exception? = null
         private set
+
+    private fun mergeOrdersWithServer(
+        serverOrdersRaw: List<Map<String, Any>>,
+        pendingOrdersRaw: List<Map<String, Any>>
+    ): List<Map<String, Any>> {
+        val orderMap = linkedMapOf<String, Map<String, Any>>()
+        serverOrdersRaw.forEach { raw ->
+            val minimal = FirestoreRepository.toMinimalOrderMapFromRaw(raw)
+            val id = (minimal["id"] as? String).orEmpty()
+            if (id.isNotBlank()) {
+                orderMap[id] = minimal
+            }
+        }
+        pendingOrdersRaw.forEach { raw ->
+            val minimal = FirestoreRepository.toMinimalOrderMapFromRaw(raw)
+            val id = (minimal["id"] as? String).orEmpty()
+            if (id.isBlank()) return@forEach
+            val existing = orderMap[id]
+            if (existing != null) {
+                val existingSt = (existing["status"] as? String).orEmpty().trim().lowercase()
+                val incomingSt = (minimal["status"] as? String).orEmpty().trim().lowercase()
+                if (existingSt in RESOLVED_ORDER_STATUSES && incomingSt !in RESOLVED_ORDER_STATUSES) {
+                    return@forEach
+                }
+                if (incomingSt == "cancelled") {
+                    orderMap[id] = minimal
+                }
+            } else {
+                orderMap[id] = minimal
+            }
+        }
+        return orderMap.values.toList()
+    }
+
+    private fun reportKey(m: Map<*, *>): String {
+        val id = m["id"]?.toString()?.trim().orEmpty()
+        if (id.isNotBlank()) return id
+        val cid = m["contentId"]?.toString()?.trim().orEmpty()
+        val lid = m["linkId"]?.toString()?.trim().orEmpty()
+        val url = m["linkUrl"]?.toString()?.trim().orEmpty()
+        return "$cid|$lid|$url"
+    }
+
+    private fun mergeReportedLinksWithServer(
+        serverReports: List<Map<String, Any>>,
+        pendingReports: List<Map<String, Any>>
+    ): List<Map<String, Any>> {
+        val map = linkedMapOf<String, Map<String, Any>>()
+        serverReports.forEach { r ->
+            val k = reportKey(r)
+            if (k.isNotBlank()) map[k] = r
+        }
+        pendingReports.forEach { p ->
+            val k = reportKey(p)
+            if (k.isBlank()) return@forEach
+            val existing = map[k]
+            if (existing != null) {
+                val existingSt = existing["status"]?.toString()?.trim()?.lowercase().orEmpty()
+                if (existingSt in RESOLVED_REPORT_STATUSES) {
+                    return@forEach
+                }
+            } else {
+                map[k] = p
+            }
+        }
+        return map.values.toList()
+    }
+
+    private fun requestKey(m: Map<*, *>): String {
+        val id = m["id"]?.toString()?.trim().orEmpty()
+        if (id.isNotBlank()) return id
+        val title = m["title"]?.toString()?.trim()?.lowercase().orEmpty()
+        val type = m["type"]?.toString()?.trim()?.lowercase()?.ifBlank { "movie" } ?: "movie"
+        return "$title|$type"
+    }
+
+    private fun mergeMovieRequestsWithServer(
+        serverRequests: List<Map<String, Any>>,
+        pendingRequests: List<Map<String, Any>>
+    ): List<Map<String, Any>> {
+        val map = linkedMapOf<String, Map<String, Any>>()
+        serverRequests.forEach { r ->
+            val k = requestKey(r)
+            if (k.isNotBlank()) map[k] = r
+        }
+        pendingRequests.forEach { p ->
+            val k = requestKey(p)
+            if (k.isBlank()) return@forEach
+            val existing = map[k]
+            if (existing != null) {
+                val existingSt = existing["status"]?.toString()?.trim()?.lowercase().orEmpty()
+                if (existingSt in RESOLVED_REQUEST_STATUSES) {
+                    return@forEach
+                }
+            } else {
+                map[k] = p
+            }
+        }
+        return map.values.toList()
+    }
 
     suspend fun executeSyncUserData(
         context: Context,
@@ -74,28 +206,59 @@ object SyncUserDataManager {
                 return@withContext false
             }
 
+            // ALWAYS refresh authoritative server profile BEFORE pushing any local changes
+            var serverData: Map<String, Any>? = null
+            var freshServerProfile: UserProfile? = null
+            try {
+                val serverSnap = userRef.get(Source.SERVER).await()
+                if (!serverSnap.exists()) {
+                    if (!currentUserUid.startsWith("user_")) {
+                        lastSyncException = SecurityException("Account not found or deleted")
+                        return@withContext false
+                    }
+                } else {
+                    serverData = serverSnap.data ?: emptyMap()
+                    val serverStatus = (serverData["status"] as? String)?.trim()?.lowercase().orEmpty()
+                    if (serverStatus == "deleted") {
+                        lastSyncException = SecurityException("Account has been deleted or deactivated")
+                        return@withContext false
+                    }
+                    freshServerProfile = UsersUtils.normalizeUserStatusAndExpiry(
+                        FirestoreRepository.parseUserProfileFromData(currentUserUid, serverData)
+                    )
+                }
+            } catch (refreshErr: Exception) {
+                refreshErr.printStackTrace()
+                lastSyncException = refreshErr
+                safeStorage.setNeedsUserSync(true)
+                return@withContext false
+            }
+
             val updatesToPush = mutableMapOf<String, Any>()
 
             if (pendingFavs != null) updatesToPush["favorites"] = pendingFavs
             if (pendingWatchLater != null) updatesToPush["watchLater"] = pendingWatchLater
             if (pendingWatched != null) updatesToPush["watched"] = pendingWatched.take(50)
             if (pendingOrders != null && pendingOrders.isNotEmpty()) {
-                val existingOrders = currentProfile?.orders ?: emptyList()
-                val orderMap = mutableMapOf<String, Map<String, Any>>()
-                existingOrders.forEach { o ->
-                    if (o.id.isNotBlank()) orderMap[o.id] = com.moviznow.app.data.repository.FirestoreRepository.toMinimalOrderMap(o)
-                }
-                pendingOrders.forEach { o ->
-                    val id = o["id"] as? String
-                    if (!id.isNullOrBlank()) orderMap[id] = com.moviznow.app.data.repository.FirestoreRepository.toMinimalOrderMapFromRaw(o)
-                }
-                updatesToPush["orders"] = orderMap.values.toList()
+                val serverOrdersRaw = (serverData?.get("orders") as? List<*>)
+                    ?.mapNotNull { item ->
+                        (item as? Map<*, *>)?.entries
+                            ?.mapNotNull { (k, v) -> if (k != null && v != null) k.toString() to v else null }
+                            ?.toMap()
+                    } ?: (currentProfile?.orders?.map { FirestoreRepository.toMinimalOrderMap(it) } ?: emptyList())
+                updatesToPush["orders"] = mergeOrdersWithServer(serverOrdersRaw, pendingOrders)
             }
             if (pendingReviews != null && pendingReviews.isNotEmpty()) {
                 updatesToPush["pendingReviews"] = pendingReviews
             }
             if (pendingReported != null && pendingReported.isNotEmpty()) {
-                updatesToPush["reported_links"] = pendingReported.map { r ->
+                val serverReportsRaw = (serverData?.get("reported_links") as? List<*>)
+                    ?.mapNotNull { item ->
+                        (item as? Map<*, *>)?.entries
+                            ?.mapNotNull { (k, v) -> if (k != null && v != null) k.toString() to v else null }
+                            ?.toMap()
+                    } ?: emptyList()
+                val pendingReportsRaw = pendingReported.map { r ->
                     buildMap<String, Any> {
                         if (r.id.isNotBlank()) put("id", r.id)
                         if (r.userId.isNotBlank()) put("userId", r.userId)
@@ -110,22 +273,43 @@ object SyncUserDataManager {
                         if (r.createdAt.isNotBlank()) put("createdAt", r.createdAt)
                     }
                 }
+                updatesToPush["reported_links"] = mergeReportedLinksWithServer(serverReportsRaw, pendingReportsRaw)
             }
             if (pendingRequests != null && pendingRequests.isNotEmpty()) {
-                updatesToPush["movieRequests"] = pendingRequests.map { req ->
-                    mapOf(
-                        "id" to req.id,
-                        "title" to req.title,
-                        "year" to (req.year ?: ""),
-                        "type" to req.type,
-                        "status" to req.status
-                    )
+                val serverRequestsRaw = (serverData?.get("movieRequests") as? List<*>)
+                    ?.mapNotNull { item ->
+                        (item as? Map<*, *>)?.entries
+                            ?.mapNotNull { (k, v) -> if (k != null && v != null) k.toString() to v else null }
+                            ?.toMap()
+                    } ?: emptyList()
+                val pendingRequestsRaw = pendingRequests.map { req ->
+                    buildMap<String, Any> {
+                        put("id", req.id)
+                        put("title", req.title)
+                        put("year", req.year ?: "")
+                        put("type", req.type)
+                        put("status", req.status)
+                        if (req.createdAt.isNotBlank()) put("createdAt", req.createdAt)
+                    }
                 }
+                updatesToPush["movieRequests"] = mergeMovieRequestsWithServer(serverRequestsRaw, pendingRequestsRaw)
             }
             if (pendingUserUpdates != null) {
-                updatesToPush.putAll(pendingUserUpdates)
+                pendingUserUpdates.forEach { (k, v) ->
+                    if (k !in ADMIN_PROTECTED_FIELDS && v != null) {
+                        if (k == "timeSpent") {
+                            val serverTime = (serverData?.get("timeSpent") as? Number)?.toLong() ?: 0L
+                            val localTime = (v as? Number)?.toLong() ?: 0L
+                            updatesToPush["timeSpent"] = maxOf(serverTime, localTime)
+                        } else {
+                            updatesToPush[k] = v
+                        }
+                    }
+                }
             }
 
+            // Strip protected admin fields one more time defensively before writing
+            ADMIN_PROTECTED_FIELDS.forEach { updatesToPush.remove(it) }
             updatesToPush["android"] = true
             updatesToPush["lastActive"] = nowUtc
             updatesToPush["lastSyncTime"] = nowUtc
@@ -149,6 +333,22 @@ object SyncUserDataManager {
                 } else {
                     // Heartbeat-only periodic activity timestamp update: write 1 doc and do not bump chunk_meta/versions
                     userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
+                }
+
+                // Merge committed non-admin deltas onto authoritative server data and refresh local cache
+                if (serverData != null) {
+                    val combinedData = serverData.toMutableMap()
+                    updatesToPush.forEach { (k, v) ->
+                        if (k !in ADMIN_PROTECTED_FIELDS) {
+                            combinedData[k] = v
+                        }
+                    }
+                    val refreshed = UsersUtils.normalizeUserStatusAndExpiry(
+                        FirestoreRepository.parseUserProfileFromData(currentUserUid, combinedData)
+                    )
+                    safeStorage.setCachedProfile(refreshed)
+                } else if (freshServerProfile != null) {
+                    safeStorage.setCachedProfile(freshServerProfile)
                 }
 
                 // Clean up local pending queues ONLY after confirmed write success

@@ -443,6 +443,8 @@ object RefreshAppDataManager {
                     if (isManualTrigger) _syncStatus.value = SyncStatus.Error("Sign in required")
                     return@withContext false
                 }
+            } else {
+                app?.firestoreRepository?.syncCachedProfileFromStorage(currentUserUid)
             }
 
             // =========================================================================
