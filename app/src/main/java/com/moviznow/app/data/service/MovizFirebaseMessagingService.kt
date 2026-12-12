@@ -14,6 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
@@ -61,8 +63,12 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         private const val DOCUMENT_REGISTRY = "registry"
         private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v2"
         private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v2"
+        private const val KEY_DEVICE_ID = "fcm_android_device_id"
+        private const val KEY_LAST_SENT_TOKEN = "fcm_last_sent_token_v2"
         private const val RECENT_SYNC_DEDUP_MS = 5_000L
         private const val CACHE_SYNC_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val MAX_TOKENS_PER_REGISTRY = 1500
+        private const val OVERFLOW_THRESHOLD = 1450
 
         private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val firestoreSyncMutex = Mutex()
@@ -104,6 +110,33 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             return clean
         }
 
+        private fun getOrCreateDeviceId(safeStorage: SafeStorage): String {
+            val existing = safeStorage.getItem(KEY_DEVICE_ID)?.trim().orEmpty()
+            if (existing.isNotBlank()) return existing
+            val generated = "and_${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}"
+            safeStorage.setItem(KEY_DEVICE_ID, generated)
+            return generated
+        }
+
+        private fun buildMapKey(userId: String?, isGuest: Boolean, deviceId: String): String {
+            if (!isGuest && !userId.isNullOrBlank()) return userId.trim()
+            val cleanDid = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "")
+            return if (cleanDid.isNotBlank()) "guest_$cleanDid" else "guest_android"
+        }
+
+        private fun parseDatedSlotToken(rawVal: Any?): Pair<String, String>? {
+            val s = rawVal?.toString()?.trim().orEmpty()
+            if (s.isBlank()) return null
+            val commaIdx = s.indexOf(',')
+            return if (commaIdx > 0) {
+                val d = s.substring(0, commaIdx).trim()
+                val t = s.substring(commaIdx + 1).trim()
+                if (t.isBlank()) null else (d to t)
+            } else {
+                "" to s
+            }
+        }
+
         fun ensureNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val notificationManager =
@@ -122,8 +155,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         /**
          * Explicitly synchronizes FCM registration token, subscribes to topics,
-         * and registers the token in Firestore `fcm_tokens/registry` using the unified schema:
-         * `{ count: <int64>, tokens: { <token>: { d: "yyyy-MM-dd", e: "<email or n>", u: "<uid or guest>" } } }`.
+         * and registers the token in Firestore `fcm_tokens/registry` using the UID-keyed schema:
+         * `{ count: <int64>, tokens: { <uid|guest_did>: { e: "<email or n>", a: "yyyy-MM-dd, <token>" } } }`.
          */
         fun syncFcmTokenWithBackend(
             context: Context,
@@ -141,6 +174,10 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 Log.d(TAG, "FCM Token acquired: $token")
 
                 val safeStorage = SafeStorage.getInstance(appContext)
+                val deviceId = getOrCreateDeviceId(safeStorage)
+                val previousToken = safeStorage.getItem(KEY_LAST_SENT_TOKEN)
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it != token }
                 val cachedProfile = safeStorage.getCachedProfile()
                 val currentUser = try {
                     FirebaseAuth.getInstance().currentUser
@@ -158,9 +195,9 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
                 val isGuest = userId.isNullOrBlank()
 
-                val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
+                val resolvedMapKey = buildMapKey(userId, isGuest, deviceId)
                 val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
-                val signature = "$token|$resolvedUid|$resolvedEmail"
+                val signature = "$token|$resolvedMapKey|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
                 // Short-circuit redundant startup/resume syncs when signature hasn't changed within 7-day TTL
@@ -197,13 +234,16 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     token = token,
                     userId = userId,
                     email = userEmail,
-                    isGuest = isGuest
+                    isGuest = isGuest,
+                    deviceId = deviceId,
+                    previousToken = previousToken
                 )
                 if (backendSynced) {
                     lastSyncedSignature = signature
                     lastSyncedAtMs = nowMs
                     safeStorage.setItem(KEY_SYNCED_SIG, signature)
                     safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
+                    safeStorage.setItem(KEY_LAST_SENT_TOKEN, token)
                 } else {
                     registerTokenInFirestore(
                         context = appContext,
@@ -211,6 +251,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                         userId = userId,
                         userEmail = userEmail,
                         isGuest = isGuest,
+                        deviceId = deviceId,
+                        previousToken = previousToken,
                         force = forceFirestoreSync
                     )
                 }
@@ -267,8 +309,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
-         * Registers or updates the device FCM token in Firestore `fcm_tokens/registry`:
-         * `{ count: <int64>, tokens: { "<token>": { "d": "yyyy-MM-dd", "e": "<email or n>", "u": "<uid or guest>" } } }`.
+         * Registers or updates the device FCM token in Firestore `fcm_tokens/registry*`:
+         * `{ count: <int64>, tokens: { "<uid|guest_did>": { "e": "<email or n>", "a": "yyyy-MM-dd, <token>" } } }`.
          */
         private suspend fun registerTokenInFirestore(
             context: Context,
@@ -276,17 +318,24 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             userId: String?,
             userEmail: String?,
             isGuest: Boolean,
+            deviceId: String,
+            previousToken: String? = null,
             force: Boolean
         ) {
             firestoreSyncMutex.withLock {
                 val safeStorage = SafeStorage.getInstance(context)
                 val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
+                val mapKey = buildMapKey(userId, isGuest, deviceId)
+                val cleanDid = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "")
+                val guestKey = if (cleanDid.isNotBlank()) "guest_$cleanDid" else ""
                 val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
                 val todayDate = getTodayPktDate()
-                val signature = "$token|$resolvedUid|$resolvedEmail"
+                val datedAndroidToken = "$todayDate, $token"
+                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val signature = "$token|$mapKey|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
-                // Prevent rapid duplicate writes for the exact same token/user/email/date within 5s
+                // Prevent rapid duplicate writes for the exact same token/user/email within 5s
                 if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
                     return
                 }
@@ -309,56 +358,189 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     return
                 }
 
-                val registryRef = firestore.collection(COLLECTION_FCM_TOKENS).document(DOCUMENT_REGISTRY)
+                val fcmCollection = firestore.collection(COLLECTION_FCM_TOKENS)
+                val primaryRef = fcmCollection.document(DOCUMENT_REGISTRY)
                 val registryPath = "$COLLECTION_FCM_TOKENS/$DOCUMENT_REGISTRY"
-                val tokenEntry = mapOf(
-                    "d" to todayDate,
+
+                val baseEntryMap = mutableMapOf<String, Any>(
                     "e" to resolvedEmail,
-                    "u" to resolvedUid
+                    "a" to datedAndroidToken,
+                    "u" to FieldValue.delete(),
+                    "d" to FieldValue.delete(),
+                    "did" to FieldValue.delete(),
+                    "p" to FieldValue.delete(),
+                    "deviceInfo" to FieldValue.delete(),
+                    "platform" to FieldValue.delete()
                 )
 
                 var registryWriteSucceeded = false
                 try {
-                    firestore.runTransaction { transaction ->
-                        val snapshot = transaction.get(registryRef)
-                        val existingTokens = (snapshot.get("tokens") as? Map<*, *>) ?: emptyMap<Any, Any>()
-                        val alreadyHasToken = existingTokens.containsKey(token)
-                        val existingCount = (snapshot.get("count") as? Number)?.toLong()
-                            ?: existingTokens.size.toLong()
-                        val newCount = if (alreadyHasToken) {
-                            maxOf(existingCount, existingTokens.size.toLong())
-                        } else {
-                            maxOf(existingCount + 1L, existingTokens.size.toLong() + 1L)
+                    val regDocs = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()
+                    val firstSnap = primaryRef.get().await()
+                    if (firstSnap.exists()) {
+                        regDocs.add(firstSnap)
+                        var checkSnap = firstSnap
+                        var overflowIdx = 2
+                        while (overflowIdx <= 10) {
+                            val tSize = (checkSnap.get("tokens") as? Map<*, *>)?.size ?: 0
+                            val c = (checkSnap.get("count") as? Number)?.toInt() ?: tSize
+                            val hasOverflow = (checkSnap.getBoolean("hasOverflowChunks") == true) || c >= OVERFLOW_THRESHOLD
+                            if (!hasOverflow) break
+                            val nextSnap = fcmCollection.document("registry_$overflowIdx").get().await()
+                            if (!nextSnap.exists()) break
+                            regDocs.add(nextSnap)
+                            checkSnap = nextSnap
+                            overflowIdx++
+                        }
+                    }
+
+                    var targetRef = primaryRef
+                    var hadMapKeyInTarget = false
+                    var rescuedW: String? = null
+                    var rescuedAd: String? = null
+                    val updatedCounts = mutableMapOf<String, Int>()
+                    val cleanupPayloads = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+
+                    for (regDoc in regDocs) {
+                        val existingTokens = (regDoc.get("tokens") as? Map<*, *>) ?: emptyMap<Any, Any>()
+                        val docCount = (regDoc.get("count") as? Number)?.toInt() ?: existingTokens.size
+                        val deletes = mutableMapOf<String, Any>()
+                        var deletedInDoc = 0
+
+                        if (existingTokens.containsKey(mapKey)) {
+                            targetRef = regDoc.reference
+                            hadMapKeyInTarget = true
+                            val curEntry = existingTokens[mapKey] as? Map<*, *>
+                            curEntry?.get("w")?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { rescuedW = it }
+                            curEntry?.get("ad")?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { rescuedAd = it }
                         }
 
-                        val payload = mapOf(
-                            "count" to newCount,
-                            "tokens" to mapOf(token to tokenEntry)
-                        )
-                        transaction.set(registryRef, payload, SetOptions.merge())
-                        null
-                    }.await()
+                        for ((k, v) in existingTokens) {
+                            val tKey = k?.toString().orEmpty()
+                            if (tKey.isBlank() || tKey == mapKey) continue
+                            val entry = v as? Map<*, *>
+
+                            val isTokenKeyMatch = tKey == token || (!previousToken.isNullOrBlank() && tKey == previousToken)
+                            val isGuestTransitionMatch = !isGuest && guestKey.isNotBlank() && tKey == guestKey
+                            val entryUid = entry?.get("u")?.toString()?.trim().orEmpty()
+                            val matchesLegacyUser = !isGuest && entryUid == resolvedUid
+
+                            if (isTokenKeyMatch || isGuestTransitionMatch || matchesLegacyUser) {
+                                // Rescue any Web or Admin slots before deleting legacy/guest entry
+                                val wVal = entry?.get("w")?.toString()?.trim().orEmpty()
+                                val adVal = entry?.get("ad")?.toString()?.trim().orEmpty()
+                                val aVal = entry?.get("a")?.toString()?.trim().orEmpty()
+                                val p = entry?.get("p")?.toString()?.trim()?.lowercase().orEmpty()
+                                val did = entry?.get("did")?.toString()?.trim()?.lowercase().orEmpty()
+                                val d = entry?.get("d")?.toString()?.trim()?.takeIf { it.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$")) } ?: todayDate
+
+                                if (wVal.isNotBlank() && rescuedW.isNullOrBlank()) rescuedW = wVal
+                                if (adVal.isNotBlank() && rescuedAd.isNullOrBlank()) rescuedAd = adVal
+                                if (entry != null && !tKey.startsWith("guest_") && entry.containsKey("u")) {
+                                    if (p == "android_admin" || did == "android_admin") {
+                                        if (rescuedAd.isNullOrBlank()) rescuedAd = "$d, $tKey"
+                                    } else if (p == "web" || (p.isBlank() && !did.startsWith("android"))) {
+                                        if (rescuedW.isNullOrBlank()) rescuedW = "$d, $tKey"
+                                    }
+                                }
+                                if (isGuestTransitionMatch && aVal.isNotBlank()) {
+                                    // Superseded by signed-in user's current Android token
+                                }
+
+                                deletes[tKey] = FieldValue.delete()
+                                deletedInDoc++
+                            }
+                        }
+
+                        val remainingCount = (docCount - deletedInDoc).coerceAtLeast(0)
+                        updatedCounts[regDoc.reference.id] = remainingCount
+
+                        if (deletes.isNotEmpty() && regDoc.reference.id != targetRef.id) {
+                            regDoc.reference.set(
+                                mapOf(
+                                    "tokens" to deletes,
+                                    "count" to remainingCount,
+                                    "updatedAt" to nowUtc
+                                ),
+                                SetOptions.merge()
+                            ).await()
+                        } else if (deletes.isNotEmpty()) {
+                            cleanupPayloads.add(regDoc.reference to deletes)
+                        }
+                    }
+
+                    if (!hadMapKeyInTarget) {
+                        val roomDoc = regDocs.firstOrNull { (updatedCounts[it.id] ?: 0) < OVERFLOW_THRESHOLD }
+                        if (roomDoc != null) {
+                            targetRef = roomDoc.reference
+                        } else if (regDocs.isNotEmpty()) {
+                            val nextIdx = regDocs.size + 1
+                            if (nextIdx <= 10) {
+                                val prevDoc = regDocs.last()
+                                prevDoc.reference.set(mapOf("hasOverflowChunks" to true), SetOptions.merge()).await()
+                                targetRef = fcmCollection.document("registry_$nextIdx")
+                            } else {
+                                targetRef = regDocs.last().reference
+                            }
+                        }
+                    }
+
+                    val targetEntry = baseEntryMap.toMutableMap()
+                    if (!rescuedW.isNullOrBlank()) targetEntry["w"] = rescuedW!!
+                    if (!rescuedAd.isNullOrBlank()) targetEntry["ad"] = rescuedAd!!
+
+                    val tokensPatch = mutableMapOf<String, Any>(mapKey to targetEntry)
+                    for ((ref, deletes) in cleanupPayloads) {
+                        if (ref.id == targetRef.id) {
+                            tokensPatch.putAll(deletes)
+                        } else {
+                            val c = updatedCounts[ref.id] ?: 0
+                            ref.set(
+                                mapOf("tokens" to deletes, "count" to c, "updatedAt" to nowUtc),
+                                SetOptions.merge()
+                            ).await()
+                        }
+                    }
+
+                    val targetCountBefore = updatedCounts[targetRef.id] ?: 0
+                    val finalTargetCount = if (hadMapKeyInTarget) {
+                        maxOf(targetCountBefore, 1)
+                    } else {
+                        targetCountBefore + 1
+                    }
+
+                    targetRef.set(
+                        mapOf(
+                            "tokens" to tokensPatch,
+                            "count" to finalTargetCount,
+                            "updatedAt" to nowUtc
+                        ),
+                        SetOptions.merge()
+                    ).await()
                     registryWriteSucceeded = true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (txError: Exception) {
-                    logFirestoreError(txError, "transaction", registryPath)
-                    // Fallback to merge write (queues offline & avoids transaction contention)
+                    logFirestoreError(txError, "write", registryPath)
+                    // Offline-safe direct merge fallback
                     try {
-                        val cachedSnap = try {
-                            registryRef.get(com.google.firebase.firestore.Source.CACHE).await()
-                        } catch (_: Exception) {
-                            null
-                        }
-                        val cachedTokens = cachedSnap?.get("tokens") as? Map<*, *>
-                        val alreadyCached = cachedTokens?.containsKey(token) == true
-                        val fallbackPayload = mutableMapOf<String, Any>(
-                            "tokens" to mapOf(token to tokenEntry)
+                        val fallbackTokensPatch = mutableMapOf<String, Any>(
+                            mapKey to baseEntryMap,
+                            token to FieldValue.delete()
                         )
-                        if (!alreadyCached) {
-                            fallbackPayload["count"] = com.google.firebase.firestore.FieldValue.increment(1L)
+                        if (!previousToken.isNullOrBlank() && previousToken != token) {
+                            fallbackTokensPatch[previousToken] = FieldValue.delete()
                         }
-                        registryRef.set(fallbackPayload, SetOptions.merge()).await()
+                        if (!isGuest && guestKey.isNotBlank()) {
+                            fallbackTokensPatch[guestKey] = FieldValue.delete()
+                        }
+                        primaryRef.set(
+                            mapOf(
+                                "tokens" to fallbackTokensPatch,
+                                "updatedAt" to nowUtc
+                            ),
+                            SetOptions.merge()
+                        ).await()
                         registryWriteSucceeded = true
                     } catch (fallbackError: CancellationException) {
                         throw fallbackError
@@ -367,7 +549,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
 
-                // Keep users/{uid}.fcmToken unified when FirebaseAuth UID matches profile UID
+                // Keep users/{uid} unified when FirebaseAuth UID matches profile UID
                 val authUser = try {
                     FirebaseAuth.getInstance().currentUser
                 } catch (_: Exception) {
@@ -381,8 +563,9 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                             .set(
                                 mapOf(
                                     "fcmToken" to token,
+                                    "androidFcmToken" to token,
                                     "android" to true,
-                                    "updatedAt" to ChunkMetaUtils.getUtcVersion()
+                                    "updatedAt" to nowUtc
                                 ),
                                 SetOptions.merge()
                             )
@@ -399,9 +582,10 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     lastSyncedAtMs = nowMs
                     safeStorage.setItem(KEY_SYNCED_SIG, signature)
                     safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
+                    safeStorage.setItem(KEY_LAST_SENT_TOKEN, token)
                     Log.d(
                         TAG,
-                        "Saved FCM token in Firestore $registryPath (u=$resolvedUid, e=$resolvedEmail, d=$todayDate)"
+                        "Saved FCM token in Firestore $registryPath (key=$mapKey, e=$resolvedEmail, a=$datedAndroidToken)"
                     )
                 }
             }
@@ -446,15 +630,21 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             token: String,
             userId: String?,
             email: String?,
-            isGuest: Boolean
+            isGuest: Boolean,
+            deviceId: String,
+            previousToken: String? = null
         ): Boolean {
             return try {
                 val payload = JSONObject().apply {
                     put("token", token)
-                    put("userId", userId ?: "guest")
+                    put("userId", if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest")
                     put("email", email ?: "")
                     put("isGuest", isGuest)
-                    put("platform", "android")
+                    put("deviceId", deviceId)
+                    put("platform", "android_user")
+                    if (!previousToken.isNullOrBlank() && previousToken != token) {
+                        put("previousToken", previousToken)
+                    }
                 }
 
                 val httpClient = OkHttpClient.Builder()

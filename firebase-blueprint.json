@@ -140,18 +140,15 @@
     },
     "FCMToken": {
       "title": "FCMToken",
-      "description": "A Firebase Cloud Messaging token for a user or guest.",
+      "description": "UID-keyed or guest_<deviceId>-keyed FCM token entry stored inside fcm_tokens/registry* maps.",
       "type": "object",
       "properties": {
-        "token": { "type": "string" },
-        "userId": { "type": "string" },
-        "isGuest": { "type": "boolean" },
-        "guestId": { "type": "string" },
-        "platform": { "type": "string" },
-        "userEmail": { "type": "string" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "e": { "type": "string", "description": "User email or 'n' for guest/unspecified." },
+        "w": { "type": "string", "description": "Web token formatted as 'YYYY-MM-DD, <token>'." },
+        "a": { "type": "string", "description": "Android User token formatted as 'YYYY-MM-DD, <token>'." },
+        "ad": { "type": "string", "description": "Android Admin token formatted as 'YYYY-MM-DD, <token>'." }
       },
-      "required": ["token", "userId", "updatedAt"]
+      "required": ["e"]
     },
     "MovieRequest": {
       "title": "MovieRequest",
@@ -315,11 +312,13 @@
       "schema": {
         "type": "object",
         "properties": {
-          "items": { "type": "object", "additionalProperties": { "$ref": "#/entities/FCMToken" } },
+          "count": { "type": "number" },
+          "hasOverflowChunks": { "type": "boolean" },
+          "tokens": { "type": "object", "additionalProperties": { "$ref": "#/entities/FCMToken" } },
           "updatedAt": { "type": "string", "format": "date-time" }
         }
       },
-      "description": "Stores FCM tokens for push notifications in chunks of 2000."
+      "description": "Stores UID-keyed FCM token entries for push notifications in registry chunks of 1500."
     },
     "/notification_templates/{templateId}": {
       "schema": { "$ref": "#/entities/NotificationTemplate" },
