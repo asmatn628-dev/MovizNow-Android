@@ -90,17 +90,51 @@ fun SettingsScreen(
     val email = userProfile?.email.orEmpty()
     val isCityLocked = userProfile?.city?.isNotBlank() == true
 
-    // Push notification sub-services
-    var fcmEnabled by remember { mutableStateOf(true) }
-    var fcmNewContent by remember { mutableStateOf(true) }
-    var fcmMembershipAlerts by remember { mutableStateOf(true) }
-    var fcmOrders by remember { mutableStateOf(true) }
+    val rawPrefs = userProfile?.notificationPreferences
+    val fcmPrefs = rawPrefs?.get("fcm") as? Map<*, *>
+    val emailPrefs = rawPrefs?.get("email") as? Map<*, *>
+    val defaultFcmEnabled = (fcmPrefs?.get("enabled") as? Boolean)
+        ?: (userProfile?.notification != "no" && userProfile?.isFcmDisabled != true)
+    val defaultEmailEnabled = (emailPrefs?.get("enabled") as? Boolean) ?: true
 
-    // Email notification sub-services
-    var emailEnabled by remember { mutableStateOf(true) }
-    var emailLoginAlerts by remember { mutableStateOf(true) }
-    var emailNewContent by remember { mutableStateOf(true) }
-    var emailOrders by remember { mutableStateOf(true) }
+    // Push notification sub-services
+    var fcmEnabled by remember(userProfile?.uid, rawPrefs, userProfile?.notification, userProfile?.isFcmDisabled) {
+        mutableStateOf(defaultFcmEnabled)
+    }
+    var fcmNewContent by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf((fcmPrefs?.get("newContent") as? Boolean) ?: true)
+    }
+    var fcmMembershipAlerts by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf(
+            (fcmPrefs?.get("membershipAlerts") as? Boolean)
+                ?: (fcmPrefs?.get("membershipExpiry") as? Boolean)
+                ?: true
+        )
+    }
+    var fcmOrders by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf((fcmPrefs?.get("orders") as? Boolean) ?: true)
+    }
+
+    // Email notification sub-services (preserved across saves to stay aligned with Web)
+    var emailEnabled by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf(defaultEmailEnabled)
+    }
+    var emailLoginAlerts by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf((emailPrefs?.get("loginAlerts") as? Boolean) ?: true)
+    }
+    var emailNewContent by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf((emailPrefs?.get("newContent") as? Boolean) ?: true)
+    }
+    var emailOrders by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf((emailPrefs?.get("orders") as? Boolean) ?: true)
+    }
+    var emailMembershipAlerts by remember(userProfile?.uid, rawPrefs) {
+        mutableStateOf(
+            (emailPrefs?.get("membershipAlerts") as? Boolean)
+                ?: (emailPrefs?.get("membershipExpiry") as? Boolean)
+                ?: true
+        )
+    }
 
     // Password fields
     var newPassword by remember { mutableStateOf("") }
@@ -127,12 +161,15 @@ fun SettingsScreen(
                     "enabled" to fcmEnabled,
                     "newContent" to fcmNewContent,
                     "membershipAlerts" to fcmMembershipAlerts,
+                    "membershipExpiry" to fcmMembershipAlerts,
                     "orders" to fcmOrders
                 ),
                 "email" to mapOf(
                     "enabled" to emailEnabled,
                     "loginAlerts" to emailLoginAlerts,
                     "newContent" to emailNewContent,
+                    "membershipAlerts" to emailMembershipAlerts,
+                    "membershipExpiry" to emailMembershipAlerts,
                     "orders" to emailOrders
                 )
             )

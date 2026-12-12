@@ -284,14 +284,12 @@ class MainActivity : AppCompatActivity() {
             val app = application as? MovizNowApp
             val profile = app?.firestoreRepository?.currentUserProfile?.value
             val uid = profile?.uid ?: FirebaseAuth.getInstance().currentUser?.uid
-            if (!uid.isNullOrBlank()) {
-                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
-                    context = this,
-                    explicitUserId = uid,
-                    explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
-                    forceFirestoreSync = false
-                )
-            }
+            com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                context = this,
+                explicitUserId = uid,
+                explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
+                forceFirestoreSync = true
+            )
         }
     }
 
@@ -2641,9 +2639,17 @@ class MainActivity : AppCompatActivity() {
                                 userProfile = userProfile,
                                 onEnableNotifications = {
                                     coroutineScope.launch {
-                                        firestoreRepo.updateUserProfileData(
-                                            mapOf("notification" to "yes", "isFcmDisabled" to false)
-                                        )
+                                        if (!activeAuthUid.isNullOrBlank()) {
+                                            firestoreRepo.updateUserProfileData(
+                                                mapOf(
+                                                    "notification" to "yes",
+                                                    "isFcmDisabled" to false,
+                                                    "notificationPreferences" to mapOf(
+                                                        "fcm" to mapOf("enabled" to true)
+                                                    )
+                                                )
+                                            )
+                                        }
                                         com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
                                             context = this@MainActivity,
                                             explicitUserId = activeAuthUid,

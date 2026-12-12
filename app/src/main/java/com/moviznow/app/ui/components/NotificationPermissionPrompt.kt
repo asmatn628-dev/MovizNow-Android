@@ -117,6 +117,7 @@ fun NotificationPermissionPrompt(
             isDenied = false
             safeStorage.setItem("notifications_prompt_acknowledged", "true")
             safeStorage.setItem("fcm_auto_registered_${userProfile?.uid ?: "guest"}", "true")
+            safeStorage.setItem("android_fcm_device_synced_${userProfile?.uid ?: "guest"}", "true")
             safeStorage.removeItem("notif_prompt_snoozed_until")
             NotificationPromptController.clear()
             onEnableNotifications()
@@ -135,8 +136,13 @@ fun NotificationPermissionPrompt(
     LaunchedEffect(triggerEvent) {
         val event = triggerEvent ?: return@LaunchedEffect
         NotificationPromptController.clear()
+        val isOptedOut = userProfile?.notification == "no" || userProfile?.isFcmDisabled == true
         if (checkHasSystemPermission()) {
-            if (userProfile != null && userProfile.notification != "yes" && userProfile.isFcmDisabled != true) {
+            val deviceSyncKey = "android_fcm_device_synced_${userProfile?.uid ?: "guest"}"
+            val needsDeviceSync = safeStorage.getItem(deviceSyncKey) != "true" ||
+                (userProfile != null && userProfile.notification != "yes")
+            if (!isOptedOut && needsDeviceSync) {
+                safeStorage.setItem(deviceSyncKey, "true")
                 onEnableNotifications()
             }
             return@LaunchedEffect
@@ -150,12 +156,17 @@ fun NotificationPermissionPrompt(
     // Eligibility & startup timer (4.5s after login so user sees the catalog first)
     LaunchedEffect(userProfile) {
         val hasPermission = checkHasSystemPermission()
+        val isExplicitlyDisabled = userProfile?.notification == "no" || userProfile?.isFcmDisabled == true
 
-        // 1. If notification permission is ALREADY GRANTED at system level, sync silently!
+        // 1. If notification permission is ALREADY GRANTED at system level, sync silently per device!
         if (hasPermission) {
             safeStorage.setItem("notifications_prompt_acknowledged", "true")
             safeStorage.setItem("fcm_auto_registered_${userProfile?.uid ?: "guest"}", "true")
-            if (userProfile != null && userProfile.notification != "yes" && userProfile.isFcmDisabled != true) {
+            val deviceSyncKey = "android_fcm_device_synced_${userProfile?.uid ?: "guest"}"
+            val needsDeviceSync = safeStorage.getItem(deviceSyncKey) != "true" ||
+                (userProfile != null && userProfile.notification != "yes")
+            if (!isExplicitlyDisabled && needsDeviceSync) {
+                safeStorage.setItem(deviceSyncKey, "true")
                 onEnableNotifications()
             }
             isVisible = false
@@ -164,7 +175,6 @@ fun NotificationPermissionPrompt(
 
         // 2. If user already acknowledged or explicitly disabled notifications in settings, do not prompt automatically
         val isAlreadyAcknowledged = safeStorage.getItem("notifications_prompt_acknowledged") == "true"
-        val isExplicitlyDisabled = userProfile?.notification == "no" || userProfile?.isFcmDisabled == true
         if (isAlreadyAcknowledged || isExplicitlyDisabled) {
             isVisible = false
             return@LaunchedEffect
@@ -447,6 +457,7 @@ fun NotificationPermissionPrompt(
                                         isGranted = true
                                         safeStorage.setItem("notifications_prompt_acknowledged", "true")
                                         safeStorage.setItem("fcm_auto_registered_${userProfile?.uid ?: "guest"}", "true")
+                                        safeStorage.setItem("android_fcm_device_synced_${userProfile?.uid ?: "guest"}", "true")
                                         safeStorage.removeItem("notif_prompt_snoozed_until")
                                         onEnableNotifications()
                                         coroutineScope.launch {
