@@ -57,16 +57,12 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         const val CHANNEL_ID = "moviznow_notifications_channel"
         private const val CHANNEL_NAME = "MovizNow Updates"
         private const val SUBSCRIBE_API_URL = "https://moviznow.com/api/notifications/subscribe"
-        private const val UNSUBSCRIBE_API_URL = "https://moviznow.com/api/notifications/unsubscribe"
-        private const val TRANSITION_GUEST_API_URL = "https://moviznow.com/api/notifications/transition-to-guest"
         private const val COLLECTION_FCM_TOKENS = "fcm_tokens"
         private const val DOCUMENT_REGISTRY = "registry"
-        private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v3"
-        private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v3"
-        private const val KEY_DEVICE_ID = "moviznow_device_id"
-        private const val KEY_LAST_SENT_TOKEN = "moviznow_last_fcm_token"
+        private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v2"
+        private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v2"
         private const val RECENT_SYNC_DEDUP_MS = 5_000L
-        private const val CACHE_SYNC_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val CACHE_SYNC_TTL_MS = 7L * 24L * 60L * 60L * 1000L
 
         private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val firestoreSyncMutex = Mutex()
@@ -106,38 +102,6 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 return "n"
             }
             return clean
-        }
-
-        private fun getOrCreateDeviceId(safeStorage: SafeStorage): String {
-            val existing = safeStorage.getItem(KEY_DEVICE_ID)?.trim()
-            if (!existing.isNullOrBlank()) return existing
-            val created = "android_user_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}"
-            safeStorage.setItem(KEY_DEVICE_ID, created)
-            return created
-        }
-
-        private suspend fun subscribeTopicSafely(messaging: FirebaseMessaging, topic: String): Boolean {
-            return try {
-                messaging.subscribeToTopic(topic).await()
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Topic subscribe failed ($topic): ${e.message}")
-                false
-            }
-        }
-
-        private suspend fun unsubscribeTopicSafely(messaging: FirebaseMessaging, topic: String): Boolean {
-            return try {
-                messaging.unsubscribeFromTopic(topic).await()
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Topic unsubscribe failed ($topic): ${e.message}")
-                false
-            }
         }
 
         fun ensureNotificationChannel(context: Context) {
@@ -193,21 +157,14 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     ?: currentUser?.email?.takeIf { it.isNotBlank() }
 
                 val isGuest = userId.isNullOrBlank()
-                if (!forceFirestoreSync && !isGuest &&
-                    (cachedProfile?.notification == "no" || cachedProfile?.isFcmDisabled == true)
-                ) {
-                    Log.d(TAG, "FCM disabled by user preference; skipping auto-sync for $userId")
-                    return@launch
-                }
 
-                val deviceId = getOrCreateDeviceId(safeStorage)
                 val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
                 val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
-                val signature = "$token|$resolvedUid|$resolvedEmail|android_user|$deviceId"
+                val signature = "$token|$resolvedUid|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
-                // Short-circuit redundant startup/resume syncs when signature hasn't changed within 24h TTL
-                if (!forceFirestoreSync && lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
+                // Short-circuit redundant startup/resume syncs when signature hasn't changed within 7-day TTL
+                if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
                     return@launch
                 }
                 if (!forceFirestoreSync) {
@@ -220,28 +177,19 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
 
-                var topicsSubscribed = false
                 try {
                     val messaging = FirebaseMessaging.getInstance()
-                    val allOk = subscribeTopicSafely(messaging, "all_users")
-                    topicsSubscribed = if (!isGuest && userId != null) {
-                        unsubscribeTopicSafely(messaging, "guest_users")
-                        val regOk = subscribeTopicSafely(messaging, "registered_users")
-                        val usrOk = subscribeTopicSafely(messaging, "user_${userId.trim()}")
-                        allOk && regOk && usrOk
+                    messaging.subscribeToTopic("all_users")
+                    if (!isGuest && userId != null) {
+                        messaging.unsubscribeFromTopic("guest_users")
+                        messaging.subscribeToTopic("registered_users")
+                        messaging.subscribeToTopic("user_$userId")
                     } else {
-                        val guestOk = subscribeTopicSafely(messaging, "guest_users")
-                        allOk && guestOk
+                        messaging.subscribeToTopic("guest_users")
                     }
-                } catch (e: CancellationException) {
-                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Topic subscription warning: ${e.message}")
                 }
-
-                val previousToken = safeStorage.getItem(KEY_LAST_SENT_TOKEN)
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() && it != token }
 
                 // Prefer backend API first (single server write to fcm_tokens/registry + users/{uid});
                 // only fall back to direct client Firestore writes if backend is unreachable/fails.
@@ -249,18 +197,13 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     token = token,
                     userId = userId,
                     email = userEmail,
-                    isGuest = isGuest,
-                    deviceId = deviceId,
-                    previousToken = previousToken
+                    isGuest = isGuest
                 )
                 if (backendSynced) {
-                    safeStorage.setItem(KEY_LAST_SENT_TOKEN, token)
-                    if (topicsSubscribed) {
-                        lastSyncedSignature = signature
-                        lastSyncedAtMs = nowMs
-                        safeStorage.setItem(KEY_SYNCED_SIG, signature)
-                        safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
-                    }
+                    lastSyncedSignature = signature
+                    lastSyncedAtMs = nowMs
+                    safeStorage.setItem(KEY_SYNCED_SIG, signature)
+                    safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
                 } else {
                     registerTokenInFirestore(
                         context = appContext,
@@ -268,8 +211,6 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                         userId = userId,
                         userEmail = userEmail,
                         isGuest = isGuest,
-                        deviceId = deviceId,
-                        topicsSubscribed = topicsSubscribed,
                         force = forceFirestoreSync
                     )
                 }
@@ -301,8 +242,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
-         * Clears cached registration state, updates topics, and transitions the device token
-         * to guest in backend `fcm_tokens/registry` on sign-out.
+         * Clears cached registration state and unsubscribes user-specific FCM topics on sign-out.
          */
         fun onUserSignedOut(context: Context, previousUserId: String?) {
             val appContext = context.applicationContext
@@ -313,86 +253,16 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             safeStorage.removeItem(KEY_SYNCED_AT)
             safeStorage.removeItem("fcm_last_synced_signature")
             safeStorage.removeItem("fcm_last_synced_at")
-            if (!previousUserId.isNullOrBlank()) {
-                safeStorage.removeItem("android_fcm_device_synced_$previousUserId")
-            }
-            safeStorage.removeItem("android_fcm_device_synced_guest")
 
-            serviceScope.launch {
-                try {
-                    val messaging = FirebaseMessaging.getInstance()
-                    unsubscribeTopicSafely(messaging, "registered_users")
-                    if (!previousUserId.isNullOrBlank()) {
-                        unsubscribeTopicSafely(messaging, "user_${previousUserId.trim()}")
-                    }
-                    subscribeTopicSafely(messaging, "all_users")
-                    subscribeTopicSafely(messaging, "guest_users")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Topic cleanup on sign-out failed: ${e.message}")
+            try {
+                val messaging = FirebaseMessaging.getInstance()
+                messaging.unsubscribeFromTopic("registered_users")
+                if (!previousUserId.isNullOrBlank()) {
+                    messaging.unsubscribeFromTopic("user_$previousUserId")
                 }
-
-                val token = fetchFcmTokenWithRetry(maxAttempts = 2)
-                    ?: safeStorage.getItem(KEY_LAST_SENT_TOKEN)?.takeIf { it.isNotBlank() }
-                if (!token.isNullOrBlank()) {
-                    val deviceId = getOrCreateDeviceId(safeStorage)
-                    postJsonToBackend(
-                        url = TRANSITION_GUEST_API_URL,
-                        payload = JSONObject().apply {
-                            put("token", token)
-                            if (!previousUserId.isNullOrBlank()) put("userId", previousUserId.trim())
-                            put("deviceId", deviceId)
-                            put("platform", "android_user")
-                        },
-                        logLabel = "transition-to-guest"
-                    )
-                }
-            }
-        }
-
-        /**
-         * Unsubscribes the user/device from FCM topics and backend registry when FCM is disabled in Settings.
-         */
-        fun unsubscribeUserFromFcm(context: Context, userId: String?) {
-            val appContext = context.applicationContext
-            lastSyncedSignature = null
-            lastSyncedAtMs = 0L
-            val safeStorage = SafeStorage.getInstance(appContext)
-            safeStorage.removeItem(KEY_SYNCED_SIG)
-            safeStorage.removeItem(KEY_SYNCED_AT)
-            if (!userId.isNullOrBlank()) {
-                safeStorage.removeItem("android_fcm_device_synced_$userId")
-            }
-
-            serviceScope.launch {
-                try {
-                    val messaging = FirebaseMessaging.getInstance()
-                    unsubscribeTopicSafely(messaging, "all_users")
-                    unsubscribeTopicSafely(messaging, "guest_users")
-                    unsubscribeTopicSafely(messaging, "registered_users")
-                    if (!userId.isNullOrBlank()) {
-                        unsubscribeTopicSafely(messaging, "user_${userId.trim()}")
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Topic unsubscribe error: ${e.message}")
-                }
-
-                val token = fetchFcmTokenWithRetry(maxAttempts = 2)
-                    ?: safeStorage.getItem(KEY_LAST_SENT_TOKEN)?.takeIf { it.isNotBlank() }
-                if (!token.isNullOrBlank()) {
-                    postJsonToBackend(
-                        url = UNSUBSCRIBE_API_URL,
-                        payload = JSONObject().apply {
-                            put("token", token)
-                            if (!userId.isNullOrBlank()) put("userId", userId.trim())
-                            put("platform", "android_user")
-                        },
-                        logLabel = "unsubscribe"
-                    )
-                }
+                messaging.subscribeToTopic("guest_users")
+            } catch (e: Exception) {
+                Log.w(TAG, "Topic cleanup on sign-out failed: ${e.message}")
             }
         }
 
@@ -406,8 +276,6 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             userId: String?,
             userEmail: String?,
             isGuest: Boolean,
-            deviceId: String,
-            topicsSubscribed: Boolean,
             force: Boolean
         ) {
             firestoreSyncMutex.withLock {
@@ -415,11 +283,11 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 val resolvedUid = if (!isGuest && !userId.isNullOrBlank()) userId.trim() else "guest"
                 val resolvedEmail = resolveRegistryEmail(userEmail, isGuest)
                 val todayDate = getTodayPktDate()
-                val signature = "$token|$resolvedUid|$resolvedEmail|android_user|$deviceId"
+                val signature = "$token|$resolvedUid|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
                 // Prevent rapid duplicate writes for the exact same token/user/email/date within 5s
-                if (!force && lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
+                if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
                     return
                 }
 
@@ -446,9 +314,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 val tokenEntry = mapOf(
                     "d" to todayDate,
                     "e" to resolvedEmail,
-                    "u" to resolvedUid,
-                    "p" to "android_user",
-                    "did" to deviceId
+                    "u" to resolvedUid
                 )
 
                 var registryWriteSucceeded = false
@@ -509,23 +375,14 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 }
                 if (!isGuest && authUser != null && authUser.uid == resolvedUid) {
                     val userPath = "users/${authUser.uid}"
-                    val nowUtc = ChunkMetaUtils.getUtcVersion()
                     try {
                         firestore.collection("users")
                             .document(authUser.uid)
                             .set(
                                 mapOf(
                                     "fcmToken" to token,
-                                    "androidFcmToken" to token,
-                                    "fcmTokenUpdatedAt" to nowUtc,
-                                    "androidFcmTokenUpdatedAt" to nowUtc,
-                                    "notification" to "yes",
-                                    "isFcmDisabled" to false,
                                     "android" to true,
-                                    "updatedAt" to nowUtc,
-                                    "notificationPreferences" to mapOf(
-                                        "fcm" to mapOf("enabled" to true)
-                                    )
+                                    "updatedAt" to ChunkMetaUtils.getUtcVersion()
                                 ),
                                 SetOptions.merge()
                             )
@@ -538,16 +395,13 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 }
 
                 if (registryWriteSucceeded) {
-                    safeStorage.setItem(KEY_LAST_SENT_TOKEN, token)
-                    if (topicsSubscribed) {
-                        lastSyncedSignature = signature
-                        lastSyncedAtMs = nowMs
-                        safeStorage.setItem(KEY_SYNCED_SIG, signature)
-                        safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
-                    }
+                    lastSyncedSignature = signature
+                    lastSyncedAtMs = nowMs
+                    safeStorage.setItem(KEY_SYNCED_SIG, signature)
+                    safeStorage.setItem(KEY_SYNCED_AT, nowMs.toString())
                     Log.d(
                         TAG,
-                        "Saved FCM token in Firestore $registryPath (u=$resolvedUid, e=$resolvedEmail, p=android_user, did=$deviceId, d=$todayDate)"
+                        "Saved FCM token in Firestore $registryPath (u=$resolvedUid, e=$resolvedEmail, d=$todayDate)"
                     )
                 }
             }
@@ -592,26 +446,17 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             token: String,
             userId: String?,
             email: String?,
-            isGuest: Boolean,
-            deviceId: String,
-            previousToken: String? = null
+            isGuest: Boolean
         ): Boolean {
-            val payload = JSONObject().apply {
-                put("token", token)
-                put("userId", userId ?: "guest")
-                put("email", email ?: "")
-                put("isGuest", isGuest)
-                put("platform", "android_user")
-                put("deviceId", deviceId)
-                if (!previousToken.isNullOrBlank()) {
-                    put("previousToken", previousToken)
-                }
-            }
-            return postJsonToBackend(SUBSCRIBE_API_URL, payload, "subscribe")
-        }
-
-        private fun postJsonToBackend(url: String, payload: JSONObject, logLabel: String): Boolean {
             return try {
+                val payload = JSONObject().apply {
+                    put("token", token)
+                    put("userId", userId ?: "guest")
+                    put("email", email ?: "")
+                    put("isGuest", isGuest)
+                    put("platform", "android")
+                }
+
                 val httpClient = OkHttpClient.Builder()
                     .connectTimeout(15, TimeUnit.SECONDS)
                     .readTimeout(15, TimeUnit.SECONDS)
@@ -619,7 +464,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
                 val requestBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
                 val request = Request.Builder()
-                    .url(url)
+                    .url(SUBSCRIBE_API_URL)
                     .post(requestBody)
                     .addHeader("Accept", "application/json")
                     .addHeader("User-Agent", "MovizNow-Android/1.0")
@@ -627,11 +472,11 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
                 httpClient.newCall(request).execute().use { response ->
                     val ok = response.isSuccessful
-                    Log.d(TAG, "Backend $logLabel HTTP ${response.code}: ${response.body?.string()}")
+                    Log.d(TAG, "Backend token sync HTTP ${response.code}: ${response.body?.string()}")
                     ok
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error in backend $logLabel request: ${e.message}")
+                Log.e(TAG, "Error syncing FCM token with backend: ${e.message}")
                 false
             }
         }

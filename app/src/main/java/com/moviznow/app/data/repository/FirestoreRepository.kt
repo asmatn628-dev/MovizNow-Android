@@ -1211,8 +1211,6 @@ class FirestoreRepository(private val context: Context) {
                         city = (safeDataMap["city"] as? String) ?: current.city,
                         dateOfBirth = (safeDataMap["dateOfBirth"] as? String) ?: current.dateOfBirth,
                         gender = (safeDataMap["gender"] as? String) ?: current.gender,
-                        notification = (safeDataMap["notification"] as? String) ?: current.notification,
-                        isFcmDisabled = (safeDataMap["isFcmDisabled"] as? Boolean) ?: current.isFcmDisabled,
                         lastNotificationCheck = (safeDataMap["lastNotificationCheck"] as? String) ?: current.lastNotificationCheck,
                         android = true
                     )
@@ -2016,12 +2014,6 @@ class FirestoreRepository(private val context: Context) {
         val hadPassword = _currentUserProfile.value?.hasPassword == true
         val cleanPhone = standardizePhone(phone).ifBlank { phone.trim() }
 
-        val fcmPrefMap = notificationPreferences?.get("fcm") as? Map<*, *>
-        val emailPrefMap = notificationPreferences?.get("email") as? Map<*, *>
-        val resolvedFcmEnabled = fcmPrefMap?.let { (it["enabled"] as? Boolean) != false }
-        val resolvedEmailEnabled = emailPrefMap?.let { (it["enabled"] as? Boolean) != false }
-        val resolvedEmailNewContent = emailPrefMap?.let { (it["newContent"] as? Boolean) != false }
-
         // Optimistic local update
         _currentUserProfile.value?.let { current ->
             val updated = current.copy(
@@ -2031,8 +2023,6 @@ class FirestoreRepository(private val context: Context) {
                 dateOfBirth = dateOfBirth?.trim() ?: current.dateOfBirth,
                 gender = gender?.trim() ?: current.gender,
                 hasPassword = current.hasPassword || !newPassword.isNullOrBlank(),
-                notification = resolvedFcmEnabled?.let { if (it) "yes" else "no" } ?: current.notification,
-                isFcmDisabled = resolvedFcmEnabled?.let { !it } ?: current.isFcmDisabled,
                 notificationPreferences = notificationPreferences ?: current.notificationPreferences
             )
             _currentUserProfile.value = updated
@@ -2069,13 +2059,6 @@ class FirestoreRepository(private val context: Context) {
                 }
                 if (notificationPreferences != null) {
                     updates["notificationPreferences"] = notificationPreferences
-                    val fcmEnabledFlag = resolvedFcmEnabled ?: true
-                    val emailEnabledFlag = resolvedEmailEnabled ?: true
-                    val emailNewContentFlag = resolvedEmailNewContent ?: true
-                    updates["notification"] = if (fcmEnabledFlag) "yes" else "no"
-                    updates["isFcmDisabled"] = !fcmEnabledFlag
-                    updates["emailNotificationsEnabled"] = emailEnabledFlag && emailNewContentFlag
-                    updates["emailNotificationsDisabled"] = !emailEnabledFlag || !emailNewContentFlag
                 }
 
                 if (!newPassword.isNullOrBlank()) {
@@ -2147,23 +2130,6 @@ class FirestoreRepository(private val context: Context) {
                         linkPhoneToUid(cleanPhone, uid, oldPhone = previousPhone)
                     } else if (previousPhone.isNotBlank()) {
                         removePhoneForUid(uid)
-                    }
-                }
-
-                if (notificationPreferences != null) {
-                    val userEmailForSync = auth.currentUser?.email ?: (freshData?.get("email") as? String) ?: _currentUserProfile.value?.email
-                    if (resolvedFcmEnabled != false) {
-                        com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
-                            context = context,
-                            explicitUserId = uid,
-                            explicitUserEmail = userEmailForSync,
-                            forceFirestoreSync = true
-                        )
-                    } else {
-                        com.moviznow.app.data.service.MovizFirebaseMessagingService.unsubscribeUserFromFcm(
-                            context = context,
-                            userId = uid
-                        )
                     }
                 }
 
