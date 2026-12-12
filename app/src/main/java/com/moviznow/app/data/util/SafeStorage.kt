@@ -2,6 +2,7 @@ package com.moviznow.app.data.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.moviznow.app.data.model.ClickHistoryEntry
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.MovieRequestRecord
 import com.moviznow.app.data.model.OrderItemRecord
@@ -154,7 +155,8 @@ class SafeStorage private constructor(context: Context) {
                 getItem("pending_reviews_array") != null ||
                 getItem("pending_reported_links") != null ||
                 getItem("pending_movie_requests") != null ||
-                getItem("pending_user_updates") != null
+                getItem("pending_user_updates") != null ||
+                getItem("pending_click_history") != null
     }
 
     // FAVORITES
@@ -446,6 +448,73 @@ class SafeStorage private constructor(context: Context) {
         }
     }
 
+    // CLICK HISTORY DELTAS (BATCHED FOR USER SYNC)
+    fun getPendingClickHistory(): MutableMap<String, PendingClickHistoryDelta> {
+        val str = getItem("pending_click_history") ?: return linkedMapOf()
+        return try {
+            val rootObj = JSONObject(str)
+            val result = linkedMapOf<String, PendingClickHistoryDelta>()
+            val keys = rootObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val obj = rootObj.optJSONObject(key) ?: continue
+                val linksObj = obj.optJSONObject("linksDelta")
+                val linksMap = linkedMapOf<String, Int>()
+                if (linksObj != null) {
+                    val linkKeys = linksObj.keys()
+                    while (linkKeys.hasNext()) {
+                        val ln = linkKeys.next()
+                        val cnt = linksObj.optInt(ln, 0)
+                        if (ln.isNotBlank() && cnt > 0) linksMap[ln] = cnt
+                    }
+                }
+                result[key] = PendingClickHistoryDelta(
+                    id = obj.optString("id", "unknown").ifBlank { "unknown" },
+                    title = obj.optString("title", ""),
+                    clicksDelta = obj.optInt("clicksDelta", 0),
+                    linksDelta = linksMap,
+                    lastClickedAt = obj.optString("lastClickedAt", "").takeIf { it.isNotBlank() && it != "null" },
+                    platform = obj.optString("platform", "android").ifBlank { "android" }
+                )
+            }
+            result
+        } catch (_: Exception) {
+            linkedMapOf()
+        }
+    }
+
+    fun setPendingClickHistory(deltas: Map<String, PendingClickHistoryDelta>) {
+        if (deltas.isEmpty()) {
+            removeItem("pending_click_history")
+            return
+        }
+        try {
+            val rootObj = JSONObject()
+            deltas.forEach { (key, d) ->
+                val obj = JSONObject()
+                obj.put("id", d.id.ifBlank { "unknown" })
+                obj.put("title", d.title)
+                obj.put("clicksDelta", d.clicksDelta.coerceAtLeast(0))
+                val linksObj = JSONObject()
+                d.linksDelta.forEach { (ln, cnt) ->
+                    if (ln.isNotBlank() && cnt > 0) linksObj.put(ln, cnt)
+                }
+                obj.put("linksDelta", linksObj)
+                obj.put("platform", d.platform.ifBlank { "android" })
+                if (!d.lastClickedAt.isNullOrBlank()) {
+                    obj.put("lastClickedAt", d.lastClickedAt)
+                }
+                rootObj.put(key, obj)
+            }
+            setItem("pending_click_history", rootObj.toString())
+            setNeedsUserSync(true)
+        } catch (_: Exception) {}
+    }
+
+    fun clearPendingClickHistory() {
+        removeItem("pending_click_history")
+    }
+
     fun clearAllPendingQueues() {
         removeItem("needs_user_sync")
         removeItem("pending_favorites_array")
@@ -456,6 +525,7 @@ class SafeStorage private constructor(context: Context) {
         removeItem("pending_reported_links")
         removeItem("pending_movie_requests")
         removeItem("pending_user_updates")
+        removeItem("pending_click_history")
     }
 
     // ==========================================
@@ -612,6 +682,25 @@ class SafeStorage private constructor(context: Context) {
         }
         json.put("orders", oArr)
 
+        // Click History
+        val chArr = JSONArray()
+        p.clickHistory.take(ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS).forEach { ch ->
+            val co = JSONObject()
+            co.put("id", ch.id.ifBlank { "unknown" })
+            co.put("title", ch.title.ifBlank { "Unknown" })
+            co.put("label", ch.label.ifBlank { ClickHistoryUtils.formatClickHistoryLabel(ch.title, ch.clicks, ch.links) })
+            co.put("clicks", ch.clicks.coerceAtLeast(1))
+            val linksObj = JSONObject()
+            ch.links.forEach { (ln, cnt) ->
+                if (ln.isNotBlank() && cnt > 0) linksObj.put(ln, cnt)
+            }
+            co.put("links", linksObj)
+            co.put("platform", ch.platform.ifBlank { "android" })
+            if (!ch.lastClickedAt.isNullOrBlank()) co.put("lastClickedAt", ch.lastClickedAt)
+            chArr.put(co)
+        }
+        json.put("clickHistory", chArr)
+
         return json
     }
 
@@ -737,6 +826,15 @@ class SafeStorage private constructor(context: Context) {
             }
         }
 
+        val chList = mutableListOf<ClickHistoryEntry>()
+        val chArr = obj.optJSONArray("clickHistory")
+        if (chArr != null) {
+            for (i in 0 until chArr.length()) {
+                val parsed = ClickHistoryUtils.parseClickHistoryEntry(chArr.opt(i))
+                if (parsed != null) chList.add(parsed)
+            }
+        }
+
         return UserProfile(
             uid = obj.optString("uid", ""),
             email = obj.optString("email", ""),
@@ -767,6 +865,7 @@ class SafeStorage private constructor(context: Context) {
             movieRequests = mrList,
             reported_links = rlList,
             orders = ordList,
+            clickHistory = chList,
             conshare = obj.optBoolean("conshare", false),
             android = obj.optBoolean("android", true)
         )

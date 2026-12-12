@@ -898,6 +898,8 @@ fun MovieDetailsScreen(
                         candidates = emptyList(),
                         accessibleSeasonNumbers = accessibleSeasonNumbers
                     )
+                    val linkLabel = "S%02dE%02d • %s".format(chosenSeason.seasonNumber, chosenEp.episodeNumber, offlineQuality)
+                    firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, linkLabel)
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
                     } else if (onPlayInAppDirectly != null) {
@@ -957,6 +959,8 @@ fun MovieDetailsScreen(
                         candidates = sortedCands,
                         accessibleSeasonNumbers = accessibleSeasonNumbers
                     )
+                    val linkLabel = "S%02dE%02d • %s".format(chosenSeason.seasonNumber, chosenEp.episodeNumber, resolvedQuality)
+                    firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, linkLabel)
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
                     } else if (onPlayInAppDirectly != null) {
@@ -1045,6 +1049,7 @@ fun MovieDetailsScreen(
                         qualityOptions = mergedOptions,
                         candidates = emptyList()
                     )
+                    firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, offlineQuality.ifBlank { "Offline" })
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
                     } else if (onPlayInAppDirectly != null) {
@@ -1086,6 +1091,8 @@ fun MovieDetailsScreen(
                         qualityOptions = mergedOptions,
                         candidates = sortedCands
                     )
+                    val linkLabel = chosenLink.name.trim().ifBlank { resolvedQuality }.ifBlank { "Stream" }
+                    firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, linkLabel)
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
                     } else if (onPlayInAppDirectly != null) {
@@ -1131,6 +1138,11 @@ fun MovieDetailsScreen(
 
     fun handleTelegramLink(link: StreamLink, seasonNumber: Int? = null, subtitle: String? = null) {
         if (!verifyAccess(link = link, seasonNumber = seasonNumber)) return
+        val tgName = listOfNotNull(
+            seasonNumber?.let { "S$it" },
+            link.name.trim().takeIf { it.isNotBlank() } ?: "Telegram"
+        ).joinToString(" • ")
+        firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, tgName)
         selectedTelegramLink = link
         selectedTelegramSubtitle = subtitle
         showTelegramDownloadModal = true
@@ -2140,6 +2152,16 @@ fun MovieDetailsScreen(
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
+                },
+                onTrackLinkOpen = { linkLabel ->
+                    val resolvedLabel = when {
+                        activePlaybackSeasonNumber != null && activePlaybackEpisode != null ->
+                            "S%02dE%02d • %s".format(activePlaybackSeasonNumber, activePlaybackEpisode!!.episodeNumber, linkLabel)
+                        activePlaybackSeasonNumber != null ->
+                            "S${activePlaybackSeasonNumber} • $linkLabel"
+                        else -> linkLabel
+                    }
+                    firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, resolvedLabel)
                 },
                 onDismiss = { showPlaybackModal = false },
                 onDownloadStarted = onNavigateToDownloads,

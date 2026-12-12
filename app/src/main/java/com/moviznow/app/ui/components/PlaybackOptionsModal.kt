@@ -64,6 +64,7 @@ fun PlaybackOptionsModal(
     isMkv: Boolean = false,
     isLinkReported: Boolean = false,
     onReportLink: (() -> Unit)? = null,
+    onTrackLinkOpen: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayInApp: (String) -> Unit,
     onDownloadStarted: (() -> Unit)? = null
@@ -154,6 +155,15 @@ fun PlaybackOptionsModal(
     val tvFocusController = LocalTvFocusController.current
     val primaryActionFocusRequester = remember { FocusRequester() }
     val sheetScrollState = rememberScrollState()
+    val effectiveTrackLinkLabel = remember(linkName, title, isZip, isMkv) {
+        linkName.trim().ifBlank { title.trim() }.ifBlank {
+            when {
+                isZip -> "Season Zip"
+                isMkv -> "Full Season"
+                else -> "Stream"
+            }
+        }
+    }
 
     // Request focus onto the primary player action as soon as the sheet opens so remote Up/Down works immediately
     LaunchedEffect(Unit) {
@@ -330,6 +340,7 @@ fun PlaybackOptionsModal(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Emerald500)
                             .clickable {
+                                onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                 onDismiss()
                                 onPlayInApp(selectedUrl)
                             },
@@ -370,6 +381,7 @@ fun PlaybackOptionsModal(
                             .background(Emerald500.copy(alpha = if (isLightTheme) 0.12f else 0.14f))
                             .border(1.dp, Emerald500.copy(alpha = if (isLightTheme) 0.45f else 0.35f), RoundedCornerShape(12.dp))
                             .clickable {
+                                onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                 onDismiss()
                                 launchGenericPlayer(context, selectedUrl, title)
                             },
@@ -416,6 +428,7 @@ fun PlaybackOptionsModal(
                                 .background(Color(0xFF3B82F6).copy(alpha = if (isLightTheme) 0.11f else 0.16f))
                                 .border(1.dp, Color(0xFF3B82F6).copy(alpha = if (isLightTheme) 0.42f else 0.35f), RoundedCornerShape(12.dp))
                                 .clickable {
+                                    onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                     onDismiss()
                                     launchMxPlayer(context, selectedUrl, title)
                                 },
@@ -453,6 +466,7 @@ fun PlaybackOptionsModal(
                                 .background(Color(0xFFF97316).copy(alpha = if (isLightTheme) 0.11f else 0.16f))
                                 .border(1.dp, Color(0xFFF97316).copy(alpha = if (isLightTheme) 0.42f else 0.35f), RoundedCornerShape(12.dp))
                                 .clickable {
+                                    onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                     onDismiss()
                                     launchVlc(context, selectedUrl, title)
                                 },
@@ -492,6 +506,7 @@ fun PlaybackOptionsModal(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Emerald500)
                             .clickable {
+                                onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                 onDismiss()
                                 onDownloadStarted()
                             },
@@ -607,6 +622,7 @@ fun PlaybackOptionsModal(
                             .background(subtleSurfaceColor)
                             .border(1.dp, chipUnselectedBorder, RoundedCornerShape(12.dp))
                             .clickable {
+                                onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                 val copyUrl = HubcloudExtractor.toPixeldrainPageUrl(selectedUrl)
                                 copyToClipboard(context, copyUrl)
                                 copied = true
@@ -656,6 +672,7 @@ fun PlaybackOptionsModal(
                             .clip(RoundedCornerShape(12.dp))
                             .background(downloadGradient)
                             .clickable {
+                                onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                 val fallbackList = sortedCandidates
                                     .map { it.url }
                                     .filter { it.isNotBlank() && it != selectedUrl }
@@ -710,6 +727,7 @@ fun PlaybackOptionsModal(
                             .background(TelegramBlue.copy(alpha = if (isLightTheme) 0.11f else 0.15f))
                             .border(1.dp, TelegramBlue.copy(alpha = if (isLightTheme) 0.42f else 0.35f), RoundedCornerShape(12.dp))
                             .clickable {
+                                onTrackLinkOpen?.invoke(effectiveTrackLinkLabel)
                                 onDismiss()
                                 launchTelegram(context, selectedUrl, title)
                             },

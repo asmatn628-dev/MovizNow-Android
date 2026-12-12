@@ -434,6 +434,10 @@ class MainActivity : AppCompatActivity() {
                 fun openContentDetails(contentId: String) {
                     isNavigatingBack = false
                     firestoreRepo.recordRecentlyViewed(contentId)
+                    val clickedTitle = catalogRepo.contentItems.value.firstOrNull { it.id == contentId }?.title.orEmpty()
+                    if (clickedTitle.isNotBlank()) {
+                        firestoreRepo.recordContentClick(contentId, clickedTitle)
+                    }
                     homeUiState.lastOpenedContentId = contentId
                     detailsListStates[contentId] = androidx.compose.foundation.lazy.LazyListState(0, 0)
                     selectedContentId = contentId
@@ -1204,6 +1208,11 @@ class MainActivity : AppCompatActivity() {
                         }
                     val contentKey = com.moviznow.app.data.util.PlaybackProgressStore.movieKey(content.id)
                     if (link.id == "selected") {
+                        firestoreRepo.recordLinkOpen(
+                            content.id,
+                            content.title,
+                            link.name.trim().ifBlank { resolvedQuality }.ifBlank { "Stream" }
+                        )
                         activeStreamTitle = formattedTitle
                         activeStreamUrl = link.url
                         activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
@@ -2459,6 +2468,18 @@ class MainActivity : AppCompatActivity() {
                                             )
                                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                         }
+                                    }
+                                },
+                                onTrackLinkOpen = { linkLabel ->
+                                    if (sessionContent != null) {
+                                        val sNum = activePlaybackSession?.seasonNumber
+                                        val ep = activePlaybackSession?.episode
+                                        val resolvedLabel = when {
+                                            sNum != null && ep != null -> "S%02dE%02d • %s".format(sNum, ep.episodeNumber, linkLabel)
+                                            sNum != null -> "S$sNum • $linkLabel"
+                                            else -> linkLabel
+                                        }
+                                        firestoreRepo.recordLinkOpen(sessionContent.id, sessionContent.title, resolvedLabel)
                                     }
                                 },
                                 onDismiss = { showPlaybackOptions = false },

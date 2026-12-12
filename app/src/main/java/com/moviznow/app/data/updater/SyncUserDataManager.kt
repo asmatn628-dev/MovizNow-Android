@@ -7,6 +7,7 @@ import com.google.firebase.firestore.Source
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.FirestoreRepository
 import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.ClickHistoryUtils
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.data.util.UsersUtils
 import kotlinx.coroutines.Dispatchers
@@ -176,6 +177,7 @@ object SyncUserDataManager {
         val pendingReported = safeStorage.getPendingReportedLinks()
         val pendingRequests = safeStorage.getPendingMovieRequests()
         val pendingUserUpdates = safeStorage.getPendingUserUpdates(currentUserUid)
+        val pendingClickDeltas = safeStorage.getPendingClickHistory()
 
         val hasRealPendingChanges = pendingFavs != null ||
             pendingWatchLater != null ||
@@ -185,6 +187,7 @@ object SyncUserDataManager {
             !pendingReported.isNullOrEmpty() ||
             !pendingRequests.isNullOrEmpty() ||
             !pendingUserUpdates.isNullOrEmpty() ||
+            pendingClickDeltas.isNotEmpty() ||
             safeStorage.needsUserSync()
         val needsAndroidFlag = safeStorage.getItem("android_flag_synced_$currentUserUid") != "true"
         val isPeriodicAutoSync = reason == "10_hour_sync" ||
@@ -306,6 +309,16 @@ object SyncUserDataManager {
                         }
                     }
                 }
+            }
+            if (pendingClickDeltas.isNotEmpty()) {
+                val serverClickRaw = (serverData?.get("clickHistory") as? List<*>) ?: emptyList<Any?>()
+                val mergedClickHistory = ClickHistoryUtils.mergeClickHistoryWithServer(
+                    serverHistory = serverClickRaw,
+                    localHistory = currentProfile?.clickHistory.orEmpty(),
+                    pendingDeltas = pendingClickDeltas,
+                    maxItems = ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS
+                )
+                updatesToPush["clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedClickHistory)
             }
 
             // Strip protected admin fields one more time defensively before writing

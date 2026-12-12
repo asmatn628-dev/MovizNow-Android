@@ -169,6 +169,7 @@ data class UserProfile(
     val movieRequests: List<MovieRequestRecord> = emptyList(),
     val reported_links: List<ReportedLinkRecord> = emptyList(),
     val orders: List<OrderRecord> = emptyList(),
+    val clickHistory: List<ClickHistoryEntry> = emptyList(),
     val conshare: Boolean = false,
     val android: Boolean = true
 ) {
@@ -223,6 +224,18 @@ data class ReportedLinkRecord(
     val linkUrl: String? = null,
     val status: String = "pending",
     val createdAt: String = ""
+)
+
+@Immutable
+@Serializable
+data class ClickHistoryEntry(
+    val id: String = "unknown",
+    val label: String = "",
+    val title: String = "",
+    val clicks: Int = 1,
+    val links: Map<String, Int> = emptyMap(),
+    val lastClickedAt: String? = null,
+    val platform: String = "android"
 )
 
 @Serializable

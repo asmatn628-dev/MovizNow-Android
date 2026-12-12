@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
+import com.moviznow.app.data.model.ClickHistoryEntry
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.MovieRequestRecord
@@ -16,6 +17,8 @@ import com.moviznow.app.data.model.ReportedLinkRecord
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.model.WhitelistedPhoneRecord
 import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.ClickHistoryUtils
+import com.moviznow.app.data.util.PendingClickHistoryDelta
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.data.util.UsersUtils
 import kotlinx.coroutines.CoroutineScope
@@ -723,6 +726,26 @@ class FirestoreRepository(private val context: Context) {
         combined["watched"] = watched
         combined["assignedContent"] = assignedContent
         combined["upcomingSubscriptions"] = upcomingSubscriptions
+        val mergedClickHistory = ClickHistoryUtils.mergeClickHistoryWithServer(
+            serverHistory = orderedDocs.flatMap { (_, d) -> (d["clickHistory"] as? List<*>) ?: emptyList() },
+            localHistory = emptyList(),
+            pendingDeltas = null,
+            maxItems = ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS,
+            defaultPlatform = "android",
+            skipWebTagged = true
+        )
+        val mergedWebClickHistory = ClickHistoryUtils.mergeClickHistoryWithServer(
+            serverHistory = orderedDocs.flatMap { (_, d) ->
+                ((d["web_clickHistory"] as? List<*>) ?: emptyList<Any?>()) +
+                    ((d["web_link_clicked"] as? List<*>) ?: emptyList<Any?>())
+            },
+            localHistory = emptyList(),
+            pendingDeltas = null,
+            maxItems = ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS,
+            defaultPlatform = "web",
+            skipWebTagged = false
+        )
+
         if (rawOrdersCombined.isNotEmpty() || combined.containsKey("orders")) {
             combined["orders"] = rawOrdersCombined.values.toList()
         }
@@ -731,6 +754,12 @@ class FirestoreRepository(private val context: Context) {
         }
         if (mergedReported.isNotEmpty() || combined.containsKey("reported_links")) {
             combined["reported_links"] = mergedReported.values.toList()
+        }
+        if (mergedClickHistory.isNotEmpty() || combined.containsKey("clickHistory")) {
+            combined["clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedClickHistory, defaultPlatform = "android")
+        }
+        if (mergedWebClickHistory.isNotEmpty() || combined.containsKey("web_clickHistory") || combined.containsKey("web_link_clicked")) {
+            combined["web_clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedWebClickHistory, defaultPlatform = "web")
         }
         combined["createdAt"] = earliestCreatedAt
         combined["updatedAt"] = nowUtc
@@ -903,9 +932,21 @@ class FirestoreRepository(private val context: Context) {
                     val parsed = parseUserProfileFromData(uid, ownData)
                     val mergedPhoto = parsed.photoUrl.ifBlank { authPhoto }
                     val cleanOwnEmail = parsed.email.ifBlank { rawAuthEmail }
+                    val cachedLocalClicks = safeStorage.getCachedProfile()?.takeIf { it.uid == uid }?.clickHistory.orEmpty()
+                    val pendingClickDeltas = safeStorage.getPendingClickHistory()
+                    val effectiveClickHistory = if (cachedLocalClicks.isNotEmpty() || pendingClickDeltas.isNotEmpty()) {
+                        ClickHistoryUtils.mergeClickHistoryWithServer(
+                            serverHistory = parsed.clickHistory,
+                            localHistory = cachedLocalClicks,
+                            pendingDeltas = pendingClickDeltas
+                        )
+                    } else {
+                        parsed.clickHistory
+                    }
                     val profileWithDefaults = parsed.copy(
                         email = cleanOwnEmail,
-                        photoUrl = mergedPhoto
+                        photoUrl = mergedPhoto,
+                        clickHistory = effectiveClickHistory
                     )
                     val normalized = UsersUtils.normalizeUserStatusAndExpiry(profileWithDefaults)
                     if (normalized.status == "deleted") {
@@ -997,9 +1038,23 @@ class FirestoreRepository(private val context: Context) {
                         cleanupMergedDuplicateUsers(uid, oldDocIds, normalized.phone)
                     }
 
-                    _currentUserProfile.value = normalized
-                    safeStorage.setCachedProfile(normalized)
-                    applyProfileToLocalState(normalized)
+                    val cachedLocalClicks = safeStorage.getCachedProfile()?.takeIf { it.uid == uid }?.clickHistory.orEmpty()
+                    val pendingClickDeltas = safeStorage.getPendingClickHistory()
+                    val finalProfile = if (cachedLocalClicks.isNotEmpty() || pendingClickDeltas.isNotEmpty()) {
+                        normalized.copy(
+                            clickHistory = ClickHistoryUtils.mergeClickHistoryWithServer(
+                                serverHistory = normalized.clickHistory,
+                                localHistory = cachedLocalClicks,
+                                pendingDeltas = pendingClickDeltas
+                            )
+                        )
+                    } else {
+                        normalized
+                    }
+
+                    _currentUserProfile.value = finalProfile
+                    safeStorage.setCachedProfile(finalProfile)
+                    applyProfileToLocalState(finalProfile)
                     true
                 }
             } catch (e: Exception) {
@@ -2184,6 +2239,7 @@ class FirestoreRepository(private val context: Context) {
         com.moviznow.app.data.service.MovizFirebaseMessagingService.onUserSignedOut(context, currentUid)
         _currentUserProfile.value = null
         safeStorage.clearCachedProfile()
+        safeStorage.clearPendingClickHistory()
         auth.signOut()
     }
 
@@ -3000,6 +3056,11 @@ class FirestoreRepository(private val context: Context) {
                 }
             }
 
+            val clickHistoryList = (data["clickHistory"] as? List<*>)
+                ?.mapNotNull { ClickHistoryUtils.parseClickHistoryEntry(it) }
+                ?.take(ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS)
+                ?: emptyList()
+
             return UserProfile(
                 uid = uid,
                 email = (data["email"] as? String).orEmpty(),
@@ -3053,6 +3114,7 @@ class FirestoreRepository(private val context: Context) {
                 movieRequests = movieReqs,
                 reported_links = reportedLinks,
                 orders = ordersList,
+                clickHistory = clickHistoryList,
                 conshare = (data["conshare"] as? Boolean) ?: false,
             )
         }
@@ -3263,6 +3325,133 @@ class FirestoreRepository(private val context: Context) {
         val limited = current.take(30)
         _recentlyViewed.value = limited
         saveStringList("recently_viewed", limited)
+    }
+
+    fun recordContentClick(contentId: String, contentTitle: String) {
+        val cleanId = contentId.trim().ifBlank { "unknown" }
+        val cleanTitle = contentTitle.trim()
+        if (cleanTitle.isBlank()) return
+
+        val profile = _currentUserProfile.value ?: return
+        if (profile.isGuest || profile.uid.isBlank() || profile.role.equals("owner", ignoreCase = true)) {
+            return
+        }
+
+        val nowIso = ClickHistoryUtils.nowIsoUtc()
+        val key = ClickHistoryUtils.deltaKey(cleanId, cleanTitle)
+        val pending = safeStorage.getPendingClickHistory()
+        val existingDelta = pending[key]
+        pending[key] = PendingClickHistoryDelta(
+            id = if (cleanId != "unknown") cleanId else (existingDelta?.id ?: "unknown"),
+            title = cleanTitle,
+            clicksDelta = (existingDelta?.clicksDelta ?: 0) + 1,
+            linksDelta = existingDelta?.linksDelta ?: emptyMap(),
+            lastClickedAt = nowIso,
+            platform = "android"
+        )
+        safeStorage.setPendingClickHistory(pending)
+
+        val currentHistory = profile.clickHistory.toMutableList()
+        val matchIdx = currentHistory.indexOfFirst { entry ->
+            (cleanId != "unknown" && entry.id == cleanId) ||
+                entry.title.trim().equals(cleanTitle, ignoreCase = true)
+        }
+        val updatedEntry = if (matchIdx >= 0) {
+            val prev = currentHistory.removeAt(matchIdx)
+            val nextClicks = prev.clicks + 1
+            prev.copy(
+                id = if (prev.id == "unknown" && cleanId != "unknown") cleanId else prev.id,
+                title = cleanTitle,
+                clicks = nextClicks,
+                lastClickedAt = nowIso,
+                label = ClickHistoryUtils.formatClickHistoryLabel(cleanTitle, nextClicks, prev.links),
+                platform = "android"
+            )
+        } else {
+            ClickHistoryEntry(
+                id = cleanId,
+                title = cleanTitle,
+                clicks = 1,
+                links = emptyMap(),
+                lastClickedAt = nowIso,
+                label = ClickHistoryUtils.formatClickHistoryLabel(cleanTitle, 1, emptyMap()),
+                platform = "android"
+            )
+        }
+        currentHistory.add(0, updatedEntry)
+
+        val updatedProfile = profile.copy(
+            clickHistory = currentHistory.take(ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS)
+        )
+        _currentUserProfile.value = updatedProfile
+        safeStorage.setCachedProfile(updatedProfile)
+    }
+
+    fun recordLinkOpen(contentId: String, contentTitle: String, linkName: String) {
+        val cleanId = contentId.trim().ifBlank { "unknown" }
+        val cleanTitle = contentTitle.trim()
+        val cleanLink = linkName.trim()
+        if (cleanTitle.isBlank() || cleanLink.isBlank()) return
+
+        val profile = _currentUserProfile.value ?: return
+        if (profile.isGuest || profile.uid.isBlank() || profile.role.equals("owner", ignoreCase = true)) {
+            return
+        }
+
+        val nowIso = ClickHistoryUtils.nowIsoUtc()
+        val key = ClickHistoryUtils.deltaKey(cleanId, cleanTitle)
+        val pending = safeStorage.getPendingClickHistory()
+        val existingDelta = pending[key]
+        val nextLinksDelta = (existingDelta?.linksDelta ?: emptyMap()).toMutableMap()
+        nextLinksDelta[cleanLink] = (nextLinksDelta[cleanLink] ?: 0) + 1
+        pending[key] = PendingClickHistoryDelta(
+            id = if (cleanId != "unknown") cleanId else (existingDelta?.id ?: "unknown"),
+            title = cleanTitle,
+            clicksDelta = existingDelta?.clicksDelta ?: 0,
+            linksDelta = nextLinksDelta,
+            lastClickedAt = nowIso,
+            platform = "android"
+        )
+        safeStorage.setPendingClickHistory(pending)
+
+        val currentHistory = profile.clickHistory.toMutableList()
+        val matchIdx = currentHistory.indexOfFirst { entry ->
+            (cleanId != "unknown" && entry.id == cleanId) ||
+                entry.title.trim().equals(cleanTitle, ignoreCase = true)
+        }
+        val updatedEntry = if (matchIdx >= 0) {
+            val prev = currentHistory.removeAt(matchIdx)
+            val nextLinks = prev.links.toMutableMap()
+            nextLinks[cleanLink] = (nextLinks[cleanLink] ?: 0) + 1
+            val clicks = prev.clicks.coerceAtLeast(1)
+            prev.copy(
+                id = if (prev.id == "unknown" && cleanId != "unknown") cleanId else prev.id,
+                title = cleanTitle,
+                clicks = clicks,
+                links = nextLinks,
+                lastClickedAt = nowIso,
+                label = ClickHistoryUtils.formatClickHistoryLabel(cleanTitle, clicks, nextLinks),
+                platform = "android"
+            )
+        } else {
+            val links = mapOf(cleanLink to 1)
+            ClickHistoryEntry(
+                id = cleanId,
+                title = cleanTitle,
+                clicks = 1,
+                links = links,
+                lastClickedAt = nowIso,
+                label = ClickHistoryUtils.formatClickHistoryLabel(cleanTitle, 1, links),
+                platform = "android"
+            )
+        }
+        currentHistory.add(0, updatedEntry)
+
+        val updatedProfile = profile.copy(
+            clickHistory = currentHistory.take(ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS)
+        )
+        _currentUserProfile.value = updatedProfile
+        safeStorage.setCachedProfile(updatedProfile)
     }
 
     fun clearRecentlyViewed() {
