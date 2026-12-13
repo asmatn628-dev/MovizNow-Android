@@ -24,13 +24,11 @@ object ChunkMetaUtils {
     private var lastFetchTimeMs: Long = 0L
 
     /**
-     * Standard UTC+5 (PKT) version generator.
-     * Returns ISO 8601 timestamp string with +05:00 offset: e.g. "2026-08-27T17:42:30.123+05:00"
+     * Strict UTC ISO-8601 version generator.
+     * Returns e.g. "2026-08-27T12:42:30.123Z"
      */
     fun getUtcVersion(dateMs: Long = System.currentTimeMillis()): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'+05:00'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("GMT+05:00")
-        return sdf.format(Date(dateMs))
+        return getIsoUtcTimestamp(dateMs)
     }
 
     /**
@@ -43,12 +41,25 @@ object ChunkMetaUtils {
         return sdf.format(Date(dateMs))
     }
 
+    private val FRACTIONAL_SECONDS_REGEX = Regex("""\.(\d+)(?=Z|[+-]\d{2}:?\d{2}|$)""")
+
+    private fun normalizeIsoForParse(raw: String): String {
+        val trimmed = raw.trim()
+        return FRACTIONAL_SECONDS_REGEX.replace(trimmed) { match ->
+            val digits = match.groupValues[1]
+            val ms = digits.padEnd(3, '0').take(3)
+            ".$ms"
+        }
+    }
+
     /**
      * Safely parses any version representation into epoch milliseconds.
      */
     fun parseVersionTime(valObj: Any?): Long {
         if (valObj == null) return 0L
         if (valObj is Number) return valObj.toLong()
+        if (valObj is Date) return valObj.time
+        if (valObj is com.google.firebase.Timestamp) return valObj.toDate().time
         if (valObj is String) {
             val trimmed = valObj.trim()
             if (trimmed.isEmpty() || trimmed == "0") return 0L
@@ -56,18 +67,22 @@ object ChunkMetaUtils {
             if (trimmed.matches(Regex("""^\d{12,14}$"""))) {
                 return trimmed.toLongOrNull() ?: 0L
             }
+            val normalized = normalizeIsoForParse(trimmed)
             val formats = listOf(
-                "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
-                "yyyy-MM-dd'T'HH:mm:ssXXX",
                 "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
                 "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd HH:mm:ss",
                 "yyyy-MM-dd"
             )
             for (fmt in formats) {
                 try {
                     val sdf = SimpleDateFormat(fmt, Locale.US)
-                    sdf.timeZone = TimeZone.getTimeZone("UTC")
-                    val parsed = sdf.parse(trimmed)
+                    if (fmt.endsWith("'Z'")) {
+                        sdf.timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    val parsed = sdf.parse(normalized)
                     if (parsed != null) return parsed.time
                 } catch (_: Exception) {}
             }
@@ -75,9 +90,39 @@ object ChunkMetaUtils {
         }
         if (valObj is Map<*, *>) {
             val updated = valObj["updatedAt"] ?: valObj["version"] ?: valObj["updated_at"]
-            return parseVersionTime(updated)
+            if (updated != null) return parseVersionTime(updated)
+            val sec = (valObj["seconds"] ?: valObj["_seconds"]) as? Number
+            val nano = (valObj["nanoseconds"] ?: valObj["_nanoseconds"]) as? Number
+            if (sec != null) return sec.toLong() * 1000L + (nano?.toLong() ?: 0L) / 1_000_000L
         }
         return 0L
+    }
+
+    /**
+     * Formats any UTC/ISO timestamp into the device's current local timezone (e.g., PKT in Pakistan).
+     */
+    fun formatLocalDateTime(valObj: Any?, pattern: String = "MMM dd, yyyy · hh:mm a", fallback: String = "N/A"): String {
+        val ms = parseVersionTime(valObj)
+        if (ms <= 0L) return valObj?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: fallback
+        val sdf = SimpleDateFormat(pattern, Locale.US)
+        sdf.timeZone = TimeZone.getDefault()
+        return sdf.format(Date(ms))
+    }
+
+    fun formatLocalDate(valObj: Any?, fallback: String = "N/A"): String {
+        if (valObj is String) {
+            val trimmed = valObj.trim()
+            if (Regex("""^\d{4}-\d{2}-\d{2}$""").matches(trimmed)) {
+                return try {
+                    val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                    val outFmt = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+                    inFmt.parse(trimmed)?.let { outFmt.format(it) } ?: trimmed
+                } catch (_: Exception) {
+                    trimmed
+                }
+            }
+        }
+        return formatLocalDateTime(valObj, "MMM dd, yyyy", fallback)
     }
 
     fun isVersionNewer(incoming: Any?, current: Any?): Boolean {

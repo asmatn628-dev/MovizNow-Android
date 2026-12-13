@@ -7,6 +7,11 @@ import java.util.TimeZone
 
 object UsersUtils {
 
+    val OWNER_EMAILS = setOf(
+        "asmatn628@gmail.com",
+        "asmatullah9327@gmail.com"
+    )
+
     val ADMIN_EMAILS = setOf(
         "asmatn628@gmail.com",
         "asmatullah9327@gmail.com",
@@ -64,7 +69,7 @@ object UsersUtils {
         }
 
         val emailLower = profile.email.lowercase().trim()
-        val isOwner = emailLower == "asmatn628@gmail.com"
+        val isOwner = OWNER_EMAILS.contains(emailLower)
         val isAdmin = ADMIN_EMAILS.contains(emailLower) || emailLower == "wmoviznow@gmail.com"
 
         if (isOwner) {

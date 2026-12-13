@@ -38,8 +38,8 @@ import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.data.util.ChunkMetaUtils
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
 import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -548,7 +548,7 @@ fun ReviewsScreen(
                                     return@Button
                                 }
                                 isSubmitting = true
-                                val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())
+                                val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
                                 val newReview = ReviewItem(
                                     id = "rev_${System.currentTimeMillis()}",
                                     userId = userProfile?.uid ?: "guest_${System.currentTimeMillis()}",
@@ -683,7 +683,7 @@ private fun ReviewCard(review: ReviewItem) {
 
             if (review.date.isNotBlank()) {
                 Text(
-                    text = review.date.take(10),
+                    text = ChunkMetaUtils.formatLocalDate(review.date, review.date.take(10)),
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )

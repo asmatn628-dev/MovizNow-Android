@@ -31,6 +31,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -61,7 +62,7 @@ fun PreviousOrders(
     var orderToCancel by remember { mutableStateOf<String?>(null) }
 
     val sortedOrders = remember(orders) {
-        orders.sortedByDescending { it.createdAt }
+        orders.sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -361,7 +362,7 @@ fun PreviousOrders(
 
                             if (order.createdAt.isNotBlank()) {
                                 Text(
-                                    text = "Date: ${order.createdAt}",
+                                    text = "Date: ${ChunkMetaUtils.formatLocalDateTime(order.createdAt)}",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

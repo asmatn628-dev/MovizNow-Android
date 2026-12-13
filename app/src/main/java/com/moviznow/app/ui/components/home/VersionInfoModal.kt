@@ -37,13 +37,45 @@ import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @Composable
 fun VersionInfoModal(
     isOpen: Boolean,
     onClose: () -> Unit
 ) {
-    val buildDateTime = BuildConfig.PRODUCTION_BUILD_TIME_PKT
+    val (buildDateTime, localTzLabel) = remember {
+        val raw = BuildConfig.PRODUCTION_BUILD_TIME_PKT.replace(Regex("\\s*\\(PKT\\)\\s*", RegexOption.IGNORE_CASE), "").trim()
+        val pktTz = TimeZone.getTimeZone("Asia/Karachi")
+        val parsedDate: Date? = listOf(
+            "MMM dd, yyyy, hh:mm a",
+            "MMM d, yyyy, h:mm a",
+            "MMM dd, yyyy HH:mm",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        ).firstNotNullOfOrNull { pattern ->
+            runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = if (pattern.endsWith("'Z'")) TimeZone.getTimeZone("UTC") else pktTz
+                }.parse(raw)
+            }.getOrNull()
+        }
+        val localTz = TimeZone.getDefault()
+        if (parsedDate != null) {
+            val outFmt = SimpleDateFormat("MMM dd, yyyy, hh:mm a", Locale.US).apply {
+                timeZone = localTz
+            }
+            val tzShort = if (localTz.id == "Asia/Karachi") "PKT"
+            else localTz.getDisplayName(localTz.inDaylightTime(parsedDate), TimeZone.SHORT, Locale.US)
+                .takeIf { !it.isNullOrBlank() } ?: "LOCAL"
+            outFmt.format(parsedDate) to tzShort
+        } else {
+            raw.ifBlank { "Production Build" } to "PKT"
+        }
+    }
 
     val versionName = BuildConfig.VERSION_NAME.ifEmpty { "1.0.0" }
     val parts = versionName.split(".")
@@ -219,7 +251,7 @@ fun VersionInfoModal(
                             shape = RoundedCornerShape(4.dp)
                         ) {
                             Text(
-                                text = "PKT",
+                                text = localTzLabel,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Black,
                                 color = emeraldAccent,

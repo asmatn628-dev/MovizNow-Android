@@ -142,7 +142,7 @@ class FirestoreRepository(private val context: Context) {
                 } else {
                     _isProfileSyncing.value = true
                     val emailLower = user.email?.trim()?.lowercase().orEmpty()
-                    val isWhitelistedOwner = emailLower == "asmatn628@gmail.com"
+                    val isWhitelistedOwner = UsersUtils.OWNER_EMAILS.contains(emailLower)
                     val isWhitelistedAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(emailLower)
                     val initialRole = when {
                         isWhitelistedOwner -> "owner"
@@ -553,7 +553,7 @@ class FirestoreRepository(private val context: Context) {
         val resolvedDob = parsedList.map { it.dateOfBirth.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
         val resolvedGender = parsedList.map { it.gender.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
 
-        val isOwner = resolvedEmailLower == "asmatn628@gmail.com"
+        val isOwner = UsersUtils.OWNER_EMAILS.contains(resolvedEmailLower)
         val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(resolvedEmailLower)
 
         var bestRole = "user"
@@ -1488,7 +1488,7 @@ class FirestoreRepository(private val context: Context) {
                         uid = syntheticUid
                         profile = parseUserProfileFromData(syntheticUid, synthSnap.data!!)
                     } else {
-                        val isOwner = cleanEmail == "asmatn628@gmail.com"
+                        val isOwner = UsersUtils.OWNER_EMAILS.contains(cleanEmail)
                         val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(cleanEmail)
                         val role = when {
                             isOwner -> "owner"
@@ -1560,7 +1560,7 @@ class FirestoreRepository(private val context: Context) {
                     cached
                 } else {
                     val syntheticUid = "user_${cleanEmail.replace(Regex("[^a-zA-Z0-9]"), "_")}"
-                    val isOwner = cleanEmail == "asmatn628@gmail.com"
+                    val isOwner = UsersUtils.OWNER_EMAILS.contains(cleanEmail)
                     val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(cleanEmail)
                     val role = when {
                         isOwner -> "owner"
@@ -1879,7 +1879,7 @@ class FirestoreRepository(private val context: Context) {
                 // NEVER write default role='user' / status='pending' unless server explicitly confirmed doc does not exist
                 if (!docExists && confirmedFromServer) {
                     val emailLower = cleanEmail.lowercase()
-                    val isOwner = emailLower == "asmatn628@gmail.com"
+                    val isOwner = UsersUtils.OWNER_EMAILS.contains(emailLower)
                     val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(emailLower)
                     updates["role"] = when {
                         isOwner -> "owner"
