@@ -751,6 +751,48 @@ class FirestoreRepository(private val context: Context) {
         if (mergedNotifPrefs != null) {
             combined["np"] = prefsToCompactNp(mergedNotifPrefs)
         }
+        val localCachedForTarget = safeStorage.getCachedProfile()?.takeIf { it.uid == targetUid }
+        val totalWebTime = orderedDocs.sumOf { (_, d) ->
+            (d["timeSpent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        val mergedWebTime = maxOf(totalWebTime, localCachedForTarget?.timeSpent ?: 0L)
+        if (mergedWebTime > 0L || orderedDocs.any { (_, d) -> d.containsKey("timeSpent") }) {
+            combined["timeSpent"] = mergedWebTime
+        }
+        val totalAndroidTime = orderedDocs.sumOf { (_, d) ->
+            (d["android_timeSpent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        val mergedAndroidTime = maxOf(totalAndroidTime, localCachedForTarget?.android_timeSpent ?: 0L)
+        if (mergedAndroidTime > 0L || orderedDocs.any { (_, d) -> d.containsKey("android_timeSpent") }) {
+            combined["android_timeSpent"] = mergedAndroidTime
+        }
+        val totalSessions = orderedDocs.sumOf { (_, d) ->
+            (d["sessionsCount"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        if (totalSessions > 0L || orderedDocs.any { (_, d) -> d.containsKey("sessionsCount") }) {
+            combined["sessionsCount"] = totalSessions
+        }
+        val localCachedForTarget = safeStorage.getCachedProfile()?.takeIf { it.uid == targetUid }
+        val totalWebTime = orderedDocs.sumOf { (_, d) ->
+            (d["timeSpent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        val mergedWebTime = maxOf(totalWebTime, localCachedForTarget?.timeSpent ?: 0L)
+        if (mergedWebTime > 0L || orderedDocs.any { (_, d) -> d.containsKey("timeSpent") }) {
+            combined["timeSpent"] = mergedWebTime
+        }
+        val totalAndroidTime = orderedDocs.sumOf { (_, d) ->
+            (d["android_timeSpent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        val mergedAndroidTime = maxOf(totalAndroidTime, localCachedForTarget?.android_timeSpent ?: 0L)
+        if (mergedAndroidTime > 0L || orderedDocs.any { (_, d) -> d.containsKey("android_timeSpent") }) {
+            combined["android_timeSpent"] = mergedAndroidTime
+        }
+        val totalSessions = orderedDocs.sumOf { (_, d) ->
+            (d["sessionsCount"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        }
+        if (totalSessions > 0L || orderedDocs.any { (_, d) -> d.containsKey("sessionsCount") }) {
+            combined["sessionsCount"] = totalSessions
+        }
         combined["createdAt"] = earliestCreatedAt
         combined["updatedAt"] = nowUtc
         combined["android"] = true
@@ -938,10 +980,13 @@ class FirestoreRepository(private val context: Context) {
                     } else {
                         parsed.clickHistory
                     }
+                    val cachedForUid = safeStorage.getCachedProfile()?.takeIf { it.uid == uid }
                     val profileWithDefaults = parsed.copy(
                         email = cleanOwnEmail,
                         photoURL = mergedPhoto,
-                        clickHistory = effectiveClickHistory
+                        clickHistory = effectiveClickHistory,
+                        timeSpent = maxOf(parsed.timeSpent, cachedForUid?.timeSpent ?: 0L),
+                        android_timeSpent = maxOf(parsed.android_timeSpent, cachedForUid?.android_timeSpent ?: 0L)
                     )
                     val normalized = UsersUtils.normalizeUserStatusAndExpiry(profileWithDefaults)
                     if (normalized.status == "deleted") {
@@ -1140,10 +1185,24 @@ class FirestoreRepository(private val context: Context) {
 
             if (freshData != null) {
                 val combined = freshData.toMutableMap()
+                val currentForUid = _currentUserProfile.value?.takeIf { it.uid == uid }
+                    ?: safeStorage.getCachedProfile()?.takeIf { it.uid == uid }
+                val existingServerWebTime = (freshData["timeSpent"] as? Number)?.toLong() ?: 0L
+                val existingServerAndroidTime = (freshData["android_timeSpent"] as? Number)?.toLong() ?: 0L
                 updatesWithMeta.forEach { (k, v) ->
-                    if (k !in ADMIN_PROTECTED_FIELDS && v !is FieldValue) combined[k] = v
+                    if (k !in ADMIN_PROTECTED_FIELDS && v !is FieldValue) {
+                        when (k) {
+                            "timeSpent" -> combined[k] = maxOf(existingServerWebTime, (v as? Number)?.toLong() ?: 0L, currentForUid?.timeSpent ?: 0L)
+                            "android_timeSpent" -> combined[k] = maxOf(existingServerAndroidTime, (v as? Number)?.toLong() ?: 0L, currentForUid?.android_timeSpent ?: 0L)
+                            else -> combined[k] = v
+                        }
+                    }
                 }
-                val updated = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, combined))
+                val parsedUpdated = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, combined))
+                val updated = parsedUpdated.copy(
+                    timeSpent = maxOf(parsedUpdated.timeSpent, currentForUid?.timeSpent ?: 0L),
+                    android_timeSpent = maxOf(parsedUpdated.android_timeSpent, currentForUid?.android_timeSpent ?: 0L)
+                )
                 _currentUserProfile.value = updated
                 safeStorage.setCachedProfile(updated)
             } else {

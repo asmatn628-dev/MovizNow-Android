@@ -419,7 +419,11 @@ object SyncUserDataManager {
             if (updatesToPush.isEmpty()) {
                 // Everything already matches authoritative server state — skip Firestore write
                 if (freshServerProfile != null) {
-                    safeStorage.setCachedProfile(freshServerProfile)
+                    val guardedFresh = freshServerProfile.copy(
+                        timeSpent = maxOf(freshServerProfile.timeSpent, currentProfile?.timeSpent ?: 0L),
+                        android_timeSpent = maxOf(freshServerProfile.android_timeSpent, currentProfile?.android_timeSpent ?: 0L)
+                    )
+                    safeStorage.setCachedProfile(guardedFresh)
                 }
                 safeStorage.clearAllPendingQueues()
                 if (shouldIncludeAndroidTime || isTimeExemptUser) {
@@ -451,12 +455,20 @@ object SyncUserDataManager {
                             }
                         }
                         app?.firestoreRepository?.updateLastFetchedServerMap(currentUserUid, combinedData)
-                        val refreshed = UsersUtils.normalizeUserStatusAndExpiry(
+                        val refreshedParsed = UsersUtils.normalizeUserStatusAndExpiry(
                             FirestoreRepository.parseUserProfileFromData(currentUserUid, combinedData)
+                        )
+                        val refreshed = refreshedParsed.copy(
+                            timeSpent = maxOf(refreshedParsed.timeSpent, currentProfile?.timeSpent ?: 0L),
+                            android_timeSpent = maxOf(refreshedParsed.android_timeSpent, currentProfile?.android_timeSpent ?: 0L)
                         )
                         safeStorage.setCachedProfile(refreshed)
                     } else if (freshServerProfile != null) {
-                        safeStorage.setCachedProfile(freshServerProfile)
+                        val guardedFresh = freshServerProfile.copy(
+                            timeSpent = maxOf(freshServerProfile.timeSpent, currentProfile?.timeSpent ?: 0L),
+                            android_timeSpent = maxOf(freshServerProfile.android_timeSpent, currentProfile?.android_timeSpent ?: 0L)
+                        )
+                        safeStorage.setCachedProfile(guardedFresh)
                     }
 
                     // Clean up local pending queues ONLY after confirmed write success
