@@ -79,8 +79,8 @@ fun AppHeader(
     }
 
     val context = LocalContext.current
-    val avatarRequest = remember(userProfile?.photoUrl) {
-        val rawUrl = userProfile?.photoUrl?.trim().orEmpty()
+    val avatarRequest = remember(userProfile?.photoURL) {
+        val rawUrl = userProfile?.photoURL?.trim().orEmpty()
         if (rawUrl.isEmpty()) null
         else {
             val hdUrl = optimizeImageUrlForHd(rawUrl, 256)

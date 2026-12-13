@@ -338,9 +338,9 @@ fun SettingsScreen(
                                     .background(MaterialTheme.colorScheme.surface),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (!userProfile?.photoUrl.isNullOrBlank()) {
-                                    val avatarReq = remember(userProfile?.photoUrl) {
-                                        val hdUrl = optimizeImageUrlForHd(userProfile?.photoUrl.orEmpty(), 256)
+                                if (!userProfile?.photoURL.isNullOrBlank()) {
+                                    val avatarReq = remember(userProfile?.photoURL) {
+                                        val hdUrl = optimizeImageUrlForHd(userProfile?.photoURL.orEmpty(), 256)
                                         ImageRequest.Builder(context.applicationContext)
                                             .data(hdUrl)
                                             .size(256, 256)

@@ -228,9 +228,9 @@ fun UserProfileMenu(
                                         .background(MaterialTheme.colorScheme.surface),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (userProfile != null && userProfile.photoUrl.isNotBlank()) {
-                                        val avatarReq = remember(userProfile.photoUrl) {
-                                            val hdUrl = optimizeImageUrlForHd(userProfile.photoUrl, 256)
+                                    if (userProfile != null && userProfile.photoURL.isNotBlank()) {
+                                        val avatarReq = remember(userProfile.photoURL) {
+                                            val hdUrl = optimizeImageUrlForHd(userProfile.photoURL, 256)
                                             ImageRequest.Builder(context.applicationContext)
                                                 .data(hdUrl)
                                                 .size(256, 256)

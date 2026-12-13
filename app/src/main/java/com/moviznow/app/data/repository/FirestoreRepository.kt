@@ -156,7 +156,7 @@ class FirestoreRepository(private val context: Context) {
                         uid = user.uid,
                         email = user.email.orEmpty(),
                         displayName = cleanAuthName,
-                        photoUrl = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(user.photoUrl?.toString()),
+                        photoURL = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(user.photoUrl?.toString()),
                         isGoogleUser = user.providerData.any { it.providerId == "google.com" },
                         provider = if (user.providerData.any { it.providerId == "google.com" }) "google.com" else "",
                         role = initialRole,
@@ -546,7 +546,7 @@ class FirestoreRepository(private val context: Context) {
 
         val resolvedPhoto = listOf(
             fallbackPhoto,
-            *parsedList.map { it.photoUrl }.toTypedArray()
+            *parsedList.map { it.photoURL }.toTypedArray()
         ).firstOrNull { it.isNotBlank() }.orEmpty()
 
         val resolvedCity = parsedList.map { it.city.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
@@ -919,7 +919,7 @@ class FirestoreRepository(private val context: Context) {
                         safeStorage.setItem("android_flag_synced_$uid", "true")
                     }
                     val parsed = parseUserProfileFromData(uid, ownData)
-                    val mergedPhoto = parsed.photoUrl.ifBlank { authPhoto }
+                    val mergedPhoto = parsed.photoURL.ifBlank { authPhoto }
                     val cleanOwnEmail = parsed.email.ifBlank { rawAuthEmail }
                     val cachedLocalClicks = safeStorage.getCachedProfile()?.takeIf { it.uid == uid }?.clickHistory.orEmpty()
                     val pendingClickDeltas = safeStorage.getPendingClickHistory()
@@ -934,7 +934,7 @@ class FirestoreRepository(private val context: Context) {
                     }
                     val profileWithDefaults = parsed.copy(
                         email = cleanOwnEmail,
-                        photoUrl = mergedPhoto,
+                        photoURL = mergedPhoto,
                         clickHistory = effectiveClickHistory
                     )
                     val normalized = UsersUtils.normalizeUserStatusAndExpiry(profileWithDefaults)
@@ -948,7 +948,7 @@ class FirestoreRepository(private val context: Context) {
                     applyProfileToLocalState(normalized)
 
                     val patch = mutableMapOf<String, Any>()
-                    if (parsed.photoUrl.isBlank() && authPhoto.isNotBlank()) {
+                    if (parsed.photoURL.isBlank() && authPhoto.isNotBlank()) {
                         patch["photoURL"] = authPhoto
                     }
                     if (parsed.email.isBlank() && cleanOwnEmail.isNotBlank()) {
@@ -1108,7 +1108,7 @@ class FirestoreRepository(private val context: Context) {
                 _currentUserProfile.value?.let { current ->
                     val updated = current.copy(
                         displayName = (safeDataMap["displayName"] as? String) ?: current.displayName,
-                        photoUrl = (safeDataMap["photoURL"] as? String) ?: (safeDataMap["photoUrl"] as? String) ?: current.photoUrl,
+                        photoURL = (safeDataMap["photoURL"] as? String) ?: (safeDataMap["photoUrl"] as? String) ?: current.photoURL,
                         phone = (safeDataMap["phone"] as? String) ?: current.phone,
                         city = (safeDataMap["city"] as? String) ?: current.city,
                         dateOfBirth = (safeDataMap["dateOfBirth"] as? String) ?: current.dateOfBirth,
@@ -3135,7 +3135,7 @@ class FirestoreRepository(private val context: Context) {
                 uid = uid,
                 email = (data["email"] as? String).orEmpty(),
                 displayName = (data["displayName"] as? String).orEmpty(),
-                photoUrl = ((data["photoURL"] as? String)?.takeIf { it.isNotBlank() }
+                photoURL = ((data["photoURL"] as? String)?.takeIf { it.isNotBlank() }
                     ?: (data["photoUrl"] as? String).orEmpty()),
                 phone = (data["phone"] as? String).orEmpty(),
                 city = (data["city"] as? String).orEmpty(),

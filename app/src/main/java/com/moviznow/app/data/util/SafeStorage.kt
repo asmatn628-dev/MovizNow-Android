@@ -656,7 +656,7 @@ class SafeStorage private constructor(context: Context) {
         json.put("uid", p.uid)
         json.put("email", p.email)
         json.put("displayName", p.displayName)
-        json.put("photoUrl", p.photoUrl)
+        json.put("photoURL", p.photoURL)
         json.put("role", p.role)
         json.put("status", p.status)
         if (p.expiryDate != null) json.put("expiryDate", p.expiryDate)
@@ -947,7 +947,7 @@ class SafeStorage private constructor(context: Context) {
             uid = obj.optString("uid", ""),
             email = obj.optString("email", ""),
             displayName = obj.optString("displayName", ""),
-            photoUrl = obj.optString("photoUrl", obj.optString("photoURL", "")),
+            photoURL = obj.optString("photoURL", obj.optString("photoUrl", "")),
             role = obj.optString("role", "user"),
             status = obj.optString("status", "pending").ifBlank { "pending" },
             expiryDate = if (obj.has("expiryDate") && !obj.isNull("expiryDate")) obj.optString("expiryDate") else null,
