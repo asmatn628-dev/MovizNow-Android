@@ -2,12 +2,15 @@ package com.moviznow.app.data.updater
 
 import android.content.Context
 import com.google.firebase.FirebaseApp
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.FirestoreRepository
+import com.moviznow.app.data.util.AndroidTimeTracker
 import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.data.util.ClickHistoryUtils
+import com.moviznow.app.data.util.DeviceInfoUtils
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.data.util.UsersUtils
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +171,8 @@ object SyncUserDataManager {
         val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
         val userRef = firestore.collection("users").document(currentUserUid)
 
+        AndroidTimeTracker.flushActiveSession(context, currentUserUid)
+
         val pendingFavs = safeStorage.getPendingFavorites()
         val pendingWatchLater = safeStorage.getPendingWatchLater()
         val pendingWatched = safeStorage.getPendingWatched()
@@ -177,7 +182,29 @@ object SyncUserDataManager {
         val pendingRequests = safeStorage.getPendingMovieRequests()
         val pendingUserUpdates = safeStorage.getPendingUserUpdates(currentUserUid)
         val pendingClickDeltas = safeStorage.getPendingClickHistory()
+        val isTimeExemptUser = currentProfile?.isGuest == true ||
+            currentProfile?.role.equals("owner", ignoreCase = true)
+        val accAndroidSecs = if (isTimeExemptUser) 0L else safeStorage.getAccumulatedAndroidTimeSeconds(currentUserUid)
 
+        val actualSyncReasons = setOf(
+            "manual",
+            "10_hour_sync",
+            "auto_10h",
+            "order_confirmed",
+            "review_made",
+            "settings_changed",
+            "report_link",
+            "login",
+            "logout",
+            "password_set",
+            "phone_updated",
+            "referral_reward",
+            "push_sync",
+            "event_trigger"
+        )
+        val isActualSyncReason = reason.trim().lowercase() in actualSyncReasons
+
+        // Accumulated Android time alone NEVER triggers a Firestore sync on passive checks
         val hasRealPendingChanges = pendingFavs != null ||
             pendingWatchLater != null ||
             pendingWatched != null ||
@@ -189,8 +216,14 @@ object SyncUserDataManager {
             pendingClickDeltas.isNotEmpty() ||
             safeStorage.needsUserSync()
         val needsAndroidFlag = safeStorage.getItem("android_flag_synced_$currentUserUid") != "true"
+        val pendingAndroidTime = (pendingUserUpdates?.get("android_timeSpent") as? Number)?.toLong() ?: 0L
+        val shouldIncludeAndroidTime = !isTimeExemptUser &&
+            (accAndroidSecs > 0L || pendingAndroidTime > 0L) &&
+            (hasRealPendingChanges || isActualSyncReason)
 
-        if (hasRealPendingChanges || needsAndroidFlag) {
+        val shouldRunSync = hasRealPendingChanges || needsAndroidFlag || isActualSyncReason
+
+        if (shouldRunSync) {
             // Verify FirebaseAuth session before writing to Firestore (except legacy synthetic user_ IDs)
             val authUser = try {
                 com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
@@ -303,6 +336,9 @@ object SyncUserDataManager {
                                 val localTime = (v as? Number)?.toLong() ?: 0L
                                 updatesToPush["timeSpent"] = maxOf(serverTime, localTime)
                             }
+                            "android_timeSpent" -> {
+                                // Merged below alongside accumulated Android foreground seconds
+                            }
                             "notificationPreferences" -> {
                                 @Suppress("UNCHECKED_CAST")
                                 val rawMap = v as? Map<String, Any>
@@ -321,6 +357,14 @@ object SyncUserDataManager {
                     }
                 }
             }
+            if (shouldIncludeAndroidTime) {
+                val serverAndroidTime = (serverData?.get("android_timeSpent") as? Number)?.toLong() ?: 0L
+                val cachedAndroidTime = currentProfile?.android_timeSpent ?: 0L
+                val nextAndroidTime = maxOf(serverAndroidTime, cachedAndroidTime, pendingAndroidTime) + accAndroidSecs
+                if (nextAndroidTime > serverAndroidTime) {
+                    updatesToPush["android_timeSpent"] = nextAndroidTime
+                }
+            }
             if (pendingClickDeltas.isNotEmpty()) {
                 val serverClickRaw = (serverData?.get("clickHistory") as? List<*>) ?: emptyList<Any?>()
                 val mergedClickHistory = ClickHistoryUtils.mergeClickHistoryWithServer(
@@ -336,6 +380,18 @@ object SyncUserDataManager {
                 updatesToPush["android"] = true
             }
 
+            val currentAndroidDevice = DeviceInfoUtils.getAndroidDeviceInfo(context)
+            val serverDeviceRaw = serverData?.get("device")
+            val needsAndroidDeviceUpdate = serverDeviceRaw == null ||
+                DeviceInfoUtils.hasAndroidDeviceChanged(serverDeviceRaw, currentAndroidDevice) ||
+                DeviceInfoUtils.hasLegacyFlatDeviceKeys(serverDeviceRaw)
+            if (needsAndroidDeviceUpdate) {
+                updatesToPush["device"] = DeviceInfoUtils.buildAndroidDeviceFirestorePayload(
+                    serverDeviceRaw = serverDeviceRaw,
+                    current = currentAndroidDevice
+                )
+            }
+
             // Strip protected admin fields defensively before diffing
             ADMIN_PROTECTED_FIELDS.forEach { updatesToPush.remove(it) }
 
@@ -344,7 +400,13 @@ object SyncUserDataManager {
                 val iter = updatesToPush.entries.iterator()
                 while (iter.hasNext()) {
                     val (key, incomingVal) = iter.next()
-                    if (incomingVal is com.google.firebase.firestore.FieldValue) {
+                    if (key == "device") {
+                        if (!needsAndroidDeviceUpdate) {
+                            iter.remove()
+                        }
+                        continue
+                    }
+                    if (incomingVal is FieldValue) {
                         if (!serverData.containsKey(key)) {
                             iter.remove()
                         }
@@ -360,6 +422,9 @@ object SyncUserDataManager {
                     safeStorage.setCachedProfile(freshServerProfile)
                 }
                 safeStorage.clearAllPendingQueues()
+                if (shouldIncludeAndroidTime || isTimeExemptUser) {
+                    safeStorage.clearAccumulatedAndroidTimeSeconds(currentUserUid)
+                }
                 safeStorage.setNeedsUserSync(false)
                 safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
             } else {
@@ -374,7 +439,12 @@ object SyncUserDataManager {
                     if (serverData != null) {
                         val combinedData = serverData.toMutableMap()
                         updatesToPush.forEach { (k, v) ->
-                            if (v is com.google.firebase.firestore.FieldValue) {
+                            if (k == "device") {
+                                combinedData["device"] = DeviceInfoUtils.mergeDeviceRawWithAndroid(
+                                    existingDeviceRaw = serverData["device"],
+                                    current = currentAndroidDevice
+                                )
+                            } else if (v is FieldValue) {
                                 combinedData.remove(k)
                             } else if (k !in ADMIN_PROTECTED_FIELDS) {
                                 combinedData[k] = v
@@ -391,6 +461,9 @@ object SyncUserDataManager {
 
                     // Clean up local pending queues ONLY after confirmed write success
                     safeStorage.clearAllPendingQueues()
+                    if (shouldIncludeAndroidTime || isTimeExemptUser) {
+                        safeStorage.clearAccumulatedAndroidTimeSeconds(currentUserUid)
+                    }
                     safeStorage.setNeedsUserSync(false)
                     safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
 

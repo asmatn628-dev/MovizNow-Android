@@ -18,6 +18,7 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.model.WhitelistedPhoneRecord
 import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.data.util.ClickHistoryUtils
+import com.moviznow.app.data.util.DeviceInfoUtils
 import com.moviznow.app.data.util.PendingClickHistoryDelta
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.data.util.UsersUtils
@@ -753,6 +754,11 @@ class FirestoreRepository(private val context: Context) {
         combined["createdAt"] = earliestCreatedAt
         combined["updatedAt"] = nowUtc
         combined["android"] = true
+        val currentAndroidDevice = DeviceInfoUtils.getAndroidDeviceInfo(context)
+        combined["device"] = DeviceInfoUtils.mergeDeviceRawList(
+            orderedDocs.map { it.second["device"] },
+            currentAndroidDevice
+        )
 
         return combined
     }
@@ -957,6 +963,17 @@ class FirestoreRepository(private val context: Context) {
                     if ((ownData["android"] as? Boolean) != true) {
                         patch["android"] = true
                     }
+                    val currentAndroidDev = DeviceInfoUtils.getAndroidDeviceInfo(context)
+                    val ownDeviceRaw = ownData["device"]
+                    val needsDevPatch = ownDeviceRaw == null ||
+                        DeviceInfoUtils.hasAndroidDeviceChanged(ownDeviceRaw, currentAndroidDev) ||
+                        DeviceInfoUtils.hasLegacyFlatDeviceKeys(ownDeviceRaw)
+                    if (needsDevPatch) {
+                        patch["device"] = DeviceInfoUtils.buildAndroidDeviceFirestorePayload(
+                            serverDeviceRaw = ownDeviceRaw,
+                            current = currentAndroidDev
+                        )
+                    }
                     val roleChanged = normalized.role != parsed.role
                     val meaningfulStatusChange = normalized.status != parsed.status && normalized.status != "expired"
                     if (roleChanged || meaningfulStatusChange) {
@@ -973,7 +990,21 @@ class FirestoreRepository(private val context: Context) {
                             ).await()
                         }
                         if (patchRes.isSuccess) {
-                            cachedMap.putAll(patch)
+                            patch.forEach { (k, v) ->
+                                if (k == "device") {
+                                    cachedMap["device"] = DeviceInfoUtils.mergeDeviceRawWithAndroid(
+                                        existingDeviceRaw = ownDeviceRaw,
+                                        current = currentAndroidDev
+                                    )
+                                } else if (v !is FieldValue) {
+                                    cachedMap[k] = v
+                                }
+                            }
+                            if (needsDevPatch) {
+                                val updatedLocal = parseUserProfileFromData(uid, cachedMap)
+                                _currentUserProfile.value = updatedLocal
+                                safeStorage.setCachedProfile(updatedLocal)
+                            }
                         }
                     }
                     updateLastFetchedServerMap(uid, cachedMap)
@@ -1009,8 +1040,19 @@ class FirestoreRepository(private val context: Context) {
                     mergedMap["status"] = normalized.status
                     mergedMap["expiryDate"] = normalized.expiryDate
 
+                    val firestoreWriteMap = mergedMap.toMutableMap()
+                    val ownDocRawDevice = matchedDocsById[uid]?.get("device")
+                    if (DeviceInfoUtils.hasLegacyFlatDeviceKeys(ownDocRawDevice)) {
+                        @Suppress("UNCHECKED_CAST")
+                        val devCopy = (mergedMap["device"] as? Map<String, Any>)?.toMutableMap() ?: mutableMapOf()
+                        devCopy["os"] = FieldValue.delete()
+                        devCopy["model"] = FieldValue.delete()
+                        devCopy["type"] = FieldValue.delete()
+                        firestoreWriteMap["device"] = devCopy
+                    }
+
                     firestore.collection("users").document(uid).set(
-                        mergedMap,
+                        firestoreWriteMap,
                         com.google.firebase.firestore.SetOptions.merge()
                     ).await()
 
@@ -1513,6 +1555,7 @@ class FirestoreRepository(private val context: Context) {
                             )
                             if (synthConfirmedServer) {
                                 val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+                                val synthAndroidDev = DeviceInfoUtils.getAndroidDeviceInfo(context)
                                 firestore.collection("users").document(syntheticUid).set(
                                     mapOf<String, Any?>(
                                         "uid" to syntheticUid,
@@ -1523,6 +1566,7 @@ class FirestoreRepository(private val context: Context) {
                                         "expiryDate" to expiry,
                                         "conshare" to false,
                                         "android" to true,
+                                        "device" to mapOf("android" to DeviceInfoUtils.toAndroidMap(synthAndroidDev)),
                                         "createdAt" to nowUtc,
                                         "updatedAt" to nowUtc
                                     ),
@@ -1905,11 +1949,28 @@ class FirestoreRepository(private val context: Context) {
                     updates["gender"] = cleanGender
                 }
 
+                val googleAndroidDev = DeviceInfoUtils.getAndroidDeviceInfo(context)
+                val existingDevRaw = existingData["device"]
+                val needsGoogleDevUpdate = !docExists ||
+                    DeviceInfoUtils.hasAndroidDeviceChanged(existingDevRaw, googleAndroidDev) ||
+                    DeviceInfoUtils.hasLegacyFlatDeviceKeys(existingDevRaw)
+                if (needsGoogleDevUpdate) {
+                    updates["device"] = DeviceInfoUtils.buildAndroidDeviceFirestorePayload(
+                        serverDeviceRaw = existingDevRaw,
+                        current = googleAndroidDev
+                    )
+                }
+
                 docRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
 
                 val combined = existingData.toMutableMap()
                 updates.forEach { (k, v) ->
-                    if (v != null && (!docExists || k !in ADMIN_PROTECTED_FIELDS)) {
+                    if (k == "device") {
+                        combined["device"] = DeviceInfoUtils.mergeDeviceRawWithAndroid(
+                            existingDeviceRaw = existingDevRaw,
+                            current = googleAndroidDev
+                        )
+                    } else if (v != null && (!docExists || k !in ADMIN_PROTECTED_FIELDS)) {
                         combined[k] = v
                     }
                 }
@@ -2654,6 +2715,19 @@ class FirestoreRepository(private val context: Context) {
                     }
                 }
 
+                val phoneSignupDev = DeviceInfoUtils.getAndroidDeviceInfo(context)
+                val existingPhoneDevRaw = existingData?.get("device")
+                if (
+                    existingData == null ||
+                    DeviceInfoUtils.hasAndroidDeviceChanged(existingPhoneDevRaw, phoneSignupDev) ||
+                    DeviceInfoUtils.hasLegacyFlatDeviceKeys(existingPhoneDevRaw)
+                ) {
+                    userUpdates["device"] = DeviceInfoUtils.buildAndroidDeviceFirestorePayload(
+                        serverDeviceRaw = existingPhoneDevRaw,
+                        current = phoneSignupDev
+                    )
+                }
+
                 firestore.collection("users").document(targetUid)
                     .set(userUpdates, com.google.firebase.firestore.SetOptions.merge())
                     .await()
@@ -3185,6 +3259,9 @@ class FirestoreRepository(private val context: Context) {
                 reported_links = reportedLinks,
                 orders = ordersList,
                 clickHistory = clickHistoryList,
+                timeSpent = (data["timeSpent"] as? Number)?.toLong() ?: 0L,
+                android_timeSpent = (data["android_timeSpent"] as? Number)?.toLong() ?: 0L,
+                device = DeviceInfoUtils.parseDeviceMap(data["device"]),
                 conshare = (data["conshare"] as? Boolean) ?: false,
             )
         }

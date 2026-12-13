@@ -2,13 +2,16 @@ package com.moviznow.app.data.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.moviznow.app.data.model.AndroidDeviceInfo
 import com.moviznow.app.data.model.ClickHistoryEntry
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.MovieRequestRecord
 import com.moviznow.app.data.model.OrderItemRecord
 import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.ReportedLinkRecord
+import com.moviznow.app.data.model.UserDeviceMap
 import com.moviznow.app.data.model.UserProfile
+import com.moviznow.app.data.model.WebDeviceInfo
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -608,6 +611,37 @@ class SafeStorage private constructor(context: Context) {
     }
 
     // ==========================================
+    // ANDROID FOREGROUND TIME ACCUMULATOR
+    // Does NOT set needs_user_sync = true so app_open keeps its 10h throttle.
+    // Cleared only after SyncUserDataManager finishes syncing.
+    // ==========================================
+
+    private val androidTimeLock = Any()
+
+    fun getAccumulatedAndroidTimeSeconds(uid: String): Long {
+        if (uid.isBlank()) return 0L
+        synchronized(androidTimeLock) {
+            return prefs.getLong("accumulated_android_time_seconds_$uid", 0L).coerceAtLeast(0L)
+        }
+    }
+
+    fun addAccumulatedAndroidTimeSeconds(uid: String, deltaSeconds: Long) {
+        if (uid.isBlank() || deltaSeconds <= 0L) return
+        synchronized(androidTimeLock) {
+            val key = "accumulated_android_time_seconds_$uid"
+            val current = prefs.getLong(key, 0L).coerceAtLeast(0L)
+            prefs.edit().putLong(key, current + deltaSeconds).apply()
+        }
+    }
+
+    fun clearAccumulatedAndroidTimeSeconds(uid: String) {
+        if (uid.isBlank()) return
+        synchronized(androidTimeLock) {
+            prefs.edit().remove("accumulated_android_time_seconds_$uid").apply()
+        }
+    }
+
+    // ==========================================
     // PENDING FCM AUTO-REFRESH SCOPES
     // ==========================================
 
@@ -673,6 +707,36 @@ class SafeStorage private constructor(context: Context) {
         if (p.fcmToken != null) json.put("fcmToken", p.fcmToken)
         if (p.lastNotificationCheck != null) json.put("lastNotificationCheck", p.lastNotificationCheck)
         json.put("trialActivated", p.trialActivated)
+        if (p.timeSpent > 0L) json.put("timeSpent", p.timeSpent)
+        if (p.android_timeSpent > 0L) json.put("android_timeSpent", p.android_timeSpent)
+        p.device?.let { dev ->
+            val devObj = JSONObject()
+            dev.web?.let { w ->
+                devObj.put("web", JSONObject().apply {
+                    put("osVersion", w.osVersion)
+                    put("deviceName", w.deviceName)
+                    put("model", w.model)
+                    put("osName", w.osName)
+                    put("osType", w.osType)
+                    put("ram", w.ram)
+                    put("rom", w.rom)
+                })
+            }
+            dev.android?.let { a ->
+                devObj.put("android", JSONObject().apply {
+                    put("androidVersion", a.androidVersion)
+                    put("deviceName", a.deviceName)
+                    put("model", a.model)
+                    put("osName", a.osName)
+                    put("ram", a.ram)
+                    put("rom", a.rom)
+                })
+            }
+            if (!dev.os.isNullOrBlank()) devObj.put("os", dev.os)
+            if (!dev.model.isNullOrBlank()) devObj.put("model", dev.model)
+            if (!dev.type.isNullOrBlank()) devObj.put("type", dev.type)
+            if (devObj.length() > 0) json.put("device", devObj)
+        }
         json.put("conshare", p.conshare)
         json.put("android", p.android)
 
@@ -943,6 +1007,38 @@ class SafeStorage private constructor(context: Context) {
             }
         }
 
+        val deviceObj = obj.optJSONObject("device")?.let { d ->
+            val w = d.optJSONObject("web")?.let { wo ->
+                WebDeviceInfo(
+                    osVersion = wo.optString("osVersion", "Unknown"),
+                    deviceName = wo.optString("deviceName", "Unknown"),
+                    model = wo.optString("model", "Unknown"),
+                    osName = wo.optString("osName", "Unknown"),
+                    osType = wo.optString("osType", "desktop"),
+                    ram = wo.optString("ram", "Unknown"),
+                    rom = wo.optString("rom", "Unknown")
+                )
+            }
+            val a = d.optJSONObject("android")?.let { ao ->
+                AndroidDeviceInfo(
+                    androidVersion = ao.optString("androidVersion", "Unknown"),
+                    deviceName = ao.optString("deviceName", "Unknown"),
+                    model = ao.optString("model", "Unknown"),
+                    osName = ao.optString("osName", "Android"),
+                    ram = ao.optString("ram", "Unknown"),
+                    rom = ao.optString("rom", "Unknown")
+                )
+            }
+            val legOs = d.optString("os", "").ifBlank { null }
+            val legModel = d.optString("model", "").ifBlank { null }
+            val legType = d.optString("type", "").ifBlank { null }
+            if (w != null || a != null || legOs != null || legModel != null || legType != null) {
+                UserDeviceMap(web = w, android = a, os = legOs, model = legModel, type = legType)
+            } else {
+                null
+            }
+        }
+
         return UserProfile(
             uid = obj.optString("uid", ""),
             email = obj.optString("email", ""),
@@ -974,6 +1070,9 @@ class SafeStorage private constructor(context: Context) {
             reported_links = rlList,
             orders = ordList,
             clickHistory = chList,
+            timeSpent = obj.optLong("timeSpent", 0L),
+            android_timeSpent = obj.optLong("android_timeSpent", 0L),
+            device = deviceObj,
             conshare = obj.optBoolean("conshare", false),
             android = obj.optBoolean("android", true)
         )

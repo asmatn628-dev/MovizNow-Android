@@ -26,10 +26,15 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "sessionsCount": { "type": "number" },
         "timeSpent": { "type": "number" },
+        "android_timeSpent": { "type": "number", "description": "Time spent in Android app in seconds." },
         "conshare": { "type": "boolean", "description": "Whether the content share modal with extracted direct links is enabled for this user." },
         "android": { "type": "boolean", "description": "Whether the user signed in and synced from the Android app." },
         "np": { "type": "object", "description": "Compact notification preferences { f, em, ac }." },
         "exN": { "type": "object", "description": "Compact expiry notice tracker { d, for }." },
+        "device": {
+          "type": "object",
+          "description": "Separated device metadata per platform: { web?: { osVersion, deviceName, model, osName, osType, ram, rom }, android?: { androidVersion, deviceName, model, osName, ram, rom } }."
+        },
         "orders": { "type": "array", "items": { "$ref": "#/entities/Order" } }
       },
       "required": ["uid", "email", "role", "status", "createdAt"]

@@ -139,6 +139,39 @@ data class ReviewItem(
 }
 
 @Immutable
+@Serializable
+data class WebDeviceInfo(
+    val osVersion: String = "Unknown",
+    val deviceName: String = "Unknown",
+    val model: String = "Unknown",
+    val osName: String = "Unknown",
+    val osType: String = "desktop",
+    val ram: String = "Unknown",
+    val rom: String = "Unknown"
+)
+
+@Immutable
+@Serializable
+data class AndroidDeviceInfo(
+    val androidVersion: String = "Unknown",
+    val deviceName: String = "Unknown",
+    val model: String = "Unknown",
+    val osName: String = "Android",
+    val ram: String = "Unknown",
+    val rom: String = "Unknown"
+)
+
+@Immutable
+@Serializable
+data class UserDeviceMap(
+    val web: WebDeviceInfo? = null,
+    val android: AndroidDeviceInfo? = null,
+    val os: String? = null,
+    val model: String? = null,
+    val type: String? = null
+)
+
+@Immutable
 data class UserProfile(
     val uid: String = "",
     val email: String = "",
@@ -170,6 +203,9 @@ data class UserProfile(
     val reported_links: List<ReportedLinkRecord> = emptyList(),
     val orders: List<OrderRecord> = emptyList(),
     val clickHistory: List<ClickHistoryEntry> = emptyList(),
+    val timeSpent: Long = 0L,
+    val android_timeSpent: Long = 0L,
+    val device: UserDeviceMap? = null,
     val conshare: Boolean = false,
     val android: Boolean = true
 ) {

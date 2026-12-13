@@ -883,6 +883,49 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                // Track foreground time spent in Android app locally (synced as `android_timeSpent` on user sync)
+                val isTrackableAndroidTimeUser = isUserLoggedIn &&
+                    !activeAuthUid.isNullOrBlank() &&
+                    userProfile?.isGuest != true &&
+                    !userProfile?.role.equals("owner", ignoreCase = true)
+
+                DisposableEffect(activeAuthUid, isTrackableAndroidTimeUser) {
+                    val trackerUid = activeAuthUid
+                    val isStarted = this@MainActivity.lifecycle.currentState.isAtLeast(
+                        androidx.lifecycle.Lifecycle.State.STARTED
+                    )
+                    if (isTrackableAndroidTimeUser && isStarted) {
+                        com.moviznow.app.data.util.AndroidTimeTracker.onForegroundStart(
+                            context = this@MainActivity,
+                            uid = trackerUid,
+                            isEligible = true
+                        )
+                    } else {
+                        com.moviznow.app.data.util.AndroidTimeTracker.onForegroundStop(this@MainActivity)
+                    }
+
+                    val timeObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        when (event) {
+                            androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                                com.moviznow.app.data.util.AndroidTimeTracker.onForegroundStart(
+                                    context = this@MainActivity,
+                                    uid = trackerUid,
+                                    isEligible = isTrackableAndroidTimeUser
+                                )
+                            }
+                            androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                                com.moviznow.app.data.util.AndroidTimeTracker.onForegroundStop(this@MainActivity)
+                            }
+                            else -> Unit
+                        }
+                    }
+                    this@MainActivity.lifecycle.addObserver(timeObserver)
+                    onDispose {
+                        this@MainActivity.lifecycle.removeObserver(timeObserver)
+                        com.moviznow.app.data.util.AndroidTimeTracker.onForegroundStop(this@MainActivity)
+                    }
+                }
+
                 fun launchGoogleSignIn() {
                     coroutineScope.launch {
                         isAuthFlowRunning = true
