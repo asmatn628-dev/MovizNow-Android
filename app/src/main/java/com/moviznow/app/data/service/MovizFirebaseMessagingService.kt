@@ -845,14 +845,14 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             dataMap.putIfAbsent("click_action", actionStr)
         }
 
-        val title = remoteMessage.notification?.title?.takeIf { it.isNotBlank() }
+        val rawTitle = remoteMessage.notification?.title?.takeIf { it.isNotBlank() }
             ?: dataMap["title"]?.takeIf { it.isNotBlank() }
-            ?: "MovizNow"
-
-        val body = remoteMessage.notification?.body?.takeIf { it.isNotBlank() }
+        val rawBody = remoteMessage.notification?.body?.takeIf { it.isNotBlank() }
             ?: dataMap["body"]?.takeIf { it.isNotBlank() }
             ?: dataMap["message"]?.takeIf { it.isNotBlank() }
-            ?: "Tap to open on MovizNow!"
+
+        val title = rawTitle ?: "MovizNow"
+        val body = rawBody ?: "Tap to open on MovizNow!"
 
         val posterUrl = listOf(
             dataMap["posterUrl"],
@@ -864,6 +864,48 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         val destination = DeepLinkManager.resolveDestinationFromDataMap(dataMap)
         val canonicalUri = DeepLinkManager.toCanonicalUri(destination)
+
+        // Persist received FCM notification locally on device (never stored in Firestore)
+        if (!rawTitle.isNullOrBlank() || !rawBody.isNullOrBlank()) {
+            val notifId = listOf(
+                dataMap["id"],
+                dataMap["notifId"],
+                dataMap["notificationId"],
+                remoteMessage.messageId
+            ).firstOrNull { !it.isNullOrBlank() }?.trim() ?: "fcm_${System.currentTimeMillis()}"
+
+            val resolvedButtonUrl = listOf(
+                dataMap["buttonUrl"],
+                dataMap["reviewPath"],
+                dataMap["url"],
+                dataMap["link"],
+                dataMap["click_action"]
+            ).firstOrNull { !it.isNullOrBlank() }?.trim() ?: canonicalUri?.toString()
+
+            val resolvedAudience = dataMap["targetAudience"]?.takeIf { it.isNotBlank() }
+                ?: if (!dataMap["targetUserId"].isNullOrBlank()) "specific" else "all"
+
+            val resolvedCreatedAt = dataMap["createdAt"]?.takeIf { it.isNotBlank() }
+                ?: ChunkMetaUtils.getIsoUtcTimestamp()
+
+            val localNotif = com.moviznow.app.data.model.InAppNotification(
+                id = notifId,
+                title = rawTitle ?: "MovizNow",
+                body = rawBody.orEmpty(),
+                type = dataMap["contentType"]?.takeIf { it.isNotBlank() }
+                    ?: dataMap["type"]?.takeIf { it.isNotBlank() }
+                    ?: "general",
+                contentId = dataMap["contentId"]?.takeIf { it.isNotBlank() },
+                posterUrl = posterUrl,
+                buttonUrl = resolvedButtonUrl,
+                buttonLabel = dataMap["buttonLabel"]?.takeIf { it.isNotBlank() },
+                targetAudience = resolvedAudience,
+                targetUserId = dataMap["targetUserId"]?.takeIf { it.isNotBlank() },
+                createdAt = resolvedCreatedAt
+            )
+            SafeStorage.getInstance(applicationContext).addReceivedNotification(localNotif)
+            (applicationContext as? com.moviznow.app.MovizNowApp)?.firestoreRepository?.appendReceivedNotification(localNotif)
+        }
 
         val scopes = resolveRefreshScopesFromFcm(dataMap, title, body)
         SafeStorage.getInstance(applicationContext).markFcmDirty(scopes)

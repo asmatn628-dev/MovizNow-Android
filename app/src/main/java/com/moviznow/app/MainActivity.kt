@@ -219,6 +219,40 @@ class MainActivity : AppCompatActivity() {
                 extras.containsKey("assignedContentIds") ||
                 msgType.isNotBlank()
             if (hasFcmExtras) {
+                val rawNotifTitle = extras.getString("title")?.takeIf { it.isNotBlank() }
+                    ?: extras.getString("gcm.notification.title")?.takeIf { it.isNotBlank() }
+                val rawNotifBody = extras.getString("body")?.takeIf { it.isNotBlank() }
+                    ?: extras.getString("message")?.takeIf { it.isNotBlank() }
+                    ?: extras.getString("gcm.notification.body")?.takeIf { it.isNotBlank() }
+                if (!rawNotifTitle.isNullOrBlank() || !rawNotifBody.isNullOrBlank()) {
+                    val notifId = extras.getString("id")?.takeIf { it.isNotBlank() }
+                        ?: extras.getString("notifId")?.takeIf { it.isNotBlank() }
+                        ?: extras.getString("google.message_id")?.takeIf { it.isNotBlank() }
+                        ?: "fcm_${System.currentTimeMillis()}"
+                    val localNotif = com.moviznow.app.data.model.InAppNotification(
+                        id = notifId,
+                        title = rawNotifTitle ?: "MovizNow",
+                        body = rawNotifBody.orEmpty(),
+                        type = extras.getString("contentType")?.takeIf { it.isNotBlank() }
+                            ?: msgType.ifBlank { "general" },
+                        contentId = extras.getString("contentId")?.takeIf { it.isNotBlank() }
+                            ?: extras.getString("content_id")?.takeIf { it.isNotBlank() },
+                        posterUrl = extras.getString("posterUrl")?.takeIf { it.isNotBlank() }
+                            ?: extras.getString("imageUrl")?.takeIf { it.isNotBlank() },
+                        buttonUrl = extras.getString("buttonUrl")?.takeIf { it.isNotBlank() }
+                            ?: extras.getString("url")?.takeIf { it.isNotBlank() }
+                            ?: extras.getString("link")?.takeIf { it.isNotBlank() },
+                        buttonLabel = extras.getString("buttonLabel")?.takeIf { it.isNotBlank() },
+                        targetAudience = extras.getString("targetAudience")?.takeIf { it.isNotBlank() }
+                            ?: if (!extras.getString("targetUserId").isNullOrBlank()) "specific" else "all",
+                        targetUserId = extras.getString("targetUserId")?.takeIf { it.isNotBlank() },
+                        createdAt = extras.getString("createdAt")?.takeIf { it.isNotBlank() }
+                            ?: com.moviznow.app.data.util.ChunkMetaUtils.getIsoUtcTimestamp()
+                    )
+                    (applicationContext as? com.moviznow.app.MovizNowApp)?.firestoreRepository?.appendReceivedNotification(localNotif)
+                        ?: com.moviznow.app.data.util.SafeStorage.getInstance(this).addReceivedNotification(localNotif)
+                }
+
                 val scopes = mutableSetOf("notifications")
                 extras.getString("syncScope")?.split(",")?.forEach { part ->
                     val clean = part.trim().lowercase()

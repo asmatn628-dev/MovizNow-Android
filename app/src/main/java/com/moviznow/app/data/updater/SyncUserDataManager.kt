@@ -127,16 +127,37 @@ object SyncUserDataManager {
         return map.values.toList()
     }
 
+    private fun canonicalizeValue(v: Any?): Any? = when (v) {
+        null -> null
+        is Byte, is Short, is Int, is Long -> (v as Number).toLong()
+        is Float, is Double -> {
+            val d = (v as Number).toDouble()
+            if (d % 1.0 == 0.0) d.toLong() else d
+        }
+        is Map<*, *> -> v.entries
+            .filter { it.key != null && it.value != null }
+            .sortedBy { it.key.toString() }
+            .associate { it.key.toString() to canonicalizeValue(it.value) }
+        is List<*> -> v.map { canonicalizeValue(it) }
+        else -> v
+    }
+
+    private fun areServerValuesEqual(a: Any?, b: Any?): Boolean {
+        return canonicalizeValue(a) == canonicalizeValue(b)
+    }
+
     suspend fun executeSyncUserData(
         context: Context,
         currentUserUid: String,
         currentProfile: UserProfile?,
         reason: String = "manual",
-        saveUnifiedTimestamps: Boolean = true
+        saveUnifiedTimestamps: Boolean = true,
+        preloadedServerData: Map<String, Any>? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (currentUserUid.isBlank()) return@withContext false
         lastSyncException = null
 
+        val app = context.applicationContext as? com.moviznow.app.MovizNowApp
         val safeStorage = SafeStorage.getInstance(context)
         val firestore = try {
             FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "moviznow-app")
@@ -168,12 +189,8 @@ object SyncUserDataManager {
             pendingClickDeltas.isNotEmpty() ||
             safeStorage.needsUserSync()
         val needsAndroidFlag = safeStorage.getItem("android_flag_synced_$currentUserUid") != "true"
-        val isPeriodicAutoSync = reason == "10_hour_sync" ||
-            reason == "auto_10h" ||
-            reason == "retry_sync" ||
-            reason == "fcm_sync"
 
-        if (hasRealPendingChanges || needsAndroidFlag || isPeriodicAutoSync) {
+        if (hasRealPendingChanges || needsAndroidFlag) {
             // Verify FirebaseAuth session before writing to Firestore (except legacy synthetic user_ IDs)
             val authUser = try {
                 com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
@@ -187,32 +204,46 @@ object SyncUserDataManager {
                 return@withContext false
             }
 
-            // ALWAYS refresh authoritative server profile BEFORE pushing any local changes
-            var serverData: Map<String, Any>? = null
+            // Reuse recently fetched authoritative server map when available to avoid duplicate get(SERVER) read
+            var serverData: Map<String, Any>? = preloadedServerData
+                ?: app?.firestoreRepository?.getRecentServerUserMap(currentUserUid)
             var freshServerProfile: UserProfile? = null
-            try {
-                val serverSnap = userRef.get(Source.SERVER).await()
-                if (!serverSnap.exists()) {
-                    if (!currentUserUid.startsWith("user_")) {
-                        lastSyncException = SecurityException("Account not found or deleted")
-                        return@withContext false
-                    }
-                } else {
-                    serverData = serverSnap.data ?: emptyMap()
-                    val serverStatus = (serverData["status"] as? String)?.trim()?.lowercase().orEmpty()
-                    if (serverStatus == "deleted") {
-                        lastSyncException = SecurityException("Account has been deleted or deactivated")
-                        return@withContext false
-                    }
-                    freshServerProfile = UsersUtils.normalizeUserStatusAndExpiry(
-                        FirestoreRepository.parseUserProfileFromData(currentUserUid, serverData)
-                    )
+
+            if (serverData != null) {
+                val serverStatus = (serverData["status"] as? String)?.trim()?.lowercase().orEmpty()
+                if (serverStatus == "deleted") {
+                    lastSyncException = SecurityException("Account has been deleted or deactivated")
+                    return@withContext false
                 }
-            } catch (refreshErr: Exception) {
-                refreshErr.printStackTrace()
-                lastSyncException = refreshErr
-                safeStorage.setNeedsUserSync(true)
-                return@withContext false
+                freshServerProfile = UsersUtils.normalizeUserStatusAndExpiry(
+                    FirestoreRepository.parseUserProfileFromData(currentUserUid, serverData)
+                )
+            } else {
+                try {
+                    val serverSnap = userRef.get(Source.SERVER).await()
+                    if (!serverSnap.exists()) {
+                        if (!currentUserUid.startsWith("user_")) {
+                            lastSyncException = SecurityException("Account not found or deleted")
+                            return@withContext false
+                        }
+                    } else {
+                        serverData = serverSnap.data ?: emptyMap()
+                        val serverStatus = (serverData["status"] as? String)?.trim()?.lowercase().orEmpty()
+                        if (serverStatus == "deleted") {
+                            lastSyncException = SecurityException("Account has been deleted or deactivated")
+                            return@withContext false
+                        }
+                        app?.firestoreRepository?.updateLastFetchedServerMap(currentUserUid, serverData)
+                        freshServerProfile = UsersUtils.normalizeUserStatusAndExpiry(
+                            FirestoreRepository.parseUserProfileFromData(currentUserUid, serverData)
+                        )
+                    }
+                } catch (refreshErr: Exception) {
+                    refreshErr.printStackTrace()
+                    lastSyncException = refreshErr
+                    safeStorage.setNeedsUserSync(true)
+                    return@withContext false
+                }
             }
 
             val updatesToPush = mutableMapOf<String, Any>()
@@ -301,42 +332,74 @@ object SyncUserDataManager {
                 updatesToPush["clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedClickHistory)
             }
 
-            // Strip protected admin fields one more time defensively before writing
+            if (serverData == null || (serverData["android"] as? Boolean) != true) {
+                updatesToPush["android"] = true
+            }
+
+            // Strip protected admin fields defensively before diffing
             ADMIN_PROTECTED_FIELDS.forEach { updatesToPush.remove(it) }
-            updatesToPush["android"] = true
-            updatesToPush["lastActive"] = nowUtc
-            updatesToPush["updatedAt"] = nowUtc
-            updatesToPush["uid"] = currentUserUid
 
-            try {
-                userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
-
-                // Merge committed non-admin deltas onto authoritative server data and refresh local cache
-                if (serverData != null) {
-                    val combinedData = serverData.toMutableMap()
-                    updatesToPush.forEach { (k, v) ->
-                        if (k !in ADMIN_PROTECTED_FIELDS && v !is com.google.firebase.firestore.FieldValue) {
-                            combinedData[k] = v
+            // Diff against serverData so identical values never incur an unnecessary Firestore write
+            if (serverData != null) {
+                val iter = updatesToPush.entries.iterator()
+                while (iter.hasNext()) {
+                    val (key, incomingVal) = iter.next()
+                    if (incomingVal is com.google.firebase.firestore.FieldValue) {
+                        if (!serverData.containsKey(key)) {
+                            iter.remove()
                         }
+                    } else if (serverData.containsKey(key) && areServerValuesEqual(serverData[key], incomingVal)) {
+                        iter.remove()
                     }
-                    val refreshed = UsersUtils.normalizeUserStatusAndExpiry(
-                        FirestoreRepository.parseUserProfileFromData(currentUserUid, combinedData)
-                    )
-                    safeStorage.setCachedProfile(refreshed)
-                } else if (freshServerProfile != null) {
+                }
+            }
+
+            if (updatesToPush.isEmpty()) {
+                // Everything already matches authoritative server state — skip Firestore write
+                if (freshServerProfile != null) {
                     safeStorage.setCachedProfile(freshServerProfile)
                 }
-
-                // Clean up local pending queues ONLY after confirmed write success
                 safeStorage.clearAllPendingQueues()
                 safeStorage.setNeedsUserSync(false)
                 safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
+            } else {
+                updatesToPush["lastActive"] = nowUtc
+                updatesToPush["updatedAt"] = nowUtc
+                updatesToPush["uid"] = currentUserUid
 
-            } catch (syncErr: Exception) {
-                syncErr.printStackTrace()
-                lastSyncException = syncErr
-                safeStorage.setNeedsUserSync(true)
-                return@withContext false
+                try {
+                    userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
+
+                    // Merge committed non-admin deltas onto authoritative server data and refresh local cache
+                    if (serverData != null) {
+                        val combinedData = serverData.toMutableMap()
+                        updatesToPush.forEach { (k, v) ->
+                            if (v is com.google.firebase.firestore.FieldValue) {
+                                combinedData.remove(k)
+                            } else if (k !in ADMIN_PROTECTED_FIELDS) {
+                                combinedData[k] = v
+                            }
+                        }
+                        app?.firestoreRepository?.updateLastFetchedServerMap(currentUserUid, combinedData)
+                        val refreshed = UsersUtils.normalizeUserStatusAndExpiry(
+                            FirestoreRepository.parseUserProfileFromData(currentUserUid, combinedData)
+                        )
+                        safeStorage.setCachedProfile(refreshed)
+                    } else if (freshServerProfile != null) {
+                        safeStorage.setCachedProfile(freshServerProfile)
+                    }
+
+                    // Clean up local pending queues ONLY after confirmed write success
+                    safeStorage.clearAllPendingQueues()
+                    safeStorage.setNeedsUserSync(false)
+                    safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
+
+                } catch (syncErr: Exception) {
+                    syncErr.printStackTrace()
+                    lastSyncException = syncErr
+                    safeStorage.setNeedsUserSync(true)
+                    return@withContext false
+                }
             }
         }
 

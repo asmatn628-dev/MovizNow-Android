@@ -92,6 +92,8 @@ class SafeStorage private constructor(context: Context) {
     // NOTIFICATIONS CACHE
     // ==========================================
 
+    private val notifLock = Any()
+
     fun getCachedNotifications(): List<InAppNotification>? {
         val str = getItem("cached_notifications_data") ?: return null
         return try {
@@ -115,6 +117,54 @@ class SafeStorage private constructor(context: Context) {
             setItem("cached_notifications_data", arr.toString())
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+    }
+
+    fun addReceivedNotification(
+        notification: InAppNotification,
+        maxItems: Int = 100
+    ): List<InAppNotification> {
+        if (notification.title.isBlank() && notification.body.isBlank()) {
+            return getCachedNotifications().orEmpty()
+        }
+        synchronized(notifLock) {
+            val current = getCachedNotifications().orEmpty().toMutableList()
+            val incomingTime = ChunkMetaUtils.parseVersionTime(notification.createdAt)
+            val existingIdx = current.indexOfFirst { existing ->
+                val sameId = notification.id.isNotBlank() && existing.id == notification.id
+                if (sameId) return@indexOfFirst true
+                val sameTitle = existing.title.trim().equals(notification.title.trim(), ignoreCase = true)
+                val sameBody = existing.body.trim().equals(notification.body.trim(), ignoreCase = true)
+                if (!sameTitle || !sameBody) return@indexOfFirst false
+                val existingTime = ChunkMetaUtils.parseVersionTime(existing.createdAt)
+                incomingTime == 0L || existingTime == 0L || kotlin.math.abs(incomingTime - existingTime) <= 90_000L
+            }
+
+            if (existingIdx >= 0) {
+                val existing = current[existingIdx]
+                current[existingIdx] = existing.copy(
+                    posterUrl = existing.posterUrl ?: notification.posterUrl,
+                    buttonUrl = existing.buttonUrl ?: notification.buttonUrl,
+                    buttonLabel = existing.buttonLabel ?: notification.buttonLabel,
+                    contentId = existing.contentId ?: notification.contentId
+                )
+            } else {
+                current.add(0, notification)
+            }
+
+            val sorted = current
+                .sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
+                .take(maxItems)
+            setCachedNotifications(sorted)
+            return sorted
+        }
+    }
+
+    fun removeCachedNotification(id: String): List<InAppNotification> {
+        synchronized(notifLock) {
+            val next = getCachedNotifications().orEmpty().filterNot { it.id == id }
+            setCachedNotifications(next)
+            return next
         }
     }
 

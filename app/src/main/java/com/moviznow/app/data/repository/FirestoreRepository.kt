@@ -83,6 +83,28 @@ class FirestoreRepository(private val context: Context) {
     var lastProfileDeletedOrMissing: Boolean = false
         private set
 
+    @Volatile
+    private var lastFetchedUserUid: String? = null
+
+    @Volatile
+    private var lastFetchedServerMap: Map<String, Any>? = null
+
+    @Volatile
+    private var lastFetchedServerAtMs: Long = 0L
+
+    fun getRecentServerUserMap(uid: String, maxAgeMs: Long = 15_000L): Map<String, Any>? {
+        if (uid.isBlank() || lastFetchedUserUid != uid) return null
+        val map = lastFetchedServerMap ?: return null
+        return if (System.currentTimeMillis() - lastFetchedServerAtMs <= maxAgeMs) map else null
+    }
+
+    fun updateLastFetchedServerMap(uid: String, map: Map<String, Any>) {
+        if (uid.isBlank()) return
+        lastFetchedUserUid = uid
+        lastFetchedServerMap = map
+        lastFetchedServerAtMs = System.currentTimeMillis()
+    }
+
     private val localWatchLaterReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: android.content.Intent?) {
             val refreshedSet = loadStringSet("watch_later")
@@ -162,7 +184,10 @@ class FirestoreRepository(private val context: Context) {
                             _isProfileSyncing.value = true
                         }
                         try {
-                            fetchUserProfileDirect(user.uid)
+                            val ok = fetchUserProfileDirect(user.uid)
+                            if (ok && hasDirtyProfileScope) {
+                                safeStorage.clearFcmDirtyScopes(setOf("profile"))
+                            }
                         } finally {
                             _isProfileSyncing.value = false
                         }
@@ -209,18 +234,18 @@ class FirestoreRepository(private val context: Context) {
             applyProfileToLocalState(normalized)
         }
 
-        // Load cached notifications filtered for current user / guest
+        // Load cached FCM notifications filtered for current user / guest (zero Firestore reads)
         val cachedNotifs = safeStorage.getCachedNotifications()
-        if (cachedNotifs != null && cachedNotifs.isNotEmpty()) {
+        if (!cachedNotifs.isNullOrEmpty()) {
             val uid = _currentUserProfile.value?.uid ?: auth.currentUser?.uid
             _notifications.value = filterNotificationsForUser(cachedNotifs, uid)
-        } else {
-            // If no cached notifications exist yet, fetch once in background
-            CoroutineScope(Dispatchers.IO).launch {
-                delay(1500)
-                fetchNotificationsDirect()
-            }
         }
+    }
+
+    fun appendReceivedNotification(notification: InAppNotification) {
+        val all = safeStorage.addReceivedNotification(notification)
+        val uid = _currentUserProfile.value?.uid ?: auth.currentUser?.uid
+        _notifications.value = filterNotificationsForUser(all, uid)
     }
 
     private fun filterNotificationsForUser(
@@ -240,52 +265,6 @@ class FirestoreRepository(private val context: Context) {
             }
             true
         }.sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
-    }
-
-    private fun parseNotificationFromMap(id: String, data: Map<*, *>): InAppNotification {
-        val createdAtStr = when (val c = data["createdAt"]) {
-            is com.google.firebase.Timestamp -> {
-                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                }.format(c.toDate())
-            }
-            is Map<*, *> -> {
-                val secs = (c["seconds"] as? Number)?.toLong() ?: (c["_seconds"] as? Number)?.toLong()
-                if (secs != null && secs > 0L) {
-                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                        timeZone = java.util.TimeZone.getTimeZone("UTC")
-                    }.format(java.util.Date(secs * 1000L))
-                } else ""
-            }
-            is Number -> {
-                val raw = c.toLong()
-                val ms = if (raw < 10_000_000_000L) raw * 1000L else raw
-                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                }.format(java.util.Date(ms))
-            }
-            is String -> c
-            else -> ""
-        }
-
-        val targetIds = (data["targetUserIds"] as? List<*>)
-            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
-            ?: emptyList()
-
-        return InAppNotification(
-            id = id,
-            title = (data["title"] as? String).orEmpty(),
-            body = (data["body"] as? String).orEmpty(),
-            type = (data["type"] as? String) ?: "movie",
-            contentId = (data["contentId"] as? String)?.takeIf { it.isNotBlank() },
-            posterUrl = (data["posterUrl"] as? String)?.takeIf { it.isNotBlank() },
-            buttonUrl = (data["buttonUrl"] as? String)?.takeIf { it.isNotBlank() },
-            buttonLabel = (data["buttonLabel"] as? String)?.takeIf { it.isNotBlank() },
-            targetAudience = (data["targetAudience"] as? String)?.takeIf { it.isNotBlank() },
-            targetUserId = (data["targetUserId"] as? String)?.takeIf { it.isNotBlank() },
-            targetUserIds = targetIds,
-            createdAt = createdAtStr
-        )
     }
 
     private fun applyProfileToLocalState(profile: UserProfile) {
@@ -711,7 +690,6 @@ class FirestoreRepository(private val context: Context) {
         combined["phone"] = resolvedPhone
         if (resolvedPhoto.isNotBlank()) {
             combined["photoURL"] = resolvedPhoto
-            combined["photoUrl"] = resolvedPhoto
         }
         if (resolvedCity.isNotBlank()) combined["city"] = resolvedCity
         if (resolvedDob.isNotBlank()) {
@@ -972,7 +950,6 @@ class FirestoreRepository(private val context: Context) {
                     val patch = mutableMapOf<String, Any>()
                     if (parsed.photoUrl.isBlank() && authPhoto.isNotBlank()) {
                         patch["photoURL"] = authPhoto
-                        patch["photoUrl"] = authPhoto
                     }
                     if (parsed.email.isBlank() && cleanOwnEmail.isNotBlank()) {
                         patch["email"] = cleanOwnEmail
@@ -980,19 +957,26 @@ class FirestoreRepository(private val context: Context) {
                     if ((ownData["android"] as? Boolean) != true) {
                         patch["android"] = true
                     }
-                    if (normalized.role != parsed.role || normalized.status != parsed.status) {
+                    val roleChanged = normalized.role != parsed.role
+                    val meaningfulStatusChange = normalized.status != parsed.status && normalized.status != "expired"
+                    if (roleChanged || meaningfulStatusChange) {
                         patch["role"] = normalized.role
                         patch["status"] = normalized.status
                     }
+                    val cachedMap = ownData.toMutableMap()
                     if (patch.isNotEmpty()) {
                         patch["updatedAt"] = ChunkMetaUtils.getIsoUtcTimestamp()
-                        runCatching {
+                        val patchRes = runCatching {
                             firestore.collection("users").document(uid).set(
                                 patch,
                                 com.google.firebase.firestore.SetOptions.merge()
                             ).await()
                         }
+                        if (patchRes.isSuccess) {
+                            cachedMap.putAll(patch)
+                        }
                     }
+                    updateLastFetchedServerMap(uid, cachedMap)
                     true
                 } else {
                     if (ownData == null && oldDocIds.isEmpty()) {
@@ -1030,6 +1014,7 @@ class FirestoreRepository(private val context: Context) {
                         com.google.firebase.firestore.SetOptions.merge()
                     ).await()
 
+                    updateLastFetchedServerMap(uid, mergedMap.mapNotNull { (k, v) -> if (v != null) k to v else null }.toMap())
                     safeStorage.setItem("android_flag_synced_$uid", "true")
 
                     if (oldDocIds.isNotEmpty()) {
@@ -1064,110 +1049,15 @@ class FirestoreRepository(private val context: Context) {
     }
 
     /**
-     * Direct one-shot fetch of in-app notifications from Firestore (notification_chunks + notifications fallback).
-     * Matches web NotificationContext.tsx chunked storage and audience filtering.
+     * Reloads locally saved FCM notifications for the active user/guest (notifications are NOT stored in Firestore).
      */
-    suspend fun fetchNotificationsDirect(forceRefresh: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+    suspend fun fetchNotificationsDirect(@Suppress("UNUSED_PARAMETER") forceRefresh: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         lastNotifFetchException = null
-        try {
-            val versions = ChunkMetaUtils.getChunkMeta(context, forceRefresh = forceRefresh)
-            val metaError = ChunkMetaUtils.lastException
-            if (metaError != null && versions.isEmpty()) {
-                lastNotifFetchException = metaError
-                return@withContext false
-            }
-
-            val chunksToFetch = linkedSetOf<String>()
-            val notifMeta = versions["notifications"] as? Map<*, *>
-
-            if (notifMeta != null) {
-                (notifMeta["chunks"] as? List<*>)?.forEach { c ->
-                    val s = c?.toString()?.trim()
-                    if (!s.isNullOrEmpty()) chunksToFetch.add(s)
-                }
-                (notifMeta["chunkIds"] as? List<*>)?.forEach { c ->
-                    val s = c?.toString()?.trim()
-                    if (!s.isNullOrEmpty()) chunksToFetch.add(s)
-                }
-                listOf("latestAppChunkId", "latestPushChunkId", "latestEmailChunkId", "latestChunkId").forEach { key ->
-                    val cid = (notifMeta[key] as? String)?.trim()
-                    if (!cid.isNullOrEmpty()) {
-                        chunksToFetch.add(cid)
-                        val match = Regex("""^(.*_)(\d+)$""").find(cid)
-                        if (match != null) {
-                            val prefix = match.groupValues[1]
-                            val maxIdx = match.groupValues[2].toIntOrNull() ?: 0
-                            for (idx in 0..maxIdx.coerceAtMost(5)) {
-                                chunksToFetch.add("$prefix$idx")
-                            }
-                        }
-                    }
-                }
-            }
-
-            chunksToFetch.add("app_chunk_0")
-            chunksToFetch.add("push_chunk_0")
-            chunksToFetch.add("notification_chunk_0")
-
-            val notifMap = linkedMapOf<String, InAppNotification>()
-            var lastChunkError: Exception? = null
-            var anyChunkReadSucceeded = false
-
-            for (chunkId in chunksToFetch) {
-                try {
-                    val chunkDoc = firestore.collection("notification_chunks").document(chunkId).get().await()
-                    anyChunkReadSucceeded = true
-                    if (chunkDoc.exists()) {
-                        val items = chunkDoc.get("items") as? Map<*, *>
-                        items?.forEach { (key, rawVal) ->
-                            val itemMap = rawVal as? Map<*, *> ?: return@forEach
-                            val id = (itemMap["id"] as? String)?.takeIf { it.isNotBlank() } ?: key?.toString().orEmpty()
-                            val title = (itemMap["title"] as? String).orEmpty()
-                            if (id.isNotBlank() && title.isNotBlank()) {
-                                notifMap[id] = parseNotificationFromMap(id, itemMap)
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    lastChunkError = e
-                }
-            }
-
-            // Fallback to top-level notifications collection if chunks are empty
-            if (notifMap.isEmpty()) {
-                try {
-                    val snapshot = firestore.collection("notifications").get().await()
-                    anyChunkReadSucceeded = true
-                    snapshot.documents.forEach { doc ->
-                        val data = doc.data ?: return@forEach
-                        val title = (data["title"] as? String).orEmpty()
-                        if (title.isNotBlank()) {
-                            notifMap[doc.id] = parseNotificationFromMap(doc.id, data)
-                        }
-                    }
-                } catch (e: Exception) {
-                    lastChunkError = e
-                }
-            }
-
-            if (!anyChunkReadSucceeded && lastChunkError != null) {
-                lastNotifFetchException = lastChunkError
-                return@withContext false
-            }
-
-            val allNotifs = notifMap.values.sortedByDescending {
-                ChunkMetaUtils.parseVersionTime(it.createdAt)
-            }
-
-            safeStorage.setCachedNotifications(allNotifs)
-            val currentUid = _currentUserProfile.value?.uid ?: auth.currentUser?.uid
-            _notifications.value = filterNotificationsForUser(allNotifs, currentUid)
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            lastNotifFetchException = e
-            false
-        }
+        val cached = safeStorage.getCachedNotifications().orEmpty()
+        val sorted = cached.sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
+        val currentUid = _currentUserProfile.value?.uid ?: auth.currentUser?.uid
+        _notifications.value = filterNotificationsForUser(sorted, currentUid)
+        true
     }
 
     suspend fun updateUserProfileData(dataMap: Map<String, Any>) {
@@ -2006,7 +1896,6 @@ class FirestoreRepository(private val context: Context) {
 
                 if (cleanPhoto.isNotBlank()) {
                     updates["photoURL"] = cleanPhoto
-                    updates["photoUrl"] = cleanPhoto
                 }
                 if (cleanDob.isNotBlank()) {
                     updates["dateOfBirth"] = cleanDob

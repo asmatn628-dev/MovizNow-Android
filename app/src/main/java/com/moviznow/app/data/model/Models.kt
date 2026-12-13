@@ -143,7 +143,7 @@ data class UserProfile(
     val uid: String = "",
     val email: String = "",
     val displayName: String = "",
-    val photoUrl: String = "",
+    val photoURL: String = "",
     val role: String = "user", // "user", "basic", "vip", "owner", "admin"
     val status: String = "pending", // "active", "pending", "expired", "suspended"
     val expiryDate: String? = null,
