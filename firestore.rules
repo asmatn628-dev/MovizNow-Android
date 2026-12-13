@@ -119,11 +119,6 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isSignedIn() || isAdmin();
     }
-    match /orders/{orderId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && (request.resource.data.userId == request.auth.uid || isAdmin());
-      allow update, delete: if isAdmin();
-    }
     match /movie_requests/{requestId} {
       allow read: if true;
       allow create: if isSignedIn();

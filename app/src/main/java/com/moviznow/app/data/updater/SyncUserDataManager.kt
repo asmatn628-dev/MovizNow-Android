@@ -27,6 +27,7 @@ object SyncUserDataManager {
         "trialActivated",
         "conshare",
         "previousStatus",
+        "exN",
         "expiryNoticeSent",
         "expiryNoticeSentDate",
         "lastExpiryNoticeFor",
@@ -67,8 +68,8 @@ object SyncUserDataManager {
             if (id.isBlank()) return@forEach
             val existing = orderMap[id]
             if (existing != null) {
-                val existingSt = (existing["status"] as? String).orEmpty().trim().lowercase()
-                val incomingSt = (minimal["status"] as? String).orEmpty().trim().lowercase()
+                val existingSt = ((existing["st"] ?: existing["status"]) as? String).orEmpty().trim().lowercase()
+                val incomingSt = ((minimal["st"] ?: minimal["status"]) as? String).orEmpty().trim().lowercase()
                 if (existingSt in RESOLVED_ORDER_STATUSES && incomingSt !in RESOLVED_ORDER_STATUSES) {
                     return@forEach
                 }
@@ -166,7 +167,7 @@ object SyncUserDataManager {
             FirebaseFirestore.getInstance()
         }
 
-        val nowUtc = ChunkMetaUtils.getUtcVersion()
+        val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
         val userRef = firestore.collection("users").document(currentUserUid)
 
         val pendingFavs = safeStorage.getPendingFavorites()
@@ -300,12 +301,26 @@ object SyncUserDataManager {
             if (pendingUserUpdates != null) {
                 pendingUserUpdates.forEach { (k, v) ->
                     if (k !in ADMIN_PROTECTED_FIELDS && v != null) {
-                        if (k == "timeSpent") {
-                            val serverTime = (serverData?.get("timeSpent") as? Number)?.toLong() ?: 0L
-                            val localTime = (v as? Number)?.toLong() ?: 0L
-                            updatesToPush["timeSpent"] = maxOf(serverTime, localTime)
-                        } else {
-                            updatesToPush[k] = v
+                        when (k) {
+                            "timeSpent" -> {
+                                val serverTime = (serverData?.get("timeSpent") as? Number)?.toLong() ?: 0L
+                                val localTime = (v as? Number)?.toLong() ?: 0L
+                                updatesToPush["timeSpent"] = maxOf(serverTime, localTime)
+                            }
+                            "notificationPreferences" -> {
+                                @Suppress("UNCHECKED_CAST")
+                                val rawMap = v as? Map<String, Any>
+                                if (rawMap != null) {
+                                    updatesToPush["np"] = FirestoreRepository.prefsToCompactNp(rawMap)
+                                    updatesToPush["notificationPreferences"] = com.google.firebase.firestore.FieldValue.delete()
+                                    updatesToPush["notification"] = com.google.firebase.firestore.FieldValue.delete()
+                                    updatesToPush["isFcmDisabled"] = com.google.firebase.firestore.FieldValue.delete()
+                                }
+                            }
+                            "notification", "isFcmDisabled", "fcmToken", "webFcmToken", "androidFcmToken", "lastSyncTime" -> {
+                                // Legacy fields are not written back to users/{uid}
+                            }
+                            else -> updatesToPush[k] = v
                         }
                     }
                 }
@@ -325,34 +340,17 @@ object SyncUserDataManager {
             ADMIN_PROTECTED_FIELDS.forEach { updatesToPush.remove(it) }
             updatesToPush["android"] = true
             updatesToPush["lastActive"] = nowUtc
-            updatesToPush["lastSyncTime"] = nowUtc
+            updatesToPush["updatedAt"] = nowUtc
             updatesToPush["uid"] = currentUserUid
 
-            val shouldBumpChunkMeta = hasRealPendingChanges || needsAndroidFlag
             try {
-                if (shouldBumpChunkMeta) {
-                    val batch = firestore.batch()
-                    batch.set(userRef, updatesToPush, com.google.firebase.firestore.SetOptions.merge())
-                    batch.set(
-                        firestore.collection("chunk_meta").document("versions"),
-                        mapOf(
-                            "users" to mapOf(currentUserUid to nowUtc),
-                            "updatedAt" to nowUtc
-                        ),
-                        com.google.firebase.firestore.SetOptions.merge()
-                    )
-                    batch.commit().await()
-                    ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(currentUserUid to nowUtc)))
-                } else {
-                    // Heartbeat-only periodic activity timestamp update: write 1 doc and do not bump chunk_meta/versions
-                    userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
-                }
+                userRef.set(updatesToPush, com.google.firebase.firestore.SetOptions.merge()).await()
 
                 // Merge committed non-admin deltas onto authoritative server data and refresh local cache
                 if (serverData != null) {
                     val combinedData = serverData.toMutableMap()
                     updatesToPush.forEach { (k, v) ->
-                        if (k !in ADMIN_PROTECTED_FIELDS) {
+                        if (k !in ADMIN_PROTECTED_FIELDS && v !is com.google.firebase.firestore.FieldValue) {
                             combinedData[k] = v
                         }
                     }
@@ -367,7 +365,6 @@ object SyncUserDataManager {
                 // Clean up local pending queues ONLY after confirmed write success
                 safeStorage.clearAllPendingQueues()
                 safeStorage.setNeedsUserSync(false)
-                safeStorage.setItem("profile_version_$currentUserUid", nowUtc)
                 safeStorage.setItem("android_flag_synced_$currentUserUid", "true")
 
             } catch (syncErr: Exception) {

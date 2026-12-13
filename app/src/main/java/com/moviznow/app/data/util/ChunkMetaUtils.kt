@@ -34,6 +34,16 @@ object ChunkMetaUtils {
     }
 
     /**
+     * Strict UTC ISO-8601 timestamp for lexical Firestore delta queries on users/{uid}.updatedAt.
+     * Returns e.g. "2026-08-27T12:42:30.123Z"
+     */
+    fun getIsoUtcTimestamp(dateMs: Long = System.currentTimeMillis()): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(dateMs))
+    }
+
+    /**
      * Safely parses any version representation into epoch milliseconds.
      */
     fun parseVersionTime(valObj: Any?): Long {

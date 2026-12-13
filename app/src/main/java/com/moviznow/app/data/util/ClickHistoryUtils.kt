@@ -82,12 +82,14 @@ object ClickHistoryUtils {
             is JSONObject -> {
                 id = raw.optString("id", "unknown").trim().ifBlank { "unknown" }
                 label = raw.optString("label", "").trim()
-                explicitTitle = raw.optString("title", "").trim()
-                if (raw.has("clicks") && !raw.isNull("clicks")) {
-                    val c = raw.optInt("clicks", 0)
-                    if (c > 0) explicitClicks = c
+                explicitTitle = raw.optString("title", "").ifBlank { raw.optString("t", "") }.trim()
+                val rawC = when {
+                    raw.has("clicks") && !raw.isNull("clicks") -> raw.optInt("clicks", 0)
+                    raw.has("c") && !raw.isNull("c") -> raw.optInt("c", 0)
+                    else -> 0
                 }
-                val linksObj = raw.optJSONObject("links")
+                if (rawC > 0) explicitClicks = rawC
+                val linksObj = raw.optJSONObject("links") ?: raw.optJSONObject("l")
                 if (linksObj != null) {
                     explicitLinks = linkedMapOf()
                     val keys = linksObj.keys()
@@ -99,18 +101,21 @@ object ClickHistoryUtils {
                         }
                     }
                 }
-                lastClickedAt = raw.optString("lastClickedAt", "").trim().takeIf { it.isNotBlank() && it != "null" }
+                lastClickedAt = raw.optString("lastClickedAt", "")
+                    .ifBlank { raw.optString("ts", "") }
+                    .trim()
+                    .takeIf { it.isNotBlank() && it != "null" }
                 rawPlatform = raw.optString("platform", "").trim().takeIf { it != "null" }.orEmpty()
             }
             is Map<*, *> -> {
                 id = raw["id"]?.toString()?.trim()?.ifBlank { "unknown" } ?: "unknown"
                 label = raw["label"]?.toString()?.trim().orEmpty()
-                explicitTitle = raw["title"]?.toString()?.trim().orEmpty()
-                val rawClicks = (raw["clicks"] as? Number)?.toInt()
+                explicitTitle = (raw["title"] ?: raw["t"])?.toString()?.trim().orEmpty()
+                val rawClicks = ((raw["clicks"] ?: raw["c"]) as? Number)?.toInt()
                 if (rawClicks != null && rawClicks > 0) {
                     explicitClicks = rawClicks
                 }
-                val linksMap = raw["links"] as? Map<*, *>
+                val linksMap = (raw["links"] as? Map<*, *>) ?: (raw["l"] as? Map<*, *>)
                 if (linksMap != null) {
                     explicitLinks = linkedMapOf()
                     linksMap.forEach { (k, v) ->
@@ -121,7 +126,10 @@ object ClickHistoryUtils {
                         }
                     }
                 }
-                lastClickedAt = raw["lastClickedAt"]?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                lastClickedAt = (raw["lastClickedAt"] ?: raw["ts"])
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it != "null" }
                 rawPlatform = raw["platform"]?.toString()?.trim()?.takeIf { it != "null" }.orEmpty()
             }
             else -> return null
@@ -323,16 +331,17 @@ object ClickHistoryUtils {
     }
 
     fun toFirestoreList(entries: List<ClickHistoryEntry>, defaultPlatform: String = "android"): List<Map<String, Any>> {
-        return entries.map { entry ->
+        return entries.take(MAX_CLICK_HISTORY_ITEMS).map { entry ->
             buildMap {
                 put("id", entry.id.ifBlank { "unknown" })
-                put("title", entry.title.trim().ifBlank { "Unknown" })
-                put("label", formatClickHistoryLabel(entry.title, entry.clicks, entry.links))
-                put("clicks", entry.clicks.coerceAtLeast(1))
-                put("links", entry.links.filter { (k, v) -> k.isNotBlank() && v > 0 })
-                put("platform", entry.platform.ifBlank { defaultPlatform })
+                put("t", entry.title.trim().ifBlank { "Unknown" })
+                put("c", entry.clicks.coerceAtLeast(1))
+                val cleanLinks = entry.links.filter { (k, v) -> k.isNotBlank() && v > 0 }
+                if (cleanLinks.isNotEmpty()) {
+                    put("l", cleanLinks)
+                }
                 if (!entry.lastClickedAt.isNullOrBlank()) {
-                    put("lastClickedAt", entry.lastClickedAt)
+                    put("ts", entry.lastClickedAt)
                 }
             }
         }

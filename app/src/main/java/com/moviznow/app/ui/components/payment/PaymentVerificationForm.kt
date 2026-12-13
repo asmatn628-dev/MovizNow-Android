@@ -16,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -30,7 +29,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -44,8 +42,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.text.SimpleDateFormat
-import java.util.*
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -138,17 +134,8 @@ fun PaymentVerificationForm(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Current Date and Time
-    val now = remember { Calendar.getInstance() }
-    val initialDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.time) }
-    val initialTime = remember { SimpleDateFormat("HH:mm", Locale.US).format(now.time) }
-
     // Form Fields
     var trxId by remember { mutableStateOf("") }
-    var accountTitle by remember { mutableStateOf(userProfile?.displayName.orEmpty()) }
-    var accountNumberLast4 by remember { mutableStateOf("") }
-    var paymentDate by remember { mutableStateOf(initialDate) }
-    var paymentTime by remember { mutableStateOf(initialTime) }
     var senderBank by remember { mutableStateOf("") }
     var selectedBankId by remember { mutableStateOf(settings.bankAccounts.firstOrNull()?.id) }
 
@@ -527,86 +514,6 @@ fun PaymentVerificationForm(
                             scaleOnFocus = 1.01f
                         )
                 )
-
-                // Optional Helper Fields: Sender Account Title & Last 4 Digits
-                OutlinedTextField(
-                    value = accountTitle,
-                    onValueChange = { accountTitle = it },
-                    label = { Text("Sender Account Title (Optional)") },
-                    placeholder = { Text("e.g. Muhammad Ali") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvFocusTarget(
-                            label = "Sender Account Title",
-                            category = "INPUT",
-                            actionHint = "OK • Edit",
-                            shape = RoundedCornerShape(14.dp),
-                            scaleOnFocus = 1.01f
-                        )
-                )
-
-                OutlinedTextField(
-                    value = accountNumberLast4,
-                    onValueChange = {
-                        accountNumberLast4 = it.filter { ch -> ch.isDigit() }.take(4)
-                    },
-                    label = { Text("Sender Account Last 4 Digits (Optional)") },
-                    placeholder = { Text("e.g. 4567") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvFocusTarget(
-                            label = "Sender Account Last 4 Digits",
-                            category = "INPUT",
-                            actionHint = "OK • Edit",
-                            shape = RoundedCornerShape(14.dp),
-                            scaleOnFocus = 1.01f
-                        )
-                )
-
-                // Date & Time
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = paymentDate,
-                        onValueChange = { paymentDate = it },
-                        label = { Text("Payment Date") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvFocusTarget(
-                                label = "Payment Date",
-                                category = "INPUT",
-                                actionHint = "OK • Edit",
-                                shape = RoundedCornerShape(14.dp),
-                                scaleOnFocus = 1.01f
-                            )
-                    )
-
-                    OutlinedTextField(
-                        value = paymentTime,
-                        onValueChange = { paymentTime = it },
-                        label = { Text("Payment Time") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvFocusTarget(
-                                label = "Payment Time",
-                                category = "INPUT",
-                                actionHint = "OK • Edit",
-                                shape = RoundedCornerShape(14.dp),
-                                scaleOnFocus = 1.01f
-                            )
-                    )
-                }
             }
         }
 
@@ -700,7 +607,7 @@ fun PaymentVerificationForm(
                 val newOrder = OrderRecord(
                     id = orderId,
                     userId = userProfile.uid,
-                    userName = userProfile.displayName.ifBlank { accountTitle.trim() },
+                    userName = userProfile.displayName,
                     userEmail = userProfile.email,
                     userRole = userProfile.role,
                     phone = userProfile.phone,
@@ -711,15 +618,13 @@ fun PaymentVerificationForm(
                     planName = if (normalizedType == "membership") planName else "Content Pack",
                     status = "pending",
                     trxId = cleanTrxId,
-                    accountTitle = accountTitle.trim(),
-                    accountNumberLast4 = accountNumberLast4.trim(),
-                    paymentDateTime = "$paymentDate $paymentTime".trim(),
                     paymentScreenshotUrl = compressedScreenshotData,
                     senderBank = cleanSenderBank,
                     paymentMethodId = activeBank?.id,
                     paymentMethodName = activeBank?.name.orEmpty(),
+                    scrnsht = if (hasScreenshot) "yes" else "no",
                     items = items,
-                    createdAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
+                    createdAt = com.moviznow.app.data.util.ChunkMetaUtils.getIsoUtcTimestamp()
                 )
 
                 onSubmitOrder(newOrder) { success, err ->

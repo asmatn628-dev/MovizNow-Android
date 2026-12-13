@@ -83,9 +83,29 @@ class FirestoreRepository(private val context: Context) {
     var lastProfileDeletedOrMissing: Boolean = false
         private set
 
+    private val localWatchLaterReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: android.content.Intent?) {
+            val refreshedSet = loadStringSet("watch_later")
+            _localWatchLater.value = refreshedSet
+            _currentUserProfile.value?.let { current ->
+                val updated = current.copy(watchLater = refreshedSet.toList())
+                _currentUserProfile.value = updated
+                safeStorage.setCachedProfile(updated)
+            }
+        }
+    }
+
     init {
         // 1. Instant 0ms startup load from local cache (NO direct Firestore listeners)
         loadCachedData()
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                context.applicationContext,
+                localWatchLaterReceiver,
+                android.content.IntentFilter(com.moviznow.app.data.service.UserNotificationActionReceiver.ACTION_LOCAL_WATCH_LATER_CHANGED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
 
         // 2. Listen to Firebase Auth state and immediately fetch user profile on sign-in
         auth.addAuthStateListener { firebaseAuth ->
@@ -463,16 +483,7 @@ class FirestoreRepository(private val context: Context) {
             }
         }
 
-        // 2. Mark oldDocIds = -1 in chunk_meta/versions (allowed for any signed-in user)
-        try {
-            val metaDeletes = cleanOldIds.associateWith<String, Any> { -1 }
-            firestore.collection("chunk_meta").document("versions").set(
-                mapOf("users" to metaDeletes),
-                com.google.firebase.firestore.SetOptions.merge()
-            ).await()
-        } catch (_: Exception) {}
-
-        // 3. Delete old duplicate user documents (directly if admin, plus authenticated Admin SDK endpoint for all users)
+        // 2. Delete old duplicate user documents (directly if admin, plus authenticated Admin SDK endpoint for all users)
         for (oldId in cleanOldIds) {
             runCatching {
                 firestore.collection("users").document(oldId).delete().await()
@@ -513,13 +524,18 @@ class FirestoreRepository(private val context: Context) {
         isGoogle: Boolean,
         hasPasswordAuth: Boolean
     ): MutableMap<String, Any?> {
-        val nowUtc = ChunkMetaUtils.getUtcVersion()
+        val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
         val combined = mutableMapOf<String, Any?>()
 
         // Apply older docs first, then targetUid doc so targetUid stays base for miscellaneous keys
         val sortedForScalarBase = orderedDocs.sortedBy { if (it.first == targetUid) 1 else 0 }
+        val legacyKeysToStrip = setOf(
+            "fcmToken", "webFcmToken", "androidFcmToken", "androidAdminFcmToken",
+            "fcmTokenUpdatedAt", "androidAdminFcmTokenUpdatedAt", "web_link_clicked",
+            "lastSyncTime", "notificationPreferences", "notification", "isFcmDisabled"
+        )
         sortedForScalarBase.forEach { (_, d) ->
-            d.forEach { (k, v) -> combined[k] = v }
+            d.forEach { (k, v) -> if (k !in legacyKeysToStrip) combined[k] = v }
         }
 
         val ownDoc = orderedDocs.firstOrNull { it.first == targetUid }?.second
@@ -639,8 +655,8 @@ class FirestoreRepository(private val context: Context) {
                 val orderId = (minimal["id"] as? String).orEmpty()
                 if (orderId.isNotBlank()) {
                     val existing = rawOrdersCombined[orderId]
-                    val existingSt = (existing?.get("status") as? String).orEmpty()
-                    val newSt = (minimal["status"] as? String).orEmpty()
+                    val existingSt = ((existing?.get("st") ?: existing?.get("status")) as? String).orEmpty()
+                    val newSt = ((minimal["st"] ?: minimal["status"]) as? String).orEmpty()
                     if (existing == null || (existingSt == "pending" && newSt != "pending")) {
                         rawOrdersCombined[orderId] = minimal
                     }
@@ -760,6 +776,10 @@ class FirestoreRepository(private val context: Context) {
         }
         if (mergedWebClickHistory.isNotEmpty() || combined.containsKey("web_clickHistory") || combined.containsKey("web_link_clicked")) {
             combined["web_clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedWebClickHistory, defaultPlatform = "web")
+        }
+        val mergedNotifPrefs = parsedList.mapNotNull { it.notificationPreferences }.lastOrNull()
+        if (mergedNotifPrefs != null) {
+            combined["np"] = prefsToCompactNp(mergedNotifPrefs)
         }
         combined["createdAt"] = earliestCreatedAt
         combined["updatedAt"] = nowUtc
@@ -974,6 +994,7 @@ class FirestoreRepository(private val context: Context) {
                         patch["status"] = normalized.status
                     }
                     if (patch.isNotEmpty()) {
+                        patch["updatedAt"] = ChunkMetaUtils.getIsoUtcTimestamp()
                         runCatching {
                             firestore.collection("users").document(uid).set(
                                 patch,
@@ -1005,8 +1026,6 @@ class FirestoreRepository(private val context: Context) {
                         isGoogle = isGoogleProvider,
                         hasPasswordAuth = hasPasswordProvider
                     )
-                    val nowUtc = (mergedMap["updatedAt"] as? String) ?: ChunkMetaUtils.getUtcVersion()
-
                     val nonNullParseMap = mergedMap.mapNotNull { (k, v) -> if (v != null) k to v else null }.toMap()
                     val parsedMerged = parseUserProfileFromData(uid, nonNullParseMap)
                     val normalized = UsersUtils.normalizeUserStatusAndExpiry(parsedMerged)
@@ -1015,24 +1034,12 @@ class FirestoreRepository(private val context: Context) {
                     mergedMap["status"] = normalized.status
                     mergedMap["expiryDate"] = normalized.expiryDate
 
-                    val batch = firestore.batch()
-                    batch.set(
-                        firestore.collection("users").document(uid),
+                    firestore.collection("users").document(uid).set(
                         mergedMap,
                         com.google.firebase.firestore.SetOptions.merge()
-                    )
-                    val metaUserUpdates = mutableMapOf<String, Any>(uid to nowUtc)
-                    oldDocIds.forEach { oldId -> metaUserUpdates[oldId] = -1 }
-                    batch.set(
-                        firestore.collection("chunk_meta").document("versions"),
-                        mapOf("users" to metaUserUpdates),
-                        com.google.firebase.firestore.SetOptions.merge()
-                    )
-                    batch.commit().await()
+                    ).await()
 
-                    safeStorage.setUserProfileVersion(uid, nowUtc)
                     safeStorage.setItem("android_flag_synced_$uid", "true")
-                    ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to metaUserUpdates))
 
                     if (oldDocIds.isNotEmpty()) {
                         cleanupMergedDuplicateUsers(uid, oldDocIds, normalized.phone)
@@ -1181,7 +1188,19 @@ class FirestoreRepository(private val context: Context) {
                 return
             }
 
-            val safeDataMap = dataMap.filterKeys { it !in ADMIN_PROTECTED_FIELDS }
+            val safeDataMap = dataMap.filterKeys {
+                it !in ADMIN_PROTECTED_FIELDS &&
+                    it != "notification" &&
+                    it != "isFcmDisabled" &&
+                    it != "fcmToken" &&
+                    it != "webFcmToken" &&
+                    it != "androidFcmToken" &&
+                    it != "lastSyncTime"
+            }.toMutableMap()
+            @Suppress("UNCHECKED_CAST")
+            (safeDataMap.remove("notificationPreferences") as? Map<String, Any>)?.let { legacyNp ->
+                safeDataMap["np"] = prefsToCompactNp(legacyNp)
+            }
             if (safeDataMap.isEmpty()) {
                 if (freshData != null) {
                     val refreshed = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, freshData))
@@ -1191,14 +1210,16 @@ class FirestoreRepository(private val context: Context) {
                 return
             }
 
-            val nowUtc = ChunkMetaUtils.getUtcVersion()
+            val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
             val updatesWithMeta = safeDataMap.toMutableMap()
             updatesWithMeta["updatedAt"] = nowUtc
             updatesWithMeta["android"] = true
 
             if (freshData != null) {
                 val combined = freshData.toMutableMap()
-                updatesWithMeta.forEach { (k, v) -> if (k !in ADMIN_PROTECTED_FIELDS) combined[k] = v }
+                updatesWithMeta.forEach { (k, v) ->
+                    if (k !in ADMIN_PROTECTED_FIELDS && v !is FieldValue) combined[k] = v
+                }
                 val updated = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, combined))
                 _currentUserProfile.value = updated
                 safeStorage.setCachedProfile(updated)
@@ -1219,29 +1240,46 @@ class FirestoreRepository(private val context: Context) {
                 }
             }
 
-            safeStorage.setPendingUserUpdate(uid, updatesWithMeta)
+            val queuePayload = updatesWithMeta.filterValues { it !is FieldValue }
+            safeStorage.setPendingUserUpdate(uid, queuePayload)
 
-            val batch = firestore.batch()
-            batch.set(firestore.collection("users").document(uid), updatesWithMeta, com.google.firebase.firestore.SetOptions.merge())
-            batch.set(
-                firestore.collection("chunk_meta").document("versions"),
-                mapOf("users" to mapOf(uid to nowUtc)),
-                com.google.firebase.firestore.SetOptions.merge()
-            )
-            batch.commit().await()
+            if (updatesWithMeta.containsKey("np")) {
+                updatesWithMeta["notificationPreferences"] = FieldValue.delete()
+                updatesWithMeta["notification"] = FieldValue.delete()
+                updatesWithMeta["isFcmDisabled"] = FieldValue.delete()
+                updatesWithMeta["fcmToken"] = FieldValue.delete()
+            }
+
+            firestore.collection("users").document(uid)
+                .set(updatesWithMeta, com.google.firebase.firestore.SetOptions.merge())
+                .await()
 
             safeStorage.clearPendingUserUpdates(uid)
-            safeStorage.setUserProfileVersion(uid, nowUtc)
             safeStorage.setItem("android_flag_synced_$uid", "true")
-            ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
         } catch (e: Exception) {
             e.printStackTrace()
             safeStorage.setNeedsUserSync(true)
         }
     }
 
+    suspend fun enableFcmNotificationsCompact() {
+        val currentPrefs = _currentUserProfile.value?.notificationPreferences?.toMutableMap() ?: mutableMapOf()
+        @Suppress("UNCHECKED_CAST")
+        val fcmMap = ((currentPrefs["fcm"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to (v ?: true) }
+            ?: emptyMap<String, Any>()).toMutableMap()
+        fcmMap["enabled"] = true
+        currentPrefs["fcm"] = fcmMap
+        @Suppress("UNCHECKED_CAST")
+        val acMap = ((currentPrefs["androidChannels"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to (v ?: true) }
+            ?: emptyMap<String, Any>()).toMutableMap()
+        acMap["all"] = true
+        currentPrefs["androidChannels"] = acMap
+        safeStorage.setAndroidChannelEnabled("all", true)
+        updateUserProfileData(mapOf("np" to prefsToCompactNp(currentPrefs)))
+    }
+
     suspend fun markNotificationsAsRead() {
-        val nowIso = ChunkMetaUtils.getUtcVersion()
+        val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
         val uid = auth.currentUser?.uid ?: _currentUserProfile.value?.uid?.takeIf { it.isNotBlank() }
         safeStorage.setItem("last_notification_check_${uid ?: "guest"}", nowIso)
         _currentUserProfile.value?.let { current ->
@@ -1452,21 +1490,16 @@ class FirestoreRepository(private val context: Context) {
                         serverSubs.removeAt(serverIdx)
                     }
 
-                    val nowUtc = ChunkMetaUtils.getUtcVersion()
-                    val batch = firestore.batch()
-                    batch.update(
-                        firestore.collection("users").document(profile.uid),
-                        mapOf(
-                            "upcomingSubscriptions" to serverSubs,
-                            "android" to true
+                    val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+                    firestore.collection("users").document(profile.uid)
+                        .update(
+                            mapOf(
+                                "upcomingSubscriptions" to serverSubs,
+                                "android" to true,
+                                "updatedAt" to nowUtc
+                            )
                         )
-                    )
-                    batch.set(
-                        firestore.collection("chunk_meta").document("versions"),
-                        mapOf("users" to mapOf(profile.uid to nowUtc)),
-                        com.google.firebase.firestore.SetOptions.merge()
-                    )
-                    batch.commit().await()
+                        .await()
 
                     if (freshData != null) {
                         val combined = freshData.toMutableMap()
@@ -1477,9 +1510,7 @@ class FirestoreRepository(private val context: Context) {
                         safeStorage.setCachedProfile(refreshed)
                     }
 
-                    safeStorage.setUserProfileVersion(profile.uid, nowUtc)
                     safeStorage.setItem("android_flag_synced_${profile.uid}", "true")
-                    ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(profile.uid to nowUtc)))
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
@@ -1582,7 +1613,7 @@ class FirestoreRepository(private val context: Context) {
                                 expiryDate = expiry
                             )
                             if (synthConfirmedServer) {
-                                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                                val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
                                 firestore.collection("users").document(syntheticUid).set(
                                     mapOf<String, Any?>(
                                         "uid" to syntheticUid,
@@ -1593,7 +1624,8 @@ class FirestoreRepository(private val context: Context) {
                                         "expiryDate" to expiry,
                                         "conshare" to false,
                                         "android" to true,
-                                        "createdAt" to nowUtc
+                                        "createdAt" to nowUtc,
+                                        "updatedAt" to nowUtc
                                     ),
                                     com.google.firebase.firestore.SetOptions.merge()
                                 ).await()
@@ -1695,7 +1727,8 @@ class FirestoreRepository(private val context: Context) {
             }
         }
 
-        val nowIso = ChunkMetaUtils.getUtcVersion()
+        val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
+        val hasScreenshot = !order.paymentScreenshotUrl.isNullOrBlank() || order.scrnsht == "yes"
         val pendingOrder = order.copy(
             userId = user.uid,
             type = normalizedType,
@@ -1704,20 +1737,9 @@ class FirestoreRepository(private val context: Context) {
             userRole = user.role,
             phone = order.phone.ifBlank { user.phone },
             status = "pending",
+            scrnsht = if (hasScreenshot) "yes" else "no",
             createdAt = order.createdAt.ifBlank { nowIso }
         )
-
-        // Minimal order object stored inside users/{uid}.orders
-        val minimalOrderMap = toMinimalOrderMap(pendingOrder)
-
-        // Order collection document retains customer metadata for admin cross-lookup
-        val ordersDocMap = minimalOrderMap.toMutableMap().apply {
-            put("userId", user.uid)
-            if (pendingOrder.userName.isNotBlank()) put("userName", pendingOrder.userName)
-            if (pendingOrder.userEmail.isNotBlank()) put("userEmail", pendingOrder.userEmail)
-            if (pendingOrder.userRole.isNotBlank()) put("userRole", pendingOrder.userRole)
-            if (pendingOrder.phone.isNotBlank()) put("phone", pendingOrder.phone)
-        }
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -1735,13 +1757,15 @@ class FirestoreRepository(private val context: Context) {
 
                 // Re-verify pending limits against latest remote Firestore orders
                 val remotePendingMembership = cleanedExisting.count { raw ->
-                    val st = (raw["status"] ?: raw["st"])?.toString()?.trim()?.lowercase()
-                    val tp = (raw["type"] ?: "membership").toString().trim().lowercase()
+                    val st = (raw["st"] ?: raw["status"])?.toString()?.trim()?.lowercase()
+                    val odVal = raw["od"]
+                    val tp = if (odVal is List<*>) "content" else (raw["type"] ?: "membership").toString().trim().lowercase()
                     st == "pending" && tp == "membership"
                 }
                 val remotePendingContent = cleanedExisting.count { raw ->
-                    val st = (raw["status"] ?: raw["st"])?.toString()?.trim()?.lowercase()
-                    val tp = (raw["type"] ?: "membership").toString().trim().lowercase()
+                    val st = (raw["st"] ?: raw["status"])?.toString()?.trim()?.lowercase()
+                    val odVal = raw["od"]
+                    val tp = if (odVal is List<*>) "content" else (raw["type"] ?: "membership").toString().trim().lowercase()
                     st == "pending" && tp == "content"
                 }
 
@@ -1765,16 +1789,32 @@ class FirestoreRepository(private val context: Context) {
                     return@launch
                 }
 
-                val newRaw = listOf(minimalOrderMap) + cleanedExisting
-                val batch = firestore.batch()
-                batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
-                batch.set(firestore.collection("orders").document(pendingOrder.id), ordersDocMap)
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(user.uid to nowIso)),
-                    com.google.firebase.firestore.SetOptions.merge()
+                // Upload screenshot to GitHub via backend FIRST (never store base64 in Firestore)
+                val rawDataUri = pendingOrder.paymentScreenshotUrl?.trim()
+                if (!rawDataUri.isNullOrBlank()) {
+                    val (uploaded, uploadErr) = uploadOrderScreenshotToBackend(pendingOrder.id, user.uid, rawDataUri)
+                    if (!uploaded) {
+                        launch(Dispatchers.Main) {
+                            onResult(false, uploadErr ?: "Failed to upload payment screenshot. Please check your internet connection.")
+                        }
+                        return@launch
+                    }
+                }
+
+                val finalizedOrder = pendingOrder.copy(
+                    scrnsht = if (hasScreenshot) "yes" else "no",
+                    paymentScreenshotUrl = null
                 )
-                batch.commit().await()
+                val minimalOrderMap = toMinimalOrderMap(finalizedOrder)
+                val newRaw = listOf(minimalOrderMap) + cleanedExisting
+
+                userRef.update(
+                    mapOf(
+                        "orders" to newRaw,
+                        "android" to true,
+                        "updatedAt" to nowIso
+                    )
+                ).await()
 
                 // Refresh local profile from authoritative server fields + updated orders
                 if (freshData != null) {
@@ -1786,30 +1826,35 @@ class FirestoreRepository(private val context: Context) {
                     safeStorage.setCachedProfile(updatedProfile)
                 } else {
                     val latestUser = _currentUserProfile.value ?: user
-                    val updatedOrders = listOf(pendingOrder) + latestUser.orders.filter { it.id != pendingOrder.id }
+                    val updatedOrders = listOf(finalizedOrder) + latestUser.orders.filter { it.id != finalizedOrder.id }
                     val updatedProfile = latestUser.copy(orders = updatedOrders)
                     _currentUserProfile.value = updatedProfile
                     safeStorage.setCachedProfile(updatedProfile)
                 }
 
                 safeStorage.clearPendingOrders()
-                safeStorage.setUserProfileVersion(user.uid, nowIso)
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowIso)))
 
                 // Notify owner (asmatn628@gmail.com) via backend FCM + Email endpoint
-                notifyOwnerNewOrder(pendingOrder)
+                notifyOwnerNewOrder(finalizedOrder)
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
-                // Offline fallback: update local profile and keep in pending queue for sync
+                if (!pendingOrder.paymentScreenshotUrl.isNullOrBlank()) {
+                    launch(Dispatchers.Main) {
+                        onResult(false, e.localizedMessage ?: "Failed to upload order screenshot while offline. Please retry when online.")
+                    }
+                    return@launch
+                }
+                val finalizedOffline = pendingOrder.copy(scrnsht = "no", paymentScreenshotUrl = null)
+                val minimalOffline = toMinimalOrderMap(finalizedOffline)
                 val latestUser = _currentUserProfile.value ?: user
-                val updatedOrders = listOf(pendingOrder) + latestUser.orders.filter { it.id != pendingOrder.id }
+                val updatedOrders = listOf(finalizedOffline) + latestUser.orders.filter { it.id != finalizedOffline.id }
                 val updatedProfile = latestUser.copy(orders = updatedOrders)
                 _currentUserProfile.value = updatedProfile
                 safeStorage.setCachedProfile(updatedProfile)
 
                 val pendingList = safeStorage.getPendingOrders() ?: emptyList()
-                safeStorage.setPendingOrders(listOf(minimalOrderMap) + pendingList.filter { it["id"] != pendingOrder.id })
+                safeStorage.setPendingOrders(listOf(minimalOffline) + pendingList.filter { it["id"] != finalizedOffline.id })
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             }
@@ -1822,9 +1867,9 @@ class FirestoreRepository(private val context: Context) {
             return
         }
 
-        // Automatically delete compressed payment screenshot when cancelled
+        // Automatically delete payment screenshot state when cancelled
         val updatedOrders = user.orders.map {
-            if (it.id == orderId) it.copy(status = "cancelled", paymentScreenshotUrl = null) else it
+            if (it.id == orderId) it.copy(status = "cancelled", scrnsht = "no", paymentScreenshotUrl = null) else it
         }
         val updatedProfile = user.copy(orders = updatedOrders)
         _currentUserProfile.value = updatedProfile
@@ -1832,7 +1877,10 @@ class FirestoreRepository(private val context: Context) {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                // Delete screenshot from GitHub (best-effort)
+                runCatching { deleteOrderScreenshotFromBackend(orderId) }
+
+                val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
                 val userRef = firestore.collection("users").document(user.uid)
                 val (snapshot, _) = fetchUserDocPreferServer(user.uid)
                 val freshData = if (snapshot != null && snapshot.exists()) snapshot.data else null
@@ -1843,32 +1891,23 @@ class FirestoreRepository(private val context: Context) {
                 val currentRaw = (snapshot?.get("orders") as? List<*>) ?: emptyList<Any>()
                 val newRaw = currentRaw.mapNotNull { item ->
                     val map = (item as? Map<*, *>)?.toMutableMap() ?: return@mapNotNull null
-                    if (map["id"] == orderId) {
+                    if (map["id"]?.toString() == orderId) {
+                        map["st"] = "cancelled"
                         map["status"] = "cancelled"
+                        map["scrnsht"] = "no"
                         map.remove("ps")
                         map.remove("paymentScreenshotUrl")
                     }
                     toMinimalOrderMapFromRaw(map)
                 }
 
-                val batch = firestore.batch()
-                batch.update(userRef, mapOf("orders" to newRaw, "android" to true))
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(user.uid to nowUtc)),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-                batch.commit().await()
-
-                runCatching {
-                    firestore.collection("orders").document(orderId).update(
-                        mapOf(
-                            "status" to "cancelled",
-                            "ps" to FieldValue.delete(),
-                            "paymentScreenshotUrl" to FieldValue.delete()
-                        )
-                    ).await()
-                }
+                userRef.update(
+                    mapOf(
+                        "orders" to newRaw,
+                        "android" to true,
+                        "updatedAt" to nowUtc
+                    )
+                ).await()
 
                 if (freshData != null) {
                     val combined = freshData.toMutableMap()
@@ -1878,9 +1917,6 @@ class FirestoreRepository(private val context: Context) {
                     _currentUserProfile.value = refreshed
                     safeStorage.setCachedProfile(refreshed)
                 }
-
-                safeStorage.setUserProfileVersion(user.uid, nowUtc)
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowUtc)))
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
@@ -1922,7 +1958,7 @@ class FirestoreRepository(private val context: Context) {
                     lastProfileDeletedOrMissing = true
                     return@withLock
                 }
-                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
 
                 val updates = mutableMapOf<String, Any?>(
                     "uid" to uid,
@@ -1971,14 +2007,7 @@ class FirestoreRepository(private val context: Context) {
                     updates["gender"] = cleanGender
                 }
 
-                val batch = firestore.batch()
-                batch.set(docRef, updates, com.google.firebase.firestore.SetOptions.merge())
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(uid to nowUtc)),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-                batch.commit().await()
+                docRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
 
                 val combined = existingData.toMutableMap()
                 updates.forEach { (k, v) ->
@@ -1990,9 +2019,7 @@ class FirestoreRepository(private val context: Context) {
                 _currentUserProfile.value = refreshed
                 safeStorage.setCachedProfile(refreshed)
 
-                safeStorage.setUserProfileVersion(uid, nowUtc)
                 safeStorage.setItem("android_flag_synced_$uid", "true")
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -2015,6 +2042,9 @@ class FirestoreRepository(private val context: Context) {
         val cleanPhone = standardizePhone(phone).ifBlank { phone.trim() }
 
         // Optimistic local update
+        (notificationPreferences?.get("androidChannels") as? Map<*, *>)?.let { acMap ->
+            safeStorage.syncAndroidChannelPrefsFromMap(acMap)
+        }
         _currentUserProfile.value?.let { current ->
             val updated = current.copy(
                 displayName = displayName,
@@ -2039,7 +2069,7 @@ class FirestoreRepository(private val context: Context) {
                     return@launch
                 }
 
-                val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
                 val updates = mutableMapOf<String, Any>(
                     "displayName" to displayName,
                     "phone" to cleanPhone,
@@ -2058,7 +2088,11 @@ class FirestoreRepository(private val context: Context) {
                     updates["gender"] = gender.trim()
                 }
                 if (notificationPreferences != null) {
-                    updates["notificationPreferences"] = notificationPreferences
+                    updates["np"] = prefsToCompactNp(notificationPreferences)
+                    updates["notificationPreferences"] = FieldValue.delete()
+                    updates["notification"] = FieldValue.delete()
+                    updates["isFcmDisabled"] = FieldValue.delete()
+                    updates["fcmToken"] = FieldValue.delete()
                 }
 
                 if (!newPassword.isNullOrBlank()) {
@@ -2103,25 +2137,19 @@ class FirestoreRepository(private val context: Context) {
                     updates["hasPassword"] = true
                 }
 
-                val batch = firestore.batch()
-                batch.set(firestore.collection("users").document(uid), updates, com.google.firebase.firestore.SetOptions.merge())
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(uid to nowUtc)),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-                batch.commit().await()
+                firestore.collection("users").document(uid)
+                    .set(updates, com.google.firebase.firestore.SetOptions.merge())
+                    .await()
 
                 if (freshData != null) {
                     val combined = freshData.toMutableMap()
-                    updates.forEach { (k, v) -> if (k !in ADMIN_PROTECTED_FIELDS) combined[k] = v }
+                    updates.forEach { (k, v) ->
+                        if (k !in ADMIN_PROTECTED_FIELDS && v !is FieldValue) combined[k] = v
+                    }
                     val refreshed = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, combined))
                     _currentUserProfile.value = refreshed
                     safeStorage.setCachedProfile(refreshed)
                 }
-
-                safeStorage.setUserProfileVersion(uid, nowUtc)
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowUtc)))
 
                 // Add/update phone number in whitelisted_phones ONLY when user has created a password
                 val hasPasswordNow = !newPassword.isNullOrBlank() || hadPassword
@@ -2174,7 +2202,7 @@ class FirestoreRepository(private val context: Context) {
                     return@launch
                 }
                 val requestId = (10000000..99999999).random().toString()
-                val nowIso = ChunkMetaUtils.getUtcVersion()
+                val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
                 val newRequest = MovieRequestRecord(
                     id = requestId,
                     title = title.trim(),
@@ -2202,14 +2230,15 @@ class FirestoreRepository(private val context: Context) {
                 } ?: emptyList()
                 val updated = existing + requestMap
 
-                val batch = firestore.batch()
-                batch.update(firestore.collection("users").document(uid), mapOf("movieRequests" to updated, "android" to true))
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(uid to nowIso)),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-                batch.commit().await()
+                firestore.collection("users").document(uid)
+                    .update(
+                        mapOf(
+                            "movieRequests" to updated,
+                            "android" to true,
+                            "updatedAt" to nowIso
+                        )
+                    )
+                    .await()
 
                 val baseProfile = freshProfile ?: _currentUserProfile.value
                 if (baseProfile != null) {
@@ -2217,9 +2246,6 @@ class FirestoreRepository(private val context: Context) {
                     _currentUserProfile.value = updatedProfile
                     safeStorage.setCachedProfile(updatedProfile)
                 }
-
-                safeStorage.setUserProfileVersion(uid, nowIso)
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(uid to nowIso)))
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
@@ -2678,7 +2704,7 @@ class FirestoreRepository(private val context: Context) {
                 }
 
                 val targetUid = record.uid ?: firebaseUser.uid
-                val isoNow = ChunkMetaUtils.getUtcVersion()
+                val isoNow = ChunkMetaUtils.getIsoUtcTimestamp()
 
                 val (existingSnap, existingConfirmedFromServer) = fetchUserDocPreferServer(targetUid)
                 val docExists = existingSnap != null && existingSnap.exists()
@@ -2730,18 +2756,11 @@ class FirestoreRepository(private val context: Context) {
                     }
                 }
 
-                val batch = firestore.batch()
-                batch.set(firestore.collection("users").document(targetUid), userUpdates, com.google.firebase.firestore.SetOptions.merge())
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(targetUid to isoNow)),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-                batch.commit().await()
+                firestore.collection("users").document(targetUid)
+                    .set(userUpdates, com.google.firebase.firestore.SetOptions.merge())
+                    .await()
 
                 linkPhoneToUid(stdPhone, targetUid)
-                safeStorage.setUserProfileVersion(targetUid, isoNow)
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(targetUid to isoNow)))
                 try {
                     fetchUserProfileDirect(targetUid)
                 } catch (_: Exception) {}
@@ -2862,26 +2881,17 @@ class FirestoreRepository(private val context: Context) {
                     )
                     if (!backendOk) throw pwdErr
                 }
-                val nowUtc = ChunkMetaUtils.getUtcVersion()
-                val batch = firestore.batch()
-                batch.update(
-                    firestore.collection("users").document(user.uid),
-                    mapOf(
-                        "hasPassword" to true,
-                        "requirePasswordReset" to false,
-                        "android" to true,
-                        "updatedAt" to nowUtc
+                val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+                firestore.collection("users").document(user.uid)
+                    .update(
+                        mapOf(
+                            "hasPassword" to true,
+                            "requirePasswordReset" to false,
+                            "android" to true,
+                            "updatedAt" to nowUtc
+                        )
                     )
-                )
-                batch.set(
-                    firestore.collection("chunk_meta").document("versions"),
-                    mapOf("users" to mapOf(user.uid to nowUtc)),
-                    com.google.firebase.firestore.SetOptions.merge()
-                )
-                batch.commit().await()
-
-                safeStorage.setUserProfileVersion(user.uid, nowUtc)
-                ChunkMetaUtils.updateChunkMetaLocalCache(context, mapOf("users" to mapOf(user.uid to nowUtc)))
+                    .await()
 
                 _currentUserProfile.value?.let { current ->
                     val updated = current.copy(hasPassword = true, requirePasswordReset = false, android = true)
@@ -2921,6 +2931,7 @@ class FirestoreRepository(private val context: Context) {
             "trialActivated",
             "conshare",
             "previousStatus",
+            "exN",
             "expiryNoticeSent",
             "expiryNoticeSentDate",
             "lastExpiryNoticeFor",
@@ -2935,24 +2946,202 @@ class FirestoreRepository(private val context: Context) {
             "welcomeEmailSent"
         )
 
+        fun formatBankTrx(senderBank: String?, trxId: String?, existingBnkid: String? = null): String? {
+            val cleanBank = senderBank.orEmpty().trim()
+            val cleanTrx = trxId.orEmpty().trim()
+            if (cleanBank.isNotEmpty() && cleanTrx.isNotEmpty()) return "$cleanBank: $cleanTrx"
+            if (cleanBank.isNotEmpty()) return cleanBank
+            if (cleanTrx.isNotEmpty()) return ": $cleanTrx"
+            return existingBnkid.orEmpty().trim().ifBlank { null }
+        }
+
+        fun parseBankTrx(bnkid: String?): Pair<String, String> {
+            val raw = bnkid.orEmpty().trim()
+            if (raw.isEmpty()) return "" to ""
+            val idx = raw.indexOf(':')
+            if (idx < 0) return raw to ""
+            return raw.substring(0, idx).trim() to raw.substring(idx + 1).trim()
+        }
+
+        fun encodeOrderDetails(order: OrderRecord): Any {
+            if (order.type.equals("content", ignoreCase = true) || order.items.isNotEmpty()) {
+                return order.items.mapNotNull { item ->
+                    val cid = item.contentId.trim()
+                    if (cid.isBlank()) return@mapNotNull null
+                    val sid = item.seasonId?.trim()?.takeIf { it.isNotBlank() }
+                        ?: item.seasonNumber?.let { "s_$it" }
+                    if (!sid.isNullOrBlank()) "$cid:$sid" else cid
+                }
+            }
+            return com.moviznow.app.data.model.toCompactPlanCode(order.planRole, order.months)
+        }
+
+        fun prefsToCompactNp(prefs: Map<String, Any>?): Map<String, Any> {
+            if (prefs == null) return emptyMap()
+            val out = mutableMapOf<String, Any>()
+            val fcmSrc = (prefs["fcm"] as? Map<*, *>) ?: (prefs["f"] as? Map<*, *>)
+            if (fcmSrc != null) {
+                val enabled = (fcmSrc["enabled"] as? Boolean) ?: (fcmSrc["e"] as? Boolean) ?: true
+                val nc = (fcmSrc["newContent"] as? Boolean) ?: (fcmSrc["nc"] as? Boolean) ?: true
+                val ma = (fcmSrc["membershipAlerts"] as? Boolean)
+                    ?: (fcmSrc["membershipExpiry"] as? Boolean)
+                    ?: (fcmSrc["ma"] as? Boolean)
+                    ?: true
+                val o = (fcmSrc["orders"] as? Boolean) ?: (fcmSrc["o"] as? Boolean) ?: true
+                out["f"] = mapOf("e" to enabled, "nc" to nc, "ma" to ma, "o" to o)
+            }
+            val emSrc = (prefs["email"] as? Map<*, *>) ?: (prefs["em"] as? Map<*, *>)
+            if (emSrc != null) {
+                val enabled = (emSrc["enabled"] as? Boolean) ?: (emSrc["e"] as? Boolean) ?: true
+                val la = (emSrc["loginAlerts"] as? Boolean) ?: (emSrc["la"] as? Boolean) ?: true
+                val nc = (emSrc["newContent"] as? Boolean) ?: (emSrc["nc"] as? Boolean) ?: true
+                val ma = (emSrc["membershipAlerts"] as? Boolean)
+                    ?: (emSrc["membershipExpiry"] as? Boolean)
+                    ?: (emSrc["ma"] as? Boolean)
+                    ?: true
+                val o = (emSrc["orders"] as? Boolean) ?: (emSrc["o"] as? Boolean) ?: true
+                out["em"] = mapOf("e" to enabled, "la" to la, "nc" to nc, "ma" to ma, "o" to o)
+            }
+            val acSrc = (prefs["androidChannels"] as? Map<*, *>) ?: (prefs["ac"] as? Map<*, *>)
+            if (acSrc != null) {
+                out["ac"] = mapOf(
+                    "all" to ((acSrc["all"] as? Boolean) ?: true),
+                    "c" to ((acSrc["content"] as? Boolean) ?: (acSrc["c"] as? Boolean) ?: true),
+                    "m" to ((acSrc["membership"] as? Boolean) ?: (acSrc["m"] as? Boolean) ?: true),
+                    "o" to ((acSrc["orders"] as? Boolean) ?: (acSrc["o"] as? Boolean) ?: true),
+                    "g" to ((acSrc["general"] as? Boolean) ?: (acSrc["g"] as? Boolean) ?: true)
+                )
+            }
+            return out
+        }
+
+        private fun resolveNormalizedNotifPrefs(data: Map<String, Any>): Triple<Map<String, Any>?, String, Boolean> {
+            val compactNp = data["np"] as? Map<*, *>
+            val legacyNp = data["notificationPreferences"] as? Map<*, *>
+            val legacyNotifStr = (data["notification"] as? String)?.trim()?.lowercase()
+            val legacyIsFcmDisabled = data["isFcmDisabled"] as? Boolean
+            val legacyEmailDisabled = data["emailNotificationsDisabled"] as? Boolean
+                ?: data["isEmailUnsubscribed"] as? Boolean
+                ?: data["unsubscribed"] as? Boolean
+                ?: ((data["emailNotificationsEnabled"] as? Boolean)?.let { !it })
+
+            val fcmSrc = (compactNp?.get("f") as? Map<*, *>) ?: (legacyNp?.get("fcm") as? Map<*, *>)
+            val emSrc = (compactNp?.get("em") as? Map<*, *>) ?: (legacyNp?.get("email") as? Map<*, *>)
+            val acSrc = (compactNp?.get("ac") as? Map<*, *>) ?: (legacyNp?.get("androidChannels") as? Map<*, *>)
+
+            val fcmEnabled = (fcmSrc?.get("e") as? Boolean)
+                ?: (fcmSrc?.get("enabled") as? Boolean)
+                ?: when {
+                    legacyIsFcmDisabled == true || legacyNotifStr == "no" -> false
+                    else -> true
+                }
+            val emailEnabled = (emSrc?.get("e") as? Boolean)
+                ?: (emSrc?.get("enabled") as? Boolean)
+                ?: !(legacyEmailDisabled ?: false)
+
+            val resolvedMap = mutableMapOf<String, Any>(
+                "fcm" to mapOf(
+                    "enabled" to fcmEnabled,
+                    "newContent" to ((fcmSrc?.get("nc") as? Boolean) ?: (fcmSrc?.get("newContent") as? Boolean) ?: true),
+                    "membershipAlerts" to ((fcmSrc?.get("ma") as? Boolean) ?: (fcmSrc?.get("membershipAlerts") as? Boolean) ?: (fcmSrc?.get("membershipExpiry") as? Boolean) ?: true),
+                    "membershipExpiry" to ((fcmSrc?.get("ma") as? Boolean) ?: (fcmSrc?.get("membershipExpiry") as? Boolean) ?: (fcmSrc?.get("membershipAlerts") as? Boolean) ?: true),
+                    "orders" to ((fcmSrc?.get("o") as? Boolean) ?: (fcmSrc?.get("orders") as? Boolean) ?: true)
+                ),
+                "email" to mapOf(
+                    "enabled" to emailEnabled,
+                    "loginAlerts" to ((emSrc?.get("la") as? Boolean) ?: (emSrc?.get("loginAlerts") as? Boolean) ?: true),
+                    "newContent" to ((emSrc?.get("nc") as? Boolean) ?: (emSrc?.get("newContent") as? Boolean) ?: true),
+                    "membershipAlerts" to ((emSrc?.get("ma") as? Boolean) ?: (emSrc?.get("membershipAlerts") as? Boolean) ?: (emSrc?.get("membershipExpiry") as? Boolean) ?: true),
+                    "orders" to ((emSrc?.get("o") as? Boolean) ?: (emSrc?.get("orders") as? Boolean) ?: true)
+                )
+            )
+            if (acSrc != null) {
+                resolvedMap["androidChannels"] = mapOf(
+                    "all" to ((acSrc["all"] as? Boolean) ?: true),
+                    "content" to ((acSrc["c"] as? Boolean) ?: (acSrc["content"] as? Boolean) ?: true),
+                    "membership" to ((acSrc["m"] as? Boolean) ?: (acSrc["membership"] as? Boolean) ?: true),
+                    "orders" to ((acSrc["o"] as? Boolean) ?: (acSrc["orders"] as? Boolean) ?: true),
+                    "general" to ((acSrc["g"] as? Boolean) ?: (acSrc["general"] as? Boolean) ?: true)
+                )
+            }
+            val notifStr = if (fcmEnabled) "yes" else "no"
+            return Triple(resolvedMap, notifStr, !fcmEnabled)
+        }
+
         fun parseUserProfileFromData(uid: String, data: Map<String, Any>): UserProfile {
             val ordersRaw = (data["orders"] as? List<*>) ?: emptyList<Any>()
             val ordersList = ordersRaw.mapNotNull { item ->
                 val map = item as? Map<*, *> ?: return@mapNotNull null
-                val itemsList = (map["items"] as? List<*>)?.mapNotNull { itm ->
-                    val iMap = itm as? Map<*, *> ?: return@mapNotNull null
-                    OrderItemRecord(
-                        contentId = ((iMap["id"] as? String) ?: (iMap["contentId"] as? String)).orEmpty(),
-                        title = (iMap["title"] as? String).orEmpty(),
-                        type = (iMap["type"] as? String) ?: "movie",
-                        seasonNumber = (iMap["seasonNumber"] as? Number)?.toInt(),
-                        seasonId = iMap["seasonId"] as? String,
-                        price = (iMap["price"] as? Number)?.toInt() ?: 50
-                    )
-                } ?: emptyList()
 
-                val orderStatus = (map["status"] as? String) ?: "pending"
+                val orderStatus = ((map["st"] as? String) ?: (map["status"] as? String) ?: "pending")
+                    .trim().lowercase().ifBlank { "pending" }
+
+                val rawOd = map["od"]
+                val decodedItems: List<OrderItemRecord>
+                val ordType: String
+                val planRole: String
+                val months: Int
+                val planName: String
+
+                if (rawOd is List<*>) {
+                    ordType = "content"
+                    planRole = "vip"
+                    months = 0
+                    planName = "Content Purchase"
+                    decodedItems = rawOd.mapNotNull { rawEntry ->
+                        val str = rawEntry?.toString()?.trim().orEmpty()
+                        if (str.isBlank()) return@mapNotNull null
+                        val colonIdx = str.indexOf(':')
+                        val cid = if (colonIdx > 0) str.substring(0, colonIdx).trim() else str
+                        val sid = if (colonIdx > 0) str.substring(colonIdx + 1).trim().takeIf { it.isNotBlank() } else null
+                        val sNum = sid?.let { Regex("""^s_(\d+)$""", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+                        OrderItemRecord(
+                            contentId = cid,
+                            title = "",
+                            type = if (sid != null) "season" else "movie",
+                            seasonNumber = sNum,
+                            seasonId = sid,
+                            price = 50
+                        )
+                    }
+                } else if (rawOd is String && rawOd.isNotBlank()) {
+                    val dec = com.moviznow.app.data.model.decodeCompactPlanCode(rawOd)
+                    ordType = "membership"
+                    planRole = dec.planRole
+                    months = dec.months
+                    planName = dec.planName
+                    decodedItems = emptyList()
+                } else {
+                    decodedItems = (map["items"] as? List<*>)?.mapNotNull { itm ->
+                        val iMap = itm as? Map<*, *> ?: return@mapNotNull null
+                        OrderItemRecord(
+                            contentId = ((iMap["id"] as? String) ?: (iMap["contentId"] as? String)).orEmpty(),
+                            title = (iMap["title"] as? String).orEmpty(),
+                            type = (iMap["type"] as? String) ?: "movie",
+                            seasonNumber = (iMap["seasonNumber"] as? Number)?.toInt(),
+                            seasonId = iMap["seasonId"] as? String,
+                            price = (iMap["price"] as? Number)?.toInt() ?: 50
+                        )
+                    } ?: emptyList()
+                    ordType = if ((map["type"] as? String)?.equals("content", ignoreCase = true) == true || decodedItems.isNotEmpty()) {
+                        "content"
+                    } else {
+                        "membership"
+                    }
+                    planRole = ((map["role"] as? String) ?: (map["planRole"] as? String)) ?: "vip"
+                    months = ((map["m"] as? Number) ?: (map["months"] as? Number))?.toInt() ?: 1
+                    planName = ((map["plan"] as? String) ?: (map["planName"] as? String)).orEmpty()
+                }
+
+                val bnkPair = parseBankTrx(map["bnkid"] as? String)
+                val senderBank = ((map["bank"] as? String) ?: (map["senderBank"] as? String))?.trim().orEmpty().ifBlank { bnkPair.first }
+                val trxId = ((map["trx"] as? String) ?: (map["trxId"] as? String))?.trim().orEmpty().ifBlank { bnkPair.second }
                 val screenshotRaw = (map["ps"] as? String) ?: (map["paymentScreenshotUrl"] as? String)
+                val hasScrnsht = orderStatus == "pending" && (
+                    (map["scrnsht"] as? String)?.equals("yes", ignoreCase = true) == true ||
+                        map["scrnsht"] == true ||
+                        !screenshotRaw.isNullOrBlank()
+                    )
 
                 OrderRecord(
                     id = (map["id"] as? String).orEmpty(),
@@ -2961,22 +3150,23 @@ class FirestoreRepository(private val context: Context) {
                     userEmail = (map["userEmail"] as? String).orEmpty(),
                     userRole = (map["userRole"] as? String) ?: "user",
                     phone = (map["phone"] as? String).orEmpty(),
-                    type = (map["type"] as? String) ?: "membership",
-                    planRole = ((map["role"] as? String) ?: (map["planRole"] as? String)) ?: "vip",
-                    amount = ((map["amt"] as? Number) ?: (map["amount"] as? Number))?.toInt() ?: 0,
-                    months = ((map["m"] as? Number) ?: (map["months"] as? Number))?.toInt() ?: 1,
-                    planName = ((map["plan"] as? String) ?: (map["planName"] as? String)).orEmpty(),
+                    type = ordType,
+                    planRole = planRole,
+                    amount = ((map["amnt"] as? Number) ?: (map["amt"] as? Number) ?: (map["amount"] as? Number))?.toInt() ?: 0,
+                    months = months,
+                    planName = planName,
                     status = orderStatus,
-                    trxId = ((map["trx"] as? String) ?: (map["trxId"] as? String)).orEmpty(),
+                    trxId = trxId,
                     accountTitle = ((map["acc"] as? String) ?: (map["accountTitle"] as? String)).orEmpty(),
                     accountNumberLast4 = ((map["acc4"] as? String) ?: (map["accountNumberLast4"] as? String)).orEmpty(),
                     paymentDateTime = ((map["dt"] as? String) ?: (map["paymentDateTime"] as? String)).orEmpty(),
                     paymentScreenshotUrl = if (orderStatus == "pending") screenshotRaw else null,
-                    senderBank = ((map["bank"] as? String) ?: (map["senderBank"] as? String)).orEmpty(),
+                    senderBank = senderBank,
                     paymentMethodId = map["paymentMethodId"] as? String,
                     paymentMethodName = (map["paymentMethodName"] as? String).orEmpty(),
-                    items = itemsList,
-                    createdAt = ((map["cat"] as? String) ?: (map["createdAt"] as? String)).orEmpty()
+                    scrnsht = if (hasScrnsht) "yes" else "no",
+                    items = decodedItems,
+                    createdAt = ((map["cr"] as? String) ?: (map["cat"] as? String) ?: (map["createdAt"] as? String)).orEmpty()
                 )
             }
 
@@ -3012,11 +3202,7 @@ class FirestoreRepository(private val context: Context) {
                 }
             } ?: emptyList()
 
-            val notifPrefs = (data["notificationPreferences"] as? Map<*, *>)?.let { m ->
-                val res = mutableMapOf<String, Any>()
-                m.forEach { (k, v) -> if (k != null && v != null) res[k.toString()] = v }
-                res
-            }
+            val (notifPrefs, resolvedNotifStr, resolvedFcmDisabled) = resolveNormalizedNotifPrefs(data)
 
             fun parseExpiryDateValue(raw: Any?): String? {
                 return when (raw) {
@@ -3077,9 +3263,9 @@ class FirestoreRepository(private val context: Context) {
                 requirePasswordReset = (data["requirePasswordReset"] as? Boolean) ?: false,
                 isGoogleUser = (data["isGoogleUser"] as? Boolean) ?: false,
                 provider = (data["provider"] as? String).orEmpty(),
-                notification = (data["notification"] as? String) ?: "yes",
-                isFcmDisabled = (data["isFcmDisabled"] as? Boolean) ?: false,
-                fcmToken = data["fcmToken"] as? String,
+                notification = resolvedNotifStr,
+                isFcmDisabled = resolvedFcmDisabled,
+                fcmToken = null,
                 lastNotificationCheck = data["lastNotificationCheck"] as? String,
                 notificationPreferences = notifPrefs,
                 role = (data["role"] as? String)?.trim()?.lowercase(java.util.Locale.ROOT)?.ifBlank { "user" } ?: "user",
@@ -3184,88 +3370,134 @@ class FirestoreRepository(private val context: Context) {
             return Pair("", null)
         }
 
+        suspend fun uploadOrderScreenshotToBackend(
+            orderId: String,
+            userId: String,
+            imageDataUri: String
+        ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+            try {
+                val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
+                if (idToken.isNullOrBlank()) {
+                    return@withContext false to "Sign in required to upload screenshot."
+                }
+                val url = java.net.URL("https://moviznow.com/api/orders/upload-screenshot")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $idToken")
+                }
+                val payload = org.json.JSONObject().apply {
+                    put("orderId", orderId)
+                    put("userId", userId)
+                    put("imageBase64", imageDataUri)
+                }
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val respStr = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+                if (code in 200..299) {
+                    true to null
+                } else {
+                    val err = runCatching { org.json.JSONObject(respStr).optString("error") }.getOrNull()
+                    false to (err?.takeIf { it.isNotBlank() } ?: "Screenshot upload failed ($code)")
+                }
+            } catch (e: Exception) {
+                false to (e.localizedMessage ?: "Screenshot upload failed")
+            }
+        }
+
+        suspend fun deleteOrderScreenshotFromBackend(orderId: String): Boolean = withContext(Dispatchers.IO) {
+            try {
+                val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token ?: return@withContext false
+                val url = java.net.URL("https://moviznow.com/api/orders/screenshot/${java.net.URLEncoder.encode(orderId, "UTF-8")}")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "DELETE"
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                    setRequestProperty("Authorization", "Bearer $idToken")
+                }
+                val code = conn.responseCode
+                conn.disconnect()
+                code in 200..299
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun toMinimalOrderMap(order: OrderRecord): Map<String, Any> {
-            val status = order.status.ifBlank { "pending" }
+            val st = order.status.trim().lowercase().ifBlank { "pending" }
             val out = mutableMapOf<String, Any>(
                 "id" to order.id,
-                "amt" to order.amount,
-                "type" to order.type.ifBlank { "membership" },
-                "status" to status,
-                "cat" to order.createdAt.ifBlank { ChunkMetaUtils.getUtcVersion() }
+                "st" to st,
+                "cr" to order.createdAt.ifBlank { ChunkMetaUtils.getIsoUtcTimestamp() },
+                "od" to encodeOrderDetails(order),
+                "amnt" to order.amount,
+                "scrnsht" to if (st == "pending" && (order.scrnsht == "yes" || !order.paymentScreenshotUrl.isNullOrBlank())) "yes" else "no"
             )
-            if (order.type == "membership" || order.months > 1) out["m"] = order.months
-            if (order.planName.isNotBlank()) out["plan"] = order.planName
-            if (order.planRole.isNotBlank()) out["role"] = order.planRole
-            if (order.trxId.isNotBlank()) out["trx"] = order.trxId.trim()
-            if (order.paymentDateTime.isNotBlank()) out["dt"] = order.paymentDateTime.trim()
-            if (order.accountTitle.isNotBlank()) out["acc"] = order.accountTitle.trim()
-            if (order.accountNumberLast4.isNotBlank()) out["acc4"] = order.accountNumberLast4.trim()
-            if (order.senderBank.isNotBlank()) out["bank"] = order.senderBank.trim()
-            // Keep compressed screenshot ONLY while status is pending
-            if (status == "pending" && !order.paymentScreenshotUrl.isNullOrBlank()) {
-                out["ps"] = order.paymentScreenshotUrl
-            }
-            if (order.items.isNotEmpty()) {
-                out["items"] = order.items.map { item ->
-                    val iMap = mutableMapOf<String, Any>(
-                        "id" to item.contentId,
-                        "title" to item.title,
-                        "type" to item.type,
-                        "price" to item.price
-                    )
-                    if (item.seasonNumber != null) iMap["seasonNumber"] = item.seasonNumber
-                    if (!item.seasonId.isNullOrBlank()) iMap["seasonId"] = item.seasonId
-                    iMap
-                }
+            formatBankTrx(order.senderBank, order.trxId, null)?.let { bnkid ->
+                out["bnkid"] = bnkid
             }
             return out
         }
 
         fun toMinimalOrderMapFromRaw(raw: Map<*, *>): Map<String, Any> {
-            val status = (raw["status"] as? String)?.ifBlank { "pending" } ?: "pending"
-            val type = (raw["type"] as? String)?.ifBlank { "membership" } ?: "membership"
+            val st = ((raw["st"] as? String) ?: (raw["status"] as? String))
+                ?.trim()?.lowercase()?.ifBlank { "pending" } ?: "pending"
+
+            val rawOd = raw["od"]
+            val odValue: Any = when {
+                rawOd is String && rawOd.isNotBlank() -> rawOd.trim()
+                rawOd is List<*> -> rawOd.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotBlank) }
+                else -> {
+                    val rawItems = raw["items"] as? List<*>
+                    val type = (raw["type"] as? String)?.ifBlank { "membership" } ?: "membership"
+                    if (type == "content" || !rawItems.isNullOrEmpty()) {
+                        rawItems.orEmpty().mapNotNull { itm ->
+                            if (itm is String) return@mapNotNull itm.trim().ifBlank { null }
+                            val iMap = itm as? Map<*, *> ?: return@mapNotNull null
+                            val cid = ((iMap["id"] as? String) ?: (iMap["contentId"] as? String)).orEmpty().trim()
+                            if (cid.isBlank()) return@mapNotNull null
+                            val sid = (iMap["seasonId"] as? String)?.trim()?.takeIf { it.isNotBlank() }
+                                ?: (iMap["seasonNumber"] as? Number)?.toInt()?.let { "s_$it" }
+                            if (!sid.isNullOrBlank()) "$cid:$sid" else cid
+                        }
+                    } else {
+                        val roleStr = ((raw["role"] as? String) ?: (raw["planRole"] as? String) ?: (raw["plan"] as? String) ?: (raw["planName"] as? String)).orEmpty()
+                        val mVal = ((raw["m"] as? Number) ?: (raw["months"] as? Number))?.toInt() ?: 1
+                        com.moviznow.app.data.model.toCompactPlanCode(roleStr, if (roleStr.contains("lifetime", ignoreCase = true)) 0 else mVal)
+                    }
+                }
+            }
+
+            val amnt = ((raw["amnt"] as? Number) ?: (raw["amt"] as? Number) ?: (raw["amount"] as? Number))?.toInt() ?: 0
+            val cr = ((raw["cr"] as? String) ?: (raw["cat"] as? String) ?: (raw["createdAt"] as? String))
+                ?.takeIf { it.isNotBlank() } ?: ChunkMetaUtils.getIsoUtcTimestamp()
+            val hasScrnsht = st == "pending" && (
+                (raw["scrnsht"] as? String)?.equals("yes", ignoreCase = true) == true ||
+                    raw["scrnsht"] == true ||
+                    !((raw["ps"] as? String) ?: (raw["paymentScreenshotUrl"] as? String)).isNullOrBlank()
+                )
+
             val out = mutableMapOf<String, Any>(
                 "id" to (raw["id"]?.toString().orEmpty()),
-                "amt" to (((raw["amt"] as? Number) ?: (raw["amount"] as? Number))?.toInt() ?: 0),
-                "type" to type,
-                "status" to status,
-                "cat" to ((raw["cat"] as? String) ?: (raw["createdAt"] as? String)).orEmpty()
+                "st" to st,
+                "cr" to cr,
+                "od" to odValue,
+                "amnt" to amnt,
+                "scrnsht" to if (hasScrnsht) "yes" else "no"
             )
-            val mVal = ((raw["m"] as? Number) ?: (raw["months"] as? Number))?.toInt()
-            if (mVal != null && (type == "membership" || mVal != 1)) out["m"] = mVal
-            val plan = ((raw["plan"] as? String) ?: (raw["planName"] as? String)).orEmpty().trim()
-            if (plan.isNotBlank()) out["plan"] = plan
-            val role = ((raw["role"] as? String) ?: (raw["planRole"] as? String)).orEmpty().trim()
-            if (role.isNotBlank()) out["role"] = role
-            val trx = ((raw["trx"] as? String) ?: (raw["trxId"] as? String)).orEmpty().trim()
-            if (trx.isNotBlank()) out["trx"] = trx
-            val dt = ((raw["dt"] as? String) ?: (raw["paymentDateTime"] as? String)).orEmpty().trim()
-            if (dt.isNotBlank()) out["dt"] = dt
-            val acc = ((raw["acc"] as? String) ?: (raw["accountTitle"] as? String)).orEmpty().trim()
-            if (acc.isNotBlank()) out["acc"] = acc
-            val acc4 = ((raw["acc4"] as? String) ?: (raw["accountNumberLast4"] as? String)).orEmpty().trim()
-            if (acc4.isNotBlank()) out["acc4"] = acc4
-            val bank = ((raw["bank"] as? String) ?: (raw["senderBank"] as? String)).orEmpty().trim()
-            if (bank.isNotBlank()) out["bank"] = bank
-            // Keep screenshot ONLY while status is pending
-            val ps = ((raw["ps"] as? String) ?: (raw["paymentScreenshotUrl"] as? String)).orEmpty().trim()
-            if (status == "pending" && ps.isNotBlank()) {
-                out["ps"] = ps
-            }
-            val rawItems = raw["items"] as? List<*>
-            if (!rawItems.isNullOrEmpty()) {
-                out["items"] = rawItems.mapNotNull { itm ->
-                    val iMap = itm as? Map<*, *> ?: return@mapNotNull null
-                    val clean = mutableMapOf<String, Any>(
-                        "id" to ((iMap["id"] as? String) ?: (iMap["contentId"] as? String)).orEmpty(),
-                        "title" to (iMap["title"] as? String).orEmpty(),
-                        "type" to ((iMap["type"] as? String) ?: "movie"),
-                        "price" to ((iMap["price"] as? Number)?.toInt() ?: 50)
-                    )
-                    (iMap["seasonNumber"] as? Number)?.toInt()?.let { clean["seasonNumber"] = it }
-                    (iMap["seasonId"] as? String)?.takeIf { it.isNotBlank() }?.let { clean["seasonId"] = it }
-                    clean
-                }
+            formatBankTrx(
+                (raw["bank"] as? String) ?: (raw["senderBank"] as? String),
+                (raw["trx"] as? String) ?: (raw["trxId"] as? String),
+                raw["bnkid"] as? String
+            )?.let { bnkid ->
+                out["bnkid"] = bnkid
             }
             return out
         }
@@ -3280,6 +3512,7 @@ class FirestoreRepository(private val context: Context) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
                 }
+                val encodedOd = encodeOrderDetails(order)
                 val payload = org.json.JSONObject().apply {
                     put("orderId", order.id)
                     put("userId", order.userId)
@@ -3287,15 +3520,17 @@ class FirestoreRepository(private val context: Context) {
                     put("userEmail", order.userEmail)
                     put("phone", order.phone)
                     put("type", order.type)
+                    when (encodedOd) {
+                        is List<*> -> put("od", org.json.JSONArray(encodedOd))
+                        else -> put("od", encodedOd.toString())
+                    }
                     put("amount", order.amount)
                     put("months", order.months)
                     put("planName", order.planName)
                     put("senderBank", order.senderBank)
                     put("trxId", order.trxId)
-                    put("accountTitle", order.accountTitle)
-                    put("accountNumberLast4", order.accountNumberLast4)
-                    put("paymentDateTime", order.paymentDateTime)
-                    put("hasScreenshot", !order.paymentScreenshotUrl.isNullOrBlank())
+                    formatBankTrx(order.senderBank, order.trxId, null)?.let { put("bnkid", it) }
+                    put("hasScreenshot", order.scrnsht == "yes" || !order.paymentScreenshotUrl.isNullOrBlank())
                     val itemsArr = org.json.JSONArray()
                     order.items.forEach { itm ->
                         itemsArr.put(org.json.JSONObject().apply {

@@ -57,14 +57,17 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
     companion object {
         private const val TAG = "MovizFCMService"
         const val CHANNEL_ID = "moviznow_notifications_channel"
-        private const val CHANNEL_NAME = "MovizNow Updates"
+        const val CHANNEL_CONTENT = "moviznow_channel_content"
+        const val CHANNEL_MEMBERSHIP = "moviznow_channel_membership"
+        const val CHANNEL_ORDERS = "moviznow_channel_orders"
+        private const val CHANNEL_NAME = "General Alerts & Updates"
         private const val SUBSCRIBE_API_URL = "https://moviznow.com/api/notifications/subscribe"
         private const val COLLECTION_FCM_TOKENS = "fcm_tokens"
         private const val DOCUMENT_REGISTRY = "registry"
-        private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v2"
-        private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v2"
+        private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v3"
+        private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v3"
         private const val KEY_DEVICE_ID = "fcm_android_device_id"
-        private const val KEY_LAST_SENT_TOKEN = "fcm_last_sent_token_v2"
+        private const val KEY_LAST_SENT_TOKEN = "fcm_last_sent_token_v3"
         private const val RECENT_SYNC_DEDUP_MS = 5_000L
         private const val CACHE_SYNC_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         private const val MAX_TOKENS_PER_REGISTRY = 1500
@@ -102,7 +105,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         private fun resolveRegistryEmail(rawEmail: String?, isGuest: Boolean): String {
-            if (isGuest) return "n"
+            if (isGuest) return "g"
             val clean = rawEmail?.trim()?.lowercase().orEmpty()
             if (clean.isBlank() || !clean.contains("@") || clean.endsWith("@moviznow.com")) {
                 return "n"
@@ -141,16 +144,102 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val notificationManager =
                     context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Movie & series releases, collections, trending alerts, and plan updates"
-                    enableVibration(true)
+                val channels = listOf(
+                    NotificationChannel(
+                        CHANNEL_CONTENT,
+                        "New Movies & Series",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "New HD movies, web series, seasons, and assigned content"
+                        enableVibration(true)
+                    },
+                    NotificationChannel(
+                        CHANNEL_MEMBERSHIP,
+                        "Membership & Expiry",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Plan activations, renewals, and expiration reminders"
+                        enableVibration(true)
+                    },
+                    NotificationChannel(
+                        CHANNEL_ORDERS,
+                        "Orders & Purchases",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Order status updates, approvals, and purchase alerts"
+                        enableVibration(true)
+                    },
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        CHANNEL_NAME,
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Announcements, account alerts, and general updates"
+                        enableVibration(true)
+                    }
+                )
+                channels.forEach { ch ->
+                    notificationManager.createNotificationChannel(ch)
                 }
-                notificationManager.createNotificationChannel(channel)
             }
+        }
+
+        fun resolveChannelKeyForId(channelId: String): String {
+            return when (channelId) {
+                CHANNEL_CONTENT -> "content"
+                CHANNEL_MEMBERSHIP -> "membership"
+                CHANNEL_ORDERS -> "orders"
+                else -> "general"
+            }
+        }
+
+        fun resolveTargetChannelId(
+            msgType: String,
+            dataMap: Map<String, String>,
+            destination: DeepLinkDestination
+        ): String {
+            val t = msgType.trim().lowercase()
+            if (t in setOf(
+                    "new_order", "order_approved", "order_declined", "order_updated",
+                    "order_status", "order_created", "payment_approved", "payment_declined"
+                ) || (!dataMap["orderId"].isNullOrBlank() && t != "assigned_content_updated")
+            ) {
+                return CHANNEL_ORDERS
+            }
+            if (t in setOf(
+                    "membership_expiry", "membership", "membership_update",
+                    "subscription_updated", "vip_activated", "trial_activated",
+                    "renewal", "plan_updated"
+                )
+            ) {
+                return CHANNEL_MEMBERSHIP
+            }
+            if (t in setOf(
+                    "movie", "series", "collection", "content", "new_content",
+                    "assigned_content_updated", "assigned_content", "content_assigned"
+                ) ||
+                destination is DeepLinkDestination.Content ||
+                !dataMap["contentId"].isNullOrBlank() ||
+                !dataMap["assignedContentIds"].isNullOrBlank()
+            ) {
+                return CHANNEL_CONTENT
+            }
+            return CHANNEL_ID
+        }
+
+        fun isAndroidChannelEnabled(context: Context, channelId: String): Boolean {
+            val safeStorage = SafeStorage.getInstance(context.applicationContext)
+            if (!safeStorage.isAndroidChannelEnabled("all", true)) return false
+            val key = resolveChannelKeyForId(channelId)
+            if (!safeStorage.isAndroidChannelEnabled(key, true)) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val sysCh = nm.getNotificationChannel(channelId)
+                if (sysCh != null && sysCh.importance == NotificationManager.IMPORTANCE_NONE) {
+                    return false
+                }
+            }
+            return true
         }
 
         /**
@@ -200,14 +289,16 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 val signature = "$token|$resolvedMapKey|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
-                // Short-circuit redundant startup/resume syncs when signature hasn't changed within 7-day TTL
-                if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
-                    return@launch
-                }
+                // Short-circuit redundant startup/resume syncs when signature is already verified under v3 within 7-day TTL
+                val persistedSig = safeStorage.getItem(KEY_SYNCED_SIG)
+                val persistedAt = safeStorage.getItem(KEY_SYNCED_AT)?.toLongOrNull() ?: 0L
+                val isVerifiedInV3 = persistedSig == signature && (nowMs - persistedAt) < CACHE_SYNC_TTL_MS
+
                 if (!forceFirestoreSync) {
-                    val persistedSig = safeStorage.getItem(KEY_SYNCED_SIG)
-                    val persistedAt = safeStorage.getItem(KEY_SYNCED_AT)?.toLongOrNull() ?: 0L
-                    if (persistedSig == signature && (nowMs - persistedAt) < CACHE_SYNC_TTL_MS) {
+                    if (lastSyncedSignature == signature && (nowMs - lastSyncedAtMs) < RECENT_SYNC_DEDUP_MS) {
+                        return@launch
+                    }
+                    if (isVerifiedInV3) {
                         lastSyncedSignature = signature
                         lastSyncedAtMs = persistedAt
                         return@launch
@@ -228,15 +319,17 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     Log.w(TAG, "Topic subscription warning: ${e.message}")
                 }
 
-                // Prefer backend API first (single server write to fcm_tokens/registry + users/{uid});
-                // only fall back to direct client Firestore writes if backend is unreachable/fails.
+                // Prefer backend API first (single server write to fcm_tokens/registry);
+                // only treat as complete if backend explicitly confirms registrySaved == true,
+                // otherwise verify & save directly in Firestore `fcm_tokens/registry*`.
                 val backendSynced = dispatchTokenToBackend(
                     token = token,
                     userId = userId,
                     email = userEmail,
                     isGuest = isGuest,
                     deviceId = deviceId,
-                    previousToken = previousToken
+                    previousToken = previousToken,
+                    forceVerify = forceFirestoreSync || !isVerifiedInV3
                 )
                 if (backendSynced) {
                     lastSyncedSignature = signature
@@ -253,7 +346,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                         isGuest = isGuest,
                         deviceId = deviceId,
                         previousToken = previousToken,
-                        force = forceFirestoreSync
+                        force = forceFirestoreSync || !isVerifiedInV3
                     )
                 }
             }
@@ -332,6 +425,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 val todayDate = getTodayPktDate()
                 val datedAndroidToken = "$todayDate, $token"
                 val nowUtc = ChunkMetaUtils.getUtcVersion()
+                val nowIsoUtc = ChunkMetaUtils.getIsoUtcTimestamp()
                 val signature = "$token|$mapKey|$resolvedEmail"
                 val nowMs = System.currentTimeMillis()
 
@@ -396,6 +490,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
                     var targetRef = primaryRef
                     var hadMapKeyInTarget = false
+                    var targetAlreadyUpToDate = false
+                    var anyDocMutated = false
                     var rescuedW: String? = null
                     var rescuedAd: String? = null
                     val updatedCounts = mutableMapOf<String, Int>()
@@ -413,6 +509,21 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                             val curEntry = existingTokens[mapKey] as? Map<*, *>
                             curEntry?.get("w")?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { rescuedW = it }
                             curEntry?.get("ad")?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { rescuedAd = it }
+
+                            val curEmail = curEntry?.get("e")?.toString()?.trim()?.lowercase().orEmpty()
+                            val curAParsed = parseDatedSlotToken(curEntry?.get("a"))
+                            val hasLegacyMeta = curEntry != null && (
+                                curEntry.containsKey("u") ||
+                                curEntry.containsKey("d") ||
+                                curEntry.containsKey("did") ||
+                                curEntry.containsKey("p") ||
+                                curEntry.containsKey("deviceInfo") ||
+                                curEntry.containsKey("platform")
+                            )
+                            targetAlreadyUpToDate = !hasLegacyMeta &&
+                                curEmail == resolvedEmail &&
+                                curAParsed?.second == token &&
+                                curAParsed.first.isNotBlank()
                         }
 
                         for ((k, v) in existingTokens) {
@@ -456,6 +567,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                         updatedCounts[regDoc.reference.id] = remainingCount
 
                         if (deletes.isNotEmpty() && regDoc.reference.id != targetRef.id) {
+                            anyDocMutated = true
                             regDoc.reference.set(
                                 mapOf(
                                     "tokens" to deletes,
@@ -465,59 +577,64 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                                 SetOptions.merge()
                             ).await()
                         } else if (deletes.isNotEmpty()) {
+                            anyDocMutated = true
                             cleanupPayloads.add(regDoc.reference to deletes)
                         }
                     }
 
-                    if (!hadMapKeyInTarget) {
-                        val roomDoc = regDocs.firstOrNull { (updatedCounts[it.id] ?: 0) < OVERFLOW_THRESHOLD }
-                        if (roomDoc != null) {
-                            targetRef = roomDoc.reference
-                        } else if (regDocs.isNotEmpty()) {
-                            val nextIdx = regDocs.size + 1
-                            if (nextIdx <= 10) {
-                                val prevDoc = regDocs.last()
-                                prevDoc.reference.set(mapOf("hasOverflowChunks" to true), SetOptions.merge()).await()
-                                targetRef = fcmCollection.document("registry_$nextIdx")
-                            } else {
-                                targetRef = regDocs.last().reference
+                    if (hadMapKeyInTarget && targetAlreadyUpToDate && !anyDocMutated && cleanupPayloads.isEmpty()) {
+                        registryWriteSucceeded = true
+                    } else {
+                        if (!hadMapKeyInTarget) {
+                            val roomDoc = regDocs.firstOrNull { (updatedCounts[it.id] ?: 0) < OVERFLOW_THRESHOLD }
+                            if (roomDoc != null) {
+                                targetRef = roomDoc.reference
+                            } else if (regDocs.isNotEmpty()) {
+                                val nextIdx = regDocs.size + 1
+                                if (nextIdx <= 10) {
+                                    val prevDoc = regDocs.last()
+                                    prevDoc.reference.set(mapOf("hasOverflowChunks" to true), SetOptions.merge()).await()
+                                    targetRef = fcmCollection.document("registry_$nextIdx")
+                                } else {
+                                    targetRef = regDocs.last().reference
+                                }
                             }
                         }
-                    }
 
-                    val targetEntry = baseEntryMap.toMutableMap()
-                    if (!rescuedW.isNullOrBlank()) targetEntry["w"] = rescuedW!!
-                    if (!rescuedAd.isNullOrBlank()) targetEntry["ad"] = rescuedAd!!
+                        val targetEntry = baseEntryMap.toMutableMap()
+                        if (!rescuedW.isNullOrBlank()) targetEntry["w"] = rescuedW!!
+                        if (!rescuedAd.isNullOrBlank()) targetEntry["ad"] = rescuedAd!!
 
-                    val tokensPatch = mutableMapOf<String, Any>(mapKey to targetEntry)
-                    for ((ref, deletes) in cleanupPayloads) {
-                        if (ref.id == targetRef.id) {
-                            tokensPatch.putAll(deletes)
-                        } else {
-                            val c = updatedCounts[ref.id] ?: 0
-                            ref.set(
-                                mapOf("tokens" to deletes, "count" to c, "updatedAt" to nowUtc),
-                                SetOptions.merge()
-                            ).await()
+                        val tokensPatch = mutableMapOf<String, Any>(mapKey to targetEntry)
+                        for ((ref, deletes) in cleanupPayloads) {
+                            if (ref.id == targetRef.id) {
+                                tokensPatch.putAll(deletes)
+                            } else {
+                                val c = updatedCounts[ref.id] ?: 0
+                                ref.set(
+                                    mapOf("tokens" to deletes, "count" to c, "updatedAt" to nowUtc),
+                                    SetOptions.merge()
+                                ).await()
+                            }
                         }
-                    }
 
-                    val targetCountBefore = updatedCounts[targetRef.id] ?: 0
-                    val finalTargetCount = if (hadMapKeyInTarget) {
-                        maxOf(targetCountBefore, 1)
-                    } else {
-                        targetCountBefore + 1
-                    }
+                        val targetCountBefore = updatedCounts[targetRef.id] ?: 0
+                        val finalTargetCount = if (hadMapKeyInTarget) {
+                            maxOf(targetCountBefore, 1)
+                        } else {
+                            targetCountBefore + 1
+                        }
 
-                    targetRef.set(
-                        mapOf(
-                            "tokens" to tokensPatch,
-                            "count" to finalTargetCount,
-                            "updatedAt" to nowUtc
-                        ),
-                        SetOptions.merge()
-                    ).await()
-                    registryWriteSucceeded = true
+                        targetRef.set(
+                            mapOf(
+                                "tokens" to tokensPatch,
+                                "count" to finalTargetCount,
+                                "updatedAt" to nowUtc
+                            ),
+                            SetOptions.merge()
+                        ).await()
+                        registryWriteSucceeded = true
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (txError: Exception) {
@@ -549,27 +666,28 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
 
-                // Keep users/{uid} unified when FirebaseAuth UID matches profile UID
+                // Keep users/{uid} platform flag without storing FCM tokens in user data
                 val authUser = try {
                     FirebaseAuth.getInstance().currentUser
                 } catch (_: Exception) {
                     null
                 }
-                if (!isGuest && authUser != null && authUser.uid == resolvedUid) {
+                if (!isGuest && authUser != null && authUser.uid == resolvedUid &&
+                    safeStorage.getItem("android_flag_synced_${authUser.uid}") != "true"
+                ) {
                     val userPath = "users/${authUser.uid}"
                     try {
                         firestore.collection("users")
                             .document(authUser.uid)
                             .set(
                                 mapOf(
-                                    "fcmToken" to token,
-                                    "androidFcmToken" to token,
                                     "android" to true,
-                                    "updatedAt" to nowUtc
+                                    "updatedAt" to nowIsoUtc
                                 ),
                                 SetOptions.merge()
                             )
                             .await()
+                        safeStorage.setItem("android_flag_synced_${authUser.uid}", "true")
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -632,7 +750,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             email: String?,
             isGuest: Boolean,
             deviceId: String,
-            previousToken: String? = null
+            previousToken: String? = null,
+            forceVerify: Boolean = false
         ): Boolean {
             return try {
                 val payload = JSONObject().apply {
@@ -642,6 +761,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     put("isGuest", isGuest)
                     put("deviceId", deviceId)
                     put("platform", "android_user")
+                    put("forceVerify", forceVerify)
                     if (!previousToken.isNullOrBlank() && previousToken != token) {
                         put("previousToken", previousToken)
                     }
@@ -661,9 +781,11 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     .build()
 
                 httpClient.newCall(request).execute().use { response ->
-                    val ok = response.isSuccessful
-                    Log.d(TAG, "Backend token sync HTTP ${response.code}: ${response.body?.string()}")
-                    ok
+                    val bodyStr = response.body?.string().orEmpty()
+                    Log.d(TAG, "Backend token sync HTTP ${response.code}: $bodyStr")
+                    if (!response.isSuccessful) return false
+                    val bodyJson = runCatching { JSONObject(bodyStr) }.getOrNull()
+                    bodyJson?.optBoolean("registrySaved", false) == true
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error syncing FCM token with backend: ${e.message}")
@@ -878,7 +1000,13 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         val orderId = dataMap["orderId"].orEmpty().trim()
         val userId = dataMap["userId"].orEmpty().trim()
-        val isOrderAlert = dataMap["type"] == "new_order"
+        val msgType = dataMap["type"].orEmpty().trim().lowercase()
+        val isOrderAlert = msgType == "new_order"
+        val targetChannelId = resolveTargetChannelId(msgType, dataMap, destination)
+        if (!isAndroidChannelEnabled(this, targetChannelId)) {
+            Log.d(TAG, "Android channel $targetChannelId disabled by user; skipping notification display")
+            return
+        }
 
         fun buildAdminOrderActionPendingIntent(action: String, requestCode: Int): PendingIntent {
             val appUrl = when (action) {
@@ -930,13 +1058,76 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             )
         }
 
-        val pendingIntent = if (isOrderAlert && orderId.isNotBlank()) {
-            buildAdminOrderActionPendingIntent("review", notificationId * 10)
-        } else {
-            val intent = Intent(this, MainActivity::class.java).apply {
+        fun buildOrderQuickActionBroadcastIntent(action: String, requestCode: Int): PendingIntent {
+            val actionToken = if (action == "approve") {
+                dataMap["approveToken"].orEmpty()
+            } else {
+                dataMap["declineToken"].orEmpty()
+            }
+            val intent = Intent(this, UserNotificationActionReceiver::class.java).apply {
+                this.action = UserNotificationActionReceiver.ACTION_ORDER_QUICK_ACTION
+                putExtra(UserNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(UserNotificationActionReceiver.EXTRA_ORDER_ID, orderId)
+                if (userId.isNotBlank()) putExtra(UserNotificationActionReceiver.EXTRA_USER_ID, userId)
+                putExtra(UserNotificationActionReceiver.EXTRA_ORDER_ACTION, action)
+                if (actionToken.isNotBlank()) putExtra(UserNotificationActionReceiver.EXTRA_ORDER_TOKEN, actionToken)
+                putExtra(UserNotificationActionReceiver.EXTRA_ORDER_TITLE, title)
+                dataMap["adminAppReviewUrl"]?.let {
+                    putExtra(UserNotificationActionReceiver.EXTRA_ADMIN_APP_REVIEW_URL, it)
+                }
+                dataMap["reviewUrl"]?.let {
+                    putExtra(UserNotificationActionReceiver.EXTRA_WEB_REVIEW_URL, it)
+                }
+            }
+            return PendingIntent.getBroadcast(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        fun buildDismissBroadcastIntent(requestCode: Int): PendingIntent {
+            val intent = Intent(this, UserNotificationActionReceiver::class.java).apply {
+                this.action = UserNotificationActionReceiver.ACTION_DISMISS_NOTIFICATION
+                putExtra(UserNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            return PendingIntent.getBroadcast(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        fun buildWatchLaterBroadcastIntent(
+            contentId: String,
+            assignedContentIds: String,
+            requestCode: Int
+        ): PendingIntent {
+            val intent = Intent(this, UserNotificationActionReceiver::class.java).apply {
+                this.action = UserNotificationActionReceiver.ACTION_WATCH_LATER
+                putExtra(UserNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                if (contentId.isNotBlank()) putExtra(UserNotificationActionReceiver.EXTRA_CONTENT_ID, contentId)
+                if (assignedContentIds.isNotBlank()) {
+                    putExtra(UserNotificationActionReceiver.EXTRA_ASSIGNED_CONTENT_IDS, assignedContentIds)
+                }
+                putExtra(UserNotificationActionReceiver.EXTRA_CONTENT_TITLE, title)
+            }
+            return PendingIntent.getBroadcast(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        fun buildMainActivityIntent(overrideUri: android.net.Uri? = null): Intent {
+            return Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                if (canonicalUri != null) {
-                    data = canonicalUri
+                val uriToUse = overrideUri ?: canonicalUri
+                if (uriToUse != null) {
+                    data = uriToUse
                 }
                 // Copy all FCM data keys so MainActivity can inspect extras directly as a backup
                 dataMap.forEach { (key, value) ->
@@ -948,16 +1139,21 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     putExtra("content_id", destination.id)
                 }
             }
+        }
+
+        val pendingIntent = if (isOrderAlert && orderId.isNotBlank()) {
+            buildAdminOrderActionPendingIntent("review", notificationId * 10)
+        } else {
             PendingIntent.getActivity(
                 this,
                 notificationId,
-                intent,
+                buildMainActivityIntent(),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
 
         val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, targetChannelId)
             .setSmallIcon(R.drawable.ic_notification_logo)
             .setColor(ContextCompat.getColor(this, R.color.brand_emerald))
             .setContentTitle(title)
@@ -970,9 +1166,71 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         if (isOrderAlert && orderId.isNotBlank()) {
             builder
-                .addAction(0, "Approve", buildAdminOrderActionPendingIntent("approve", notificationId * 10 + 1))
-                .addAction(0, "Decline", buildAdminOrderActionPendingIntent("decline", notificationId * 10 + 2))
+                .addAction(0, "Approve", buildOrderQuickActionBroadcastIntent("approve", notificationId * 10 + 1))
+                .addAction(0, "Decline", buildOrderQuickActionBroadcastIntent("decline", notificationId * 10 + 2))
                 .addAction(0, "Review", buildAdminOrderActionPendingIntent("review", notificationId * 10 + 3))
+        } else {
+            val contentIdFromPayload = dataMap["contentId"]?.trim().orEmpty().ifBlank {
+                if (destination is DeepLinkDestination.Content) destination.id else ""
+            }
+            val assignedIdsRaw = dataMap["assignedContentIds"]?.trim().orEmpty()
+            val customLabel = dataMap["buttonLabel"]?.trim()?.takeIf { it.isNotBlank() }
+
+            val isContentNotification = msgType in setOf(
+                "movie", "series", "collection", "content", "new_content",
+                "assigned_content_updated", "assigned_content", "content_assigned"
+            ) || contentIdFromPayload.isNotBlank() || assignedIdsRaw.isNotBlank()
+
+            val isMembershipExpiry = msgType == "membership_expiry" || msgType == "membership"
+            val isOrderStatusOrUpdate = msgType in setOf("order_approved", "order_declined", "membership_update")
+
+            val dismissPi = buildDismissBroadcastIntent(notificationId * 10 + 7)
+
+            when {
+                isContentNotification -> {
+                    val primaryLabel = customLabel ?: "Watch Now"
+                    builder.addAction(0, primaryLabel, pendingIntent)
+                    if (contentIdFromPayload.isNotBlank() || assignedIdsRaw.isNotBlank()) {
+                        val watchLaterPi = buildWatchLaterBroadcastIntent(
+                            contentId = contentIdFromPayload,
+                            assignedContentIds = assignedIdsRaw,
+                            requestCode = notificationId * 10 + 6
+                        )
+                        builder.addAction(0, "+ Watch Later", watchLaterPi)
+                    }
+                    builder.addAction(0, "Dismiss", dismissPi)
+                }
+
+                isMembershipExpiry -> {
+                    val renewPi = if (canonicalUri != null) {
+                        pendingIntent
+                    } else {
+                        PendingIntent.getActivity(
+                            this,
+                            notificationId * 10 + 8,
+                            buildMainActivityIntent(android.net.Uri.parse("moviznow://membership")),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                    }
+                    builder
+                        .addAction(0, customLabel ?: "Renew Plan", renewPi)
+                        .addAction(0, "Dismiss", dismissPi)
+                }
+
+                isOrderStatusOrUpdate -> {
+                    val primaryLabel = customLabel ?: if (msgType == "order_declined") "View Plans" else "Start Watching"
+                    builder
+                        .addAction(0, primaryLabel, pendingIntent)
+                        .addAction(0, "Dismiss", dismissPi)
+                }
+
+                else -> {
+                    val openLabel = customLabel ?: "Open"
+                    builder
+                        .addAction(0, openLabel, pendingIntent)
+                        .addAction(0, "Dismiss", dismissPi)
+                }
+            }
         }
 
         if (posterBitmap != null) {

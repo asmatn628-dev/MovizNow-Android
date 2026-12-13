@@ -49,6 +49,14 @@ fun PreviousOrders(
     if (orders.isEmpty()) return
 
     val context = LocalContext.current
+    val catalogTitleMap = remember {
+        (context.applicationContext as? com.moviznow.app.MovizNowApp)
+            ?.catalogRepository
+            ?.contentItems
+            ?.value
+            ?.associate { it.id to it.title }
+            ?: emptyMap()
+    }
     var expandedOrderId by remember { mutableStateOf<String?>(null) }
     var orderToCancel by remember { mutableStateOf<String?>(null) }
 
@@ -130,9 +138,11 @@ fun PreviousOrders(
                                         onClick = {
                                             val phone = (settings.supportNumber.ifBlank { "03416286423" }).replace("+", "").replace("-", "")
                                             val itemsDesc = if (order.type == "content") {
-                                                order.items.joinToString(", ") { it.title }
+                                                order.items.joinToString(", ") { itm ->
+                                                    itm.title.ifBlank { catalogTitleMap[itm.contentId] ?: itm.contentId }
+                                                }
                                             } else {
-                                                "${order.planName} (${order.months} Month(s))"
+                                                "${order.planName}${if (order.months > 0) " (${order.months} Month(s))" else ""}"
                                             }
                                             val msg = "Assalam O Alaikum! Admin,\n\nName: ${userProfile?.displayName ?: "User"}\nEmail: ${userProfile?.email ?: "N/A"}\nOrder ID: #${order.id}\nItems/Plan: $itemsDesc\nTotal Amount: Rs ${order.amount}\n\nPlease verify and approve my order."
                                             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -294,7 +304,7 @@ fun PreviousOrders(
 
                             if (order.type == "membership") {
                                 Text(
-                                    text = "Plan: ${order.planName} (${order.months} Month(s))",
+                                    text = "Plan: ${order.planName}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -309,8 +319,14 @@ fun PreviousOrders(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 order.items.forEach { item ->
+                                    val resolvedTitle = item.title.ifBlank { catalogTitleMap[item.contentId] ?: item.contentId }
+                                    val seasonSuffix = when {
+                                        item.seasonNumber != null -> " (Season ${item.seasonNumber})"
+                                        !item.seasonId.isNullOrBlank() -> " (${item.seasonId.replace("_", " ").uppercase()})"
+                                        else -> ""
+                                    }
                                     Text(
-                                        text = "• ${item.title} ${if (item.seasonNumber != null) "(Season ${item.seasonNumber})" else ""}",
+                                        text = "• $resolvedTitle$seasonSuffix",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(start = 8.dp)
@@ -318,12 +334,28 @@ fun PreviousOrders(
                                 }
                             }
 
+                            if (order.senderBank.isNotBlank()) {
+                                Text(
+                                    text = "Bank: ${order.senderBank}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
                             if (order.trxId.isNotBlank()) {
                                 Text(
-                                    text = "Trx ID: ${order.trxId} (${order.senderBank.ifBlank { "Direct" }})",
+                                    text = "Trx ID: ${order.trxId}",
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (order.scrnsht == "yes" || !order.paymentScreenshotUrl.isNullOrBlank()) {
+                                Text(
+                                    text = "Screenshot: Attached",
+                                    fontSize = 11.sp,
+                                    color = Emerald500
                                 )
                             }
 

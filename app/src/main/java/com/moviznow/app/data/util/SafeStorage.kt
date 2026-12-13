@@ -64,6 +64,9 @@ class SafeStorage private constructor(context: Context) {
 
     fun setCachedProfile(profile: UserProfile) {
         try {
+            (profile.notificationPreferences?.get("androidChannels") as? Map<*, *>)?.let { acMap ->
+                syncAndroidChannelPrefsFromMap(acMap)
+            }
             val json = userProfileToJson(profile)
             setItem("profile_cache", json.toString())
             setItem("profile_cache_timestamp", System.currentTimeMillis().toString())
@@ -133,6 +136,30 @@ class SafeStorage private constructor(context: Context) {
 
     fun setCachedSettingsVersion(v: String) {
         setItem("cached_settings_version", v)
+    }
+
+    // ==========================================
+    // ANDROID NOTIFICATION CHANNELS (ALL ENABLED BY DEFAULT)
+    // Kept separate from Web `notificationPreferences.fcm`
+    // ==========================================
+
+    fun isAndroidChannelEnabled(key: String, defaultValue: Boolean = true): Boolean {
+        val raw = getItem("android_notif_channel_$key") ?: return defaultValue
+        return raw != "false"
+    }
+
+    fun setAndroidChannelEnabled(key: String, enabled: Boolean) {
+        setItem("android_notif_channel_$key", if (enabled) "true" else "false")
+    }
+
+    fun syncAndroidChannelPrefsFromMap(androidChannels: Map<*, *>?) {
+        if (androidChannels == null) return
+        listOf("all", "content", "membership", "orders", "general").forEach { key ->
+            val v = androidChannels[key]
+            if (v is Boolean) {
+                setAndroidChannelEnabled(key, v)
+            }
+        }
     }
 
     // ==========================================
@@ -660,8 +687,13 @@ class SafeStorage private constructor(context: Context) {
             if (ord.accountNumberLast4.isNotBlank()) o.put("acc4", ord.accountNumberLast4)
             if (ord.paymentDateTime.isNotBlank()) o.put("dt", ord.paymentDateTime)
             if (ord.senderBank.isNotBlank()) o.put("bank", ord.senderBank)
-            if (ord.status == "pending" && !ord.paymentScreenshotUrl.isNullOrBlank()) {
-                o.put("ps", ord.paymentScreenshotUrl)
+            if (ord.status == "pending") {
+                if (ord.scrnsht == "yes" || !ord.paymentScreenshotUrl.isNullOrBlank()) {
+                    o.put("scrnsht", "yes")
+                }
+                if (!ord.paymentScreenshotUrl.isNullOrBlank()) {
+                    o.put("ps", ord.paymentScreenshotUrl)
+                }
             }
 
             if (ord.items.isNotEmpty()) {
@@ -715,13 +747,27 @@ class SafeStorage private constructor(context: Context) {
             return list
         }
 
+        fun jsonObjToKotlinMap(source: JSONObject): Map<String, Any> {
+            val out = mutableMapOf<String, Any>()
+            val kIter = source.keys()
+            while (kIter.hasNext()) {
+                val key = kIter.next()
+                val value = source.get(key)
+                out[key] = when (value) {
+                    is JSONObject -> jsonObjToKotlinMap(value)
+                    JSONObject.NULL -> ""
+                    else -> value
+                }
+            }
+            return out
+        }
+
         val notifPrefsMap = mutableMapOf<String, Any>()
         val npObj = obj.optJSONObject("notificationPreferences")
         if (npObj != null) {
-            val keys = npObj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                notifPrefsMap[k] = npObj.get(k)
+            notifPrefsMap.putAll(jsonObjToKotlinMap(npObj))
+            (notifPrefsMap["androidChannels"] as? Map<*, *>)?.let { acMap ->
+                syncAndroidChannelPrefsFromMap(acMap)
             }
         }
 
@@ -790,12 +836,15 @@ class SafeStorage private constructor(context: Context) {
                     }
                 }
 
-                val ordStatus = o.optString("status", "pending")
+                val ordStatus = o.optString("st", "").ifBlank { o.optString("status", "pending") }
                 val rawPs = when {
                     o.has("ps") && !o.isNull("ps") -> o.optString("ps")
                     o.has("paymentScreenshotUrl") && !o.isNull("paymentScreenshotUrl") -> o.optString("paymentScreenshotUrl")
                     else -> null
                 }
+                val hasScrnsht = ordStatus == "pending" && (
+                    o.optString("scrnsht", "") == "yes" || !rawPs.isNullOrBlank()
+                )
 
                 ordList.add(
                     OrderRecord(
@@ -807,7 +856,7 @@ class SafeStorage private constructor(context: Context) {
                         phone = o.optString("phone", ""),
                         type = o.optString("type", "membership"),
                         planRole = o.optString("role", "").ifBlank { o.optString("planRole", "vip") },
-                        amount = if (o.has("amt")) o.optInt("amt", 0) else o.optInt("amount", 0),
+                        amount = if (o.has("amnt")) o.optInt("amnt", 0) else if (o.has("amt")) o.optInt("amt", 0) else o.optInt("amount", 0),
                         months = if (o.has("m")) o.optInt("m", 1) else o.optInt("months", 1),
                         planName = o.optString("plan", "").ifBlank { o.optString("planName", "") },
                         status = ordStatus,
@@ -819,8 +868,9 @@ class SafeStorage private constructor(context: Context) {
                         senderBank = o.optString("bank", "").ifBlank { o.optString("senderBank", "") },
                         paymentMethodId = if (o.has("paymentMethodId") && !o.isNull("paymentMethodId")) o.optString("paymentMethodId") else null,
                         paymentMethodName = o.optString("paymentMethodName", ""),
+                        scrnsht = if (hasScrnsht) "yes" else "no",
                         items = itmList,
-                        createdAt = o.optString("cat", "").ifBlank { o.optString("createdAt", "") }
+                        createdAt = o.optString("cr", "").ifBlank { o.optString("cat", "").ifBlank { o.optString("createdAt", "") } }
                     )
                 )
             }

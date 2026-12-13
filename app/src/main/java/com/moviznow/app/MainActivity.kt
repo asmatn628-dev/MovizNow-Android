@@ -2641,9 +2641,7 @@ class MainActivity : AppCompatActivity() {
                                 userProfile = userProfile,
                                 onEnableNotifications = {
                                     coroutineScope.launch {
-                                        firestoreRepo.updateUserProfileData(
-                                            mapOf("notification" to "yes", "isFcmDisabled" to false)
-                                        )
+                                        firestoreRepo.enableFcmNotificationsCompact()
                                         com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
                                             context = this@MainActivity,
                                             explicitUserId = activeAuthUid,

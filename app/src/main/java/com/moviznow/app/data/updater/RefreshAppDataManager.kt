@@ -263,6 +263,7 @@ object RefreshAppDataManager {
         val hasCachedNotifications = safeStorage.getCachedNotifications() != null
         val pendingFcmScopes = safeStorage.getPendingFcmDirtyScopes()
         val hasPendingFcm = pendingFcmScopes.isNotEmpty()
+        val hasV3FcmSync = !safeStorage.getItem("fcm_registry_synced_sig_v3").isNullOrBlank()
 
         // Skip automatic check if 10 hours have NOT passed since last successful sync and there is no pending work
         if (isAutoTrigger &&
@@ -272,6 +273,7 @@ object RefreshAppDataManager {
             hasSettingsSynced &&
             hasCachedNotifications &&
             isAndroidFlagSynced &&
+            hasV3FcmSync &&
             !safeStorage.needsUserSync() &&
             !hasPendingFcm
         ) {
@@ -379,40 +381,19 @@ object RefreshAppDataManager {
                 }
             }
 
-            // 3. USER PROFILE: Check user profile version in chunk_meta.users[uid]
-            val chunkUsersMeta = (versions["users"] as? Map<*, *>) ?: emptyMap<Any, Any>()
-            val serverUserVer = chunkUsersMeta[currentUserUid] ?: versions["users.$currentUserUid"]
-            val localUserVer = safeStorage.getUserProfileVersion(currentUserUid)
-            val serverUserTime = ChunkMetaUtils.parseVersionTime(serverUserVer)
-            val localUserTime = ChunkMetaUtils.parseVersionTime(localUserVer)
-
-            val isExplicitlyDeleted = serverUserVer == -1 || serverUserVer == "-1"
-            if (isExplicitlyDeleted) {
-                resetRetryState(context, currentUserUid)
-                if (isManualTrigger) {
-                    _syncStatus.value = SyncStatus.Error("Account has been deactivated.")
-                }
-                triggerAuthRequired("Your session has expired or needs verification. Please sign in again to continue syncing.")
-                return@withContext false
-            }
-
+            // 3. USER PROFILE: Sync directly on manual, scheduled/retry, 10h cadence, expiry, missing cache, or FCM profile ping
             val hasCachedProfile = safeStorage.getCachedProfile() != null
             val isUserMismatch = isManualTrigger ||
                 isScheduledOrRetryTrigger ||
                 is10HourPassed ||
                 isLocalProfileExpired ||
                 !hasCachedProfile ||
-                ("profile" in pendingFcmScopes) ||
-                serverUserVer == null ||
-                (serverUserTime > 0 && serverUserTime > localUserTime)
+                ("profile" in pendingFcmScopes)
 
             var profileOk = true
             if (isUserMismatch) {
                 val fetched = app?.firestoreRepository?.fetchUserProfileDirect(currentUserUid) ?: false
                 if (fetched) {
-                    if (serverUserVer != null) {
-                        safeStorage.setUserProfileVersion(currentUserUid, serverUserVer.toString())
-                    }
                     safeStorage.clearFcmDirtyScopes(setOf("profile"))
                 } else {
                     val profErr = app?.firestoreRepository?.lastProfileFetchException
@@ -446,6 +427,14 @@ object RefreshAppDataManager {
             } else {
                 app?.firestoreRepository?.syncCachedProfileFromStorage(currentUserUid)
             }
+
+            // Ensure current user's FCM token is verified/saved under UID-map v3 algorithm on sync
+            com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                context = context,
+                explicitUserId = currentUserUid,
+                explicitUserEmail = latestProfile?.email,
+                forceFirestoreSync = isManualTrigger || is10HourPassed || !hasV3FcmSync
+            )
 
             // =========================================================================
             // STEP 3: SYNC CATALOG IF NEW VERSION ON GITHUB
@@ -581,21 +570,9 @@ object RefreshAppDataManager {
             }
 
             if ("profile" in effectiveScopes && !currentUserUid.isNullOrBlank()) {
-                val chunkUsersMeta = (latestVersions["users"] as? Map<*, *>) ?: emptyMap<Any, Any>()
-                val serverUserVer = chunkUsersMeta[currentUserUid] ?: latestVersions["users.$currentUserUid"]
-                if (serverUserVer == -1 || serverUserVer == "-1") {
-                    hadAuthError = true
-                    resetRetryState(context, currentUserUid)
-                    triggerAuthRequired("Your session has expired or needs verification. Please sign in again to continue syncing.")
-                    return@withContext false
-                }
-
                 val prevProfile = app.firestoreRepository.currentUserProfile.value ?: safeStorage.getCachedProfile()
                 val ok = app.firestoreRepository.fetchUserProfileDirect(currentUserUid)
                 if (ok) {
-                    if (serverUserVer != null) {
-                        safeStorage.setUserProfileVersion(currentUserUid, serverUserVer.toString())
-                    }
                     val latestProfile = app.firestoreRepository.currentUserProfile.value ?: safeStorage.getCachedProfile()
 
                     // Push any pending offline user mutations & heartbeat cleanly

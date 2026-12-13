@@ -221,3 +221,35 @@ fun getUnifiedPlanById(id: String?): UnifiedMembershipPlan? {
 fun formatPkrPrice(amount: Int): String {
     return "Rs. %,d".format(amount)
 }
+
+data class DecodedPlanCode(
+    val type: String = "membership",
+    val planRole: String = "vip",
+    val months: Int = 1,
+    val planName: String = "VIP (1 Month)",
+    val isLifetime: Boolean = false
+)
+
+fun toCompactPlanCode(role: String, months: Int): String {
+    val prefix = if (role.trim().contains("basic", ignoreCase = true)) "basic" else "vip"
+    val suffix = if (months <= 0) "L" else months.coerceAtLeast(1).toString()
+    return "$prefix$suffix"
+}
+
+fun decodeCompactPlanCode(code: String?): DecodedPlanCode {
+    val clean = code.orEmpty().trim()
+    val match = Regex("^(vip|basic)(\\d+|L)$", RegexOption.IGNORE_CASE).find(clean)
+    val role = if (match?.groupValues?.getOrNull(1)?.equals("basic", ignoreCase = true) == true) "basic" else "vip"
+    val suffix = match?.groupValues?.getOrNull(2).orEmpty().ifBlank { "1" }
+    val isLifetime = suffix.equals("L", ignoreCase = true)
+    val months = if (isLifetime) 0 else suffix.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    val roleLabel = if (role == "basic") "Basic" else "VIP"
+    val planName = if (isLifetime) "$roleLabel Lifetime" else "$roleLabel ($months Month${if (months > 1) "s" else ""})"
+    return DecodedPlanCode(
+        type = "membership",
+        planRole = role,
+        months = months,
+        planName = planName,
+        isLifetime = isLifetime
+    )
+}

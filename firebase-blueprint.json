@@ -27,7 +27,10 @@
         "sessionsCount": { "type": "number" },
         "timeSpent": { "type": "number" },
         "conshare": { "type": "boolean", "description": "Whether the content share modal with extracted direct links is enabled for this user." },
-        "android": { "type": "boolean", "description": "Whether the user signed in and synced from the Android app." }
+        "android": { "type": "boolean", "description": "Whether the user signed in and synced from the Android app." },
+        "np": { "type": "object", "description": "Compact notification preferences { f, em, ac }." },
+        "exN": { "type": "object", "description": "Compact expiry notice tracker { d, for }." },
+        "orders": { "type": "array", "items": { "$ref": "#/entities/Order" } }
       },
       "required": ["uid", "email", "role", "status", "createdAt"]
     },
@@ -172,19 +175,18 @@
     },
     "Order": {
       "title": "Order",
-      "description": "A user order for membership or content.",
+      "description": "A compact user order stored inside users/{uid}.orders.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "type": { "type": "string", "enum": ["membership", "content"] },
-        "items": { "type": "array", "items": { "type": "object" } },
-        "totalAmount": { "type": "number" },
-        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "orderId": { "type": "string" }
+        "st": { "type": "string", "enum": ["pending", "approved", "declined", "cancelled"] },
+        "cr": { "type": "string", "format": "date-time" },
+        "od": { "description": "Plan code (e.g. vip1, basic3) or array of content IDs." },
+        "amnt": { "type": "number" },
+        "bnkid": { "type": "string", "description": "Compact '<senderBank>: <trxId>' string." },
+        "scrnsht": { "type": "string", "enum": ["yes", "no"] }
       },
-      "required": ["id", "userId", "type", "totalAmount", "status", "createdAt", "orderId"]
+      "required": ["id", "st", "cr", "od", "amnt", "scrnsht"]
     },
     "AppSettings": {
       "title": "AppSettings",
@@ -271,10 +273,6 @@
     "/settings/app_settings": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Stores global app settings."
-    },
-    "/orders/{orderId}": {
-      "schema": { "$ref": "#/entities/Order" },
-      "description": "Stores user orders."
     },
     "/movie_requests/{requestId}": {
       "schema": { "$ref": "#/entities/MovieRequest" },

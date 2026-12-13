@@ -260,6 +260,7 @@ data class OrderRecord(
     val senderBank: String = "",
     val paymentMethodId: String? = null,
     val paymentMethodName: String = "",
+    val scrnsht: String = "no",
     val items: List<OrderItemRecord> = emptyList(),
     val createdAt: String = ""
 )
