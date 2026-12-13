@@ -25,6 +25,15 @@ on:
         description: 'Optional versionName override (leave empty for auto 1.0.<10 + run number> in production, or unchanged in test mode)'
         required: false
         default: ''
+      auto_clean_previous_data:
+        description: 'Auto delete previous GitHub Actions caches, old artifacts, and old log storage data after build'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  contents: read
 
 jobs:
   build-release:
@@ -410,3 +419,240 @@ jobs:
           path: dist-keystore/*
           if-no-files-found: error
           retention-days: 90
+
+      - name: Clean Temporary Runner Build Output & Keystore Files
+        if: always()
+        run: |
+          rm -rf dist-aab dist-apk dist-keystore
+
+  cleanup-previous-data:
+    name: Auto Delete Previous Cache & Storage Data
+    needs: build-release
+    if: ${{ always() && inputs.auto_clean_previous_data != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete Previous GitHub Actions Caches, Artifacts & Log Storage
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          BUILD_RESULT: ${{ needs.build-release.result }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timedelta, timezone
+
+          token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          current_run_id = int(os.environ["GITHUB_RUN_ID"])
+          build_result = os.environ.get("BUILD_RESULT", "unknown")
+          base_url = f"https://api.github.com/repos/{repo}"
+
+          def api_request(method, path):
+              url = f"{base_url}{path}"
+              req = urllib.request.Request(url, method=method)
+              req.add_header("Authorization", f"Bearer {token}")
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      body = resp.read().decode("utf-8")
+                      return resp.status, (json.loads(body) if body else None)
+              except urllib.error.HTTPError as err:
+                  err_body = err.read().decode("utf-8", errors="ignore")
+                  return err.code, err_body
+
+          def parse_ts(ts_str):
+              if not ts_str:
+                  return datetime.min.replace(tzinfo=timezone.utc)
+              return datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+
+          def paginate(endpoint, items_key, max_pages=10):
+              results = []
+              sep = "&" if "?" in endpoint else "?"
+              for page in range(1, max_pages + 1):
+                  status, data = api_request("GET", f"{endpoint}{sep}per_page=100&page={page}")
+                  if status != 200 or not isinstance(data, dict):
+                      print(f"Warning: GET {endpoint} page {page} returned {status}: {data}")
+                      break
+                  batch = data.get(items_key, [])
+                  if not batch:
+                      break
+                  results.extend(batch)
+                  if len(batch) < 100:
+                      break
+              return results
+
+          def fmt_bytes(num_bytes):
+              if num_bytes >= 1024 * 1024 * 1024:
+                  return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
+              if num_bytes >= 1024 * 1024:
+                  return f"{num_bytes / (1024 * 1024):.2f} MB"
+              if num_bytes >= 1024:
+                  return f"{num_bytes / 1024:.2f} KB"
+              return f"{num_bytes} B"
+
+          # 1. Resolve current workflow run start time
+          run_status, run_data = api_request("GET", f"/actions/runs/{current_run_id}")
+          if run_status == 200 and isinstance(run_data, dict):
+              run_created_at = parse_ts(run_data.get("created_at"))
+              current_workflow_id = run_data.get("workflow_id")
+          else:
+              run_created_at = datetime.now(timezone.utc)
+              current_workflow_id = None
+
+          run_start_cutoff = run_created_at - timedelta(seconds=5)
+          print(f"Current run #{current_run_id} (build={build_result}, started={run_created_at.isoformat()})")
+
+          # =====================================================================
+          # 2. AUTO DELETE PREVIOUS GITHUB ACTIONS CACHES
+          # =====================================================================
+          caches = paginate("/actions/caches", "actions_caches")
+          kept_cache_ids = set()
+
+          # Always keep caches created during the current workflow run
+          created_this_run = [c for c in caches if parse_ts(c.get("created_at")) >= run_start_cutoff]
+          for c in created_this_run:
+              kept_cache_ids.add(c["id"])
+
+          def classify_cache(key):
+              low = (key or "").lower()
+              if "gradle" in low:
+                  return "gradle"
+              if "android-sdk" in low:
+                  return "android-sdk"
+              return "other"
+
+          # If a cache group had an exact cache hit (so no new cache was created in this run),
+          # preserve only the single most recently accessed cache that was actually used in this run.
+          for group in ("gradle", "android-sdk"):
+              has_new = any(classify_cache(c.get("key")) == group for c in created_this_run)
+              if not has_new:
+                  candidates = [
+                      c for c in caches
+                      if classify_cache(c.get("key")) == group
+                      and (
+                          parse_ts(c.get("last_accessed_at")) >= run_start_cutoff
+                          or build_result != "success"
+                      )
+                  ]
+                  if candidates:
+                      candidates.sort(
+                          key=lambda c: (parse_ts(c.get("last_accessed_at")), parse_ts(c.get("created_at"))),
+                          reverse=True,
+                      )
+                      kept_cache_ids.add(candidates[0]["id"])
+
+          deleted_caches = 0
+          freed_cache_bytes = 0
+          for c in caches:
+              cid = c["id"]
+              if cid in kept_cache_ids:
+                  continue
+              del_status, del_resp = api_request("DELETE", f"/actions/caches/{cid}")
+              if del_status in (200, 204):
+                  deleted_caches += 1
+                  freed_cache_bytes += int(c.get("size_in_bytes") or 0)
+                  print(f"Deleted previous cache: id={cid}, key={c.get('key')}, size={fmt_bytes(int(c.get('size_in_bytes') or 0))}")
+              else:
+                  print(f"Skipped/failed deleting cache id={cid}: status={del_status}, resp={del_resp}")
+
+          # =====================================================================
+          # 3. AUTO DELETE PREVIOUS GITHUB ACTIONS ARTIFACT STORAGE DATA
+          # =====================================================================
+          artifacts = paginate("/actions/artifacts", "artifacts")
+          kept_artifact_ids = set()
+          preserved_run_ids = {current_run_id}
+
+          current_artifacts = [
+              a for a in artifacts
+              if (a.get("workflow_run") or {}).get("id") == current_run_id
+          ]
+          for a in current_artifacts:
+              kept_artifact_ids.add(a["id"])
+
+          current_names = {a.get("name") for a in current_artifacts}
+          previous_artifacts = [
+              a for a in artifacts
+              if (a.get("workflow_run") or {}).get("id") != current_run_id
+          ]
+
+          # Preserve the single newest non-expired Play Keystore Backup if the current run
+          # skipped uploading one (e.g. fast test build or failed build).
+          if "MovizNow-Play-Keystore-Backup" not in current_names:
+              keystore_candidates = [
+                  a for a in previous_artifacts
+                  if a.get("name") == "MovizNow-Play-Keystore-Backup" and not a.get("expired", False)
+              ]
+              if keystore_candidates:
+                  keystore_candidates.sort(key=lambda a: parse_ts(a.get("created_at")), reverse=True)
+                  kept_artifact_ids.add(keystore_candidates[0]["id"])
+                  wf_id = (keystore_candidates[0].get("workflow_run") or {}).get("id")
+                  if wf_id:
+                      preserved_run_ids.add(wf_id)
+
+          # If the current build failed/cancelled, also preserve the newest release AAB/APK artifacts
+          if build_result != "success":
+              for rel_name in ("MovizNow-PlayStore-AAB", "MovizNow-Release-APK"):
+                  if rel_name not in current_names:
+                      rel_candidates = [
+                          a for a in previous_artifacts
+                          if a.get("name") == rel_name and not a.get("expired", False)
+                      ]
+                      if rel_candidates:
+                          rel_candidates.sort(key=lambda a: parse_ts(a.get("created_at")), reverse=True)
+                          kept_artifact_ids.add(rel_candidates[0]["id"])
+                          wf_id = (rel_candidates[0].get("workflow_run") or {}).get("id")
+                          if wf_id:
+                              preserved_run_ids.add(wf_id)
+
+          deleted_artifacts = 0
+          freed_artifact_bytes = 0
+          for a in previous_artifacts:
+              aid = a["id"]
+              if aid in kept_artifact_ids:
+                  continue
+              del_status, del_resp = api_request("DELETE", f"/actions/artifacts/{aid}")
+              if del_status in (200, 204):
+                  deleted_artifacts += 1
+                  freed_artifact_bytes += int(a.get("size_in_bytes") or 0)
+                  print(f"Deleted previous artifact: id={aid}, name={a.get('name')}, size={fmt_bytes(int(a.get('size_in_bytes') or 0))}")
+              else:
+                  print(f"Skipped/failed deleting artifact id={aid}: status={del_status}, resp={del_resp}")
+
+          # =====================================================================
+          # 4. AUTO DELETE PREVIOUS WORKFLOW RUN LOGS STORAGE
+          # =====================================================================
+          runs_endpoint = (
+              f"/actions/workflows/{current_workflow_id}/runs?status=completed"
+              if current_workflow_id
+              else "/actions/runs?status=completed"
+          )
+          completed_runs = paginate(runs_endpoint, "workflow_runs", max_pages=5)
+          deleted_logs = 0
+          for r in completed_runs:
+              rid = r.get("id")
+              if not rid or rid in preserved_run_ids:
+                  continue
+              del_status, _ = api_request("DELETE", f"/actions/runs/{rid}/logs")
+              if del_status in (200, 204):
+                  deleted_logs += 1
+
+          print("------------------------------------------------------------")
+          print(f"Cleanup complete: deleted {deleted_caches} cache(s) ({fmt_bytes(freed_cache_bytes)}), "
+                f"{deleted_artifacts} artifact(s) ({fmt_bytes(freed_artifact_bytes)}), "
+                f"and {deleted_logs} previous workflow log archive(s).")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("### Auto Cleanup Summary\n")
+                  f.write(f"- **Deleted Previous Caches:** {deleted_caches} ({fmt_bytes(freed_cache_bytes)})\n")
+                  f.write(f"- **Deleted Previous Artifacts:** {deleted_artifacts} ({fmt_bytes(freed_artifact_bytes)})\n")
+                  f.write(f"- **Deleted Previous Run Logs:** {deleted_logs}\n")
+          PY
+
