@@ -137,12 +137,21 @@ fun ExtractionErrorDialog(
         val combinedReports = remember(userProfile?.reported_links, pendingReportedLinks) {
             (userProfile?.reported_links.orEmpty() + pendingReportedLinks)
         }
+        val expectedClid = com.moviznow.app.data.util.ClickHistoryUtils.formatReportedLinkClid(
+            contentId = targetContentId,
+            linkName = effectiveInfo.linkName.ifBlank { "Link" },
+            seasonNumber = effectiveInfo.seasonNumber,
+            episodeNumber = effectiveInfo.episodeNumber
+        )
         val alreadyReported = reportedLocally || combinedReports.any { r ->
+            if (!r.status.equals("pending", ignoreCase = true)) return@any false
+            val matchesClid = r.clid.isNotBlank() && r.clid.trim().equals(expectedClid, ignoreCase = true)
             val sameContent = r.contentId.isBlank() || targetContentId.isBlank() || r.contentId.trim() == targetContentId
-            sameContent && r.status.equals("pending", ignoreCase = true) && (
+            val matchesLegacy = sameContent && (
                 (r.linkId.isNotBlank() && cleanId.isNotBlank() && cleanId != "unknown" && cleanId != "sample" && r.linkId.trim() == cleanId) ||
                     (cleanUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == cleanUrl)
                 )
+            matchesClid || matchesLegacy
         }
 
         val adminPhone = remember(supportNumber) {
@@ -434,22 +443,15 @@ fun ExtractionErrorDialog(
                                 title = effectiveInfo.formattedTitle.ifBlank { effectiveInfo.linkName.ifBlank { "Content" } },
                                 type = if (isSeriesContent) "series" else "movie"
                             )
-                            val seasonEpPrefix = buildString {
-                                if (effectiveInfo.seasonNumber != null) append("S${effectiveInfo.seasonNumber}")
-                                if (effectiveInfo.episodeNumber != null) append("E${effectiveInfo.episodeNumber}")
-                            }
-                            val reportLinkLabel = if (seasonEpPrefix.isNotBlank()) {
-                                "$seasonEpPrefix - ${effectiveInfo.linkName.ifBlank { effectiveInfo.formattedTitle }}"
-                            } else {
-                                effectiveInfo.formattedTitle.ifBlank { effectiveInfo.linkName.ifBlank { "Stream Link" } }
-                            }
                             scope.launch {
                                 isReporting = true
                                 val (ok, msg) = firestoreRepo?.reportBrokenLink(
                                     content = reportTargetContent,
                                     linkId = cleanId.ifBlank { cleanUrl.ifBlank { "unknown" } },
-                                    linkName = reportLinkLabel,
-                                    linkUrl = cleanUrl
+                                    linkName = effectiveInfo.linkName.ifBlank { "Stream Link" },
+                                    linkUrl = cleanUrl,
+                                    seasonNumber = effectiveInfo.seasonNumber,
+                                    episodeNumber = effectiveInfo.episodeNumber
                                 ) ?: (false to "Unable to submit report right now")
                                 isReporting = false
                                 if (ok) {

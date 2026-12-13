@@ -214,6 +214,7 @@ data class MovieRequestRecord(
 @Serializable
 data class ReportedLinkRecord(
     val id: String = "",
+    val clid: String = "",
     val userId: String = "",
     val userName: String = "",
     val contentId: String = "",
@@ -223,7 +224,9 @@ data class ReportedLinkRecord(
     val linkName: String? = null,
     val linkUrl: String? = null,
     val status: String = "pending",
-    val createdAt: String = ""
+    val platform: String = "a",
+    val createdAt: String = "",
+    val updatedAt: String = ""
 )
 
 @Immutable

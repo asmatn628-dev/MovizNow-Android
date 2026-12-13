@@ -680,20 +680,11 @@ class FirestoreRepository(private val context: Context) {
             }
         }
 
-        val mergedReported = linkedMapOf<String, Map<String, Any>>()
-        orderedDocs.forEach { (_, d) ->
-            (d["reported_links"] as? List<*>)?.forEach { item ->
-                val m = item as? Map<*, *> ?: return@forEach
-                val title = (m["contentTitle"] as? String).orEmpty().trim()
-                val url = (m["linkUrl"] as? String).orEmpty().trim()
-                val key = "$title|$url"
-                if (!mergedReported.containsKey(key)) {
-                    val cleanMap = mutableMapOf<String, Any>()
-                    m.forEach { (k, v) -> if (k != null && v != null) cleanMap[k.toString()] = v }
-                    mergedReported[key] = cleanMap
-                }
-            }
-        }
+        val mergedReportedList = ClickHistoryUtils.mergeReportedLinksWithServer(
+            serverRaw = orderedDocs.flatMap { (_, d) -> (d["reported_links"] as? List<*>) ?: emptyList() },
+            pendingRaw = emptyList(),
+            defaultPlatform = "a"
+        )
 
         val earliestCreatedAt = orderedDocs
             .mapNotNull { (_, d) -> (d["createdAt"] as? String)?.trim()?.takeIf { it.isNotBlank() } }
@@ -768,8 +759,8 @@ class FirestoreRepository(private val context: Context) {
         if (mergedRequests.isNotEmpty() || combined.containsKey("movieRequests")) {
             combined["movieRequests"] = mergedRequests.values.toList()
         }
-        if (mergedReported.isNotEmpty() || combined.containsKey("reported_links")) {
-            combined["reported_links"] = mergedReported.values.toList()
+        if (mergedReportedList.isNotEmpty() || combined.containsKey("reported_links")) {
+            combined["reported_links"] = mergedReportedList
         }
         if (mergedClickHistory.isNotEmpty() || combined.containsKey("clickHistory")) {
             combined["clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedClickHistory, defaultPlatform = "android")
@@ -1374,7 +1365,9 @@ class FirestoreRepository(private val context: Context) {
         content: ContentItem,
         linkId: String,
         linkName: String,
-        linkUrl: String
+        linkUrl: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
     ): Pair<Boolean, String> {
         val profile = _currentUserProfile.value
         if (profile == null || profile.isGuest || profile.uid.isBlank()) {
@@ -1384,17 +1377,31 @@ class FirestoreRepository(private val context: Context) {
         val cleanUrl = linkUrl.trim()
         val cleanContentId = content.id.trim()
         val cleanLinkId = linkId.trim().ifBlank { cleanUrl }
+        val cleanTag = ClickHistoryUtils.buildReportedLinkTag(
+            linkName = linkName.ifBlank { "Link" },
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber
+        )
+        val clid = ClickHistoryUtils.formatReportedLinkClid(
+            contentId = cleanContentId,
+            linkName = cleanTag
+        )
         val existingPending = safeStorage.getPendingReportedLinks().orEmpty()
         val mergedCurrent = (profile.reported_links + existingPending).distinctBy {
-            "${it.contentId.trim()}|${it.linkId.trim()}|${it.linkUrl.orEmpty().trim()}"
+            it.clid.trim().lowercase().ifBlank {
+                "${it.contentId.trim()}|${it.linkId.trim()}|${it.linkUrl.orEmpty().trim()}"
+            }
         }
 
         val alreadyReported = mergedCurrent.any { r ->
+            if (!r.status.equals("pending", ignoreCase = true)) return@any false
+            val matchesClid = r.clid.isNotBlank() && r.clid.trim().equals(clid, ignoreCase = true)
             val sameContent = r.contentId.isBlank() || cleanContentId.isBlank() || r.contentId.trim() == cleanContentId
-            sameContent && r.status.equals("pending", ignoreCase = true) && (
+            val matchesLegacy = sameContent && (
                 (r.linkId.isNotBlank() && cleanLinkId.isNotBlank() && cleanLinkId != "unknown" && cleanLinkId != "sample" && r.linkId.trim() == cleanLinkId) ||
                     (cleanUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == cleanUrl)
                 )
+            matchesClid || matchesLegacy
         }
         if (alreadyReported) {
             return true to "You have already reported this link. We are working on it!"
@@ -1405,21 +1412,23 @@ class FirestoreRepository(private val context: Context) {
             return false to "You can only have 10 pending reported links at a time."
         }
 
-        val nowIso = ChunkMetaUtils.getUtcVersion()
-        val reportId = (10000000..99999999).random().toString()
+        val nowIso = ClickHistoryUtils.nowIsoUtc()
         val isSeries = content.type.equals("series", ignoreCase = true) || content.seasons.isNotEmpty()
         val newReport = ReportedLinkRecord(
-            id = reportId,
+            id = clid,
+            clid = clid,
             userId = profile.uid,
             userName = profile.displayName.ifBlank { profile.email.ifBlank { profile.phone.ifBlank { "Android User" } } },
-            contentId = content.id,
+            contentId = cleanContentId,
             contentTitle = content.title,
             contentType = if (isSeries) "series" else "movie",
             linkId = cleanLinkId,
-            linkName = linkName.ifBlank { "Link" },
+            linkName = cleanTag,
             linkUrl = cleanUrl,
             status = "pending",
-            createdAt = nowIso
+            platform = "a",
+            createdAt = nowIso,
+            updatedAt = nowIso
         )
 
         val updatedReports = mergedCurrent + newReport
@@ -3185,21 +3194,7 @@ class FirestoreRepository(private val context: Context) {
             } ?: emptyList()
 
             val reportedLinks = (data["reported_links"] as? List<*>)?.mapNotNull { item ->
-                (item as? Map<*, *>)?.let { m ->
-                    ReportedLinkRecord(
-                        id = (m["id"] as? String).orEmpty(),
-                        userId = (m["userId"] as? String).orEmpty(),
-                        userName = (m["userName"] as? String).orEmpty(),
-                        contentId = (m["contentId"] as? String).orEmpty(),
-                        contentTitle = (m["contentTitle"] as? String).orEmpty(),
-                        contentType = (m["contentType"] as? String) ?: "movie",
-                        linkId = (m["linkId"] as? String).orEmpty(),
-                        linkName = m["linkName"] as? String,
-                        linkUrl = m["linkUrl"] as? String,
-                        status = (m["status"] as? String) ?: "pending",
-                        createdAt = (m["createdAt"] as? String).orEmpty()
-                    )
-                }
+                ClickHistoryUtils.parseReportedLinkEntry(item, fallbackPlatform = "a")
             } ?: emptyList()
 
             val (notifPrefs, resolvedNotifStr, resolvedFcmDisabled) = resolveNormalizedNotifPrefs(data)
@@ -3564,7 +3559,7 @@ class FirestoreRepository(private val context: Context) {
 
     fun recordContentClick(contentId: String, contentTitle: String) {
         val cleanId = contentId.trim().ifBlank { "unknown" }
-        val cleanTitle = contentTitle.trim()
+        val cleanTitle = contentTitle.trim().ifBlank { if (cleanId != "unknown") cleanId else "" }
         if (cleanTitle.isBlank()) return
 
         val profile = _currentUserProfile.value ?: return
@@ -3624,8 +3619,8 @@ class FirestoreRepository(private val context: Context) {
 
     fun recordLinkOpen(contentId: String, contentTitle: String, linkName: String) {
         val cleanId = contentId.trim().ifBlank { "unknown" }
-        val cleanTitle = contentTitle.trim()
-        val cleanLink = linkName.trim()
+        val cleanTitle = contentTitle.trim().ifBlank { if (cleanId != "unknown") cleanId else "" }
+        val cleanLink = ClickHistoryUtils.sanitizeClickLinkName(linkName)
         if (cleanTitle.isBlank() || cleanLink.isBlank()) return
 
         val profile = _currentUserProfile.value ?: return

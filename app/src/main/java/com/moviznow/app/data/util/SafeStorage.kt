@@ -338,22 +338,8 @@ class SafeStorage private constructor(context: Context) {
             val jsonArray = JSONArray(str)
             val list = mutableListOf<ReportedLinkRecord>()
             for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
-                list.add(
-                    ReportedLinkRecord(
-                        id = obj.optString("id", ""),
-                        userId = obj.optString("userId", ""),
-                        userName = obj.optString("userName", ""),
-                        contentId = obj.optString("contentId", ""),
-                        contentTitle = obj.optString("contentTitle", ""),
-                        contentType = obj.optString("contentType", "movie"),
-                        linkId = obj.optString("linkId", ""),
-                        linkName = if (obj.has("linkName") && !obj.isNull("linkName")) obj.optString("linkName") else null,
-                        linkUrl = if (obj.has("linkUrl") && !obj.isNull("linkUrl")) obj.optString("linkUrl") else null,
-                        status = obj.optString("status", "pending"),
-                        createdAt = obj.optString("createdAt", "")
-                    )
-                )
+                val parsed = ClickHistoryUtils.parseReportedLinkEntry(jsonArray.opt(i), fallbackPlatform = "a")
+                if (parsed != null) list.add(parsed)
             }
             list
         } catch (e: Exception) {
@@ -366,16 +352,32 @@ class SafeStorage private constructor(context: Context) {
         for (r in reports) {
             val obj = JSONObject()
             if (r.id.isNotBlank()) obj.put("id", r.id)
+            val clid = r.clid.ifBlank {
+                ClickHistoryUtils.formatReportedLinkClid(
+                    contentId = r.contentId,
+                    linkName = r.linkName.orEmpty().ifBlank { "Link" }
+                )
+            }
+            obj.put("clid", clid)
             if (r.userId.isNotBlank()) obj.put("userId", r.userId)
             if (r.userName.isNotBlank()) obj.put("userName", r.userName)
             if (r.contentId.isNotBlank()) obj.put("contentId", r.contentId)
-            obj.put("contentTitle", r.contentTitle)
+            if (r.contentTitle.isNotBlank()) obj.put("contentTitle", r.contentTitle)
             if (r.contentType.isNotBlank()) obj.put("contentType", r.contentType)
             if (r.linkId.isNotBlank()) obj.put("linkId", r.linkId)
-            obj.put("linkName", r.linkName)
-            obj.put("linkUrl", r.linkUrl)
-            obj.put("status", r.status)
-            if (r.createdAt.isNotBlank()) obj.put("createdAt", r.createdAt)
+            if (!r.linkName.isNullOrBlank()) obj.put("linkName", r.linkName)
+            if (!r.linkUrl.isNullOrBlank()) obj.put("linkUrl", r.linkUrl)
+            val st = r.status.trim().lowercase().ifBlank { "pending" }
+            val plat = ClickHistoryUtils.normalizeReportPlatform(r.platform, "a")
+            val c = r.createdAt.trim().ifBlank { ClickHistoryUtils.nowIsoUtc() }
+            val u = r.updatedAt.trim().ifBlank { c }
+            obj.put("status", st)
+            obj.put("platform", plat)
+            obj.put("createdAt", c)
+            obj.put("updatedAt", u)
+            obj.put("C", c)
+            obj.put("U", u)
+            obj.put("sp", "$st:$plat")
             jsonArray.put(obj)
         }
         setItem("pending_reported_links", jsonArray.toString())
@@ -656,16 +658,36 @@ class SafeStorage private constructor(context: Context) {
         p.reported_links.forEach { rl ->
             val o = JSONObject()
             if (rl.id.isNotBlank()) o.put("id", rl.id)
+            val clid = rl.clid.ifBlank {
+                ClickHistoryUtils.formatReportedLinkClid(
+                    contentId = rl.contentId,
+                    linkName = rl.linkName.orEmpty().ifBlank { "Link" }
+                )
+            }
+            o.put("clid", clid)
             if (rl.userId.isNotBlank()) o.put("userId", rl.userId)
             if (rl.userName.isNotBlank()) o.put("userName", rl.userName)
             if (rl.contentId.isNotBlank()) o.put("contentId", rl.contentId)
-            o.put("contentTitle", rl.contentTitle)
+            if (rl.contentTitle.isNotBlank()) o.put("contentTitle", rl.contentTitle)
             if (rl.contentType.isNotBlank()) o.put("contentType", rl.contentType)
             if (rl.linkId.isNotBlank()) o.put("linkId", rl.linkId)
-            if (rl.linkName != null) o.put("linkName", rl.linkName)
-            if (rl.linkUrl != null) o.put("linkUrl", rl.linkUrl)
-            o.put("status", rl.status)
-            if (rl.createdAt.isNotBlank()) o.put("createdAt", rl.createdAt)
+            if (!rl.linkName.isNullOrBlank()) o.put("linkName", rl.linkName)
+            if (!rl.linkUrl.isNullOrBlank()) o.put("linkUrl", rl.linkUrl)
+            val st = rl.status.trim().lowercase().ifBlank { "pending" }
+            val plat = ClickHistoryUtils.normalizeReportPlatform(rl.platform, "a")
+            val c = rl.createdAt.trim()
+            val u = rl.updatedAt.trim().ifBlank { c }
+            o.put("status", st)
+            o.put("platform", plat)
+            if (c.isNotBlank()) {
+                o.put("createdAt", c)
+                o.put("C", c)
+            }
+            if (u.isNotBlank()) {
+                o.put("updatedAt", u)
+                o.put("U", u)
+            }
+            o.put("sp", "$st:$plat")
             rlArr.put(o)
         }
         json.put("reported_links", rlArr)
@@ -794,22 +816,8 @@ class SafeStorage private constructor(context: Context) {
         val rlArr = obj.optJSONArray("reported_links")
         if (rlArr != null) {
             for (i in 0 until rlArr.length()) {
-                val o = rlArr.getJSONObject(i)
-                rlList.add(
-                    ReportedLinkRecord(
-                        id = o.optString("id", ""),
-                        userId = o.optString("userId", ""),
-                        userName = o.optString("userName", ""),
-                        contentId = o.optString("contentId", ""),
-                        contentTitle = o.optString("contentTitle", ""),
-                        contentType = o.optString("contentType", "movie"),
-                        linkId = o.optString("linkId", ""),
-                        linkName = if (o.has("linkName") && !o.isNull("linkName")) o.optString("linkName") else null,
-                        linkUrl = if (o.has("linkUrl") && !o.isNull("linkUrl")) o.optString("linkUrl") else null,
-                        status = o.optString("status", "pending"),
-                        createdAt = o.optString("createdAt", "")
-                    )
-                )
+                val parsed = ClickHistoryUtils.parseReportedLinkEntry(rlArr.opt(i), fallbackPlatform = "a")
+                if (parsed != null) rlList.add(parsed)
             }
         }
 

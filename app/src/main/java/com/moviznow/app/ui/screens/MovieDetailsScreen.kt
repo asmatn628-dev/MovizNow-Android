@@ -309,17 +309,32 @@ fun MovieDetailsScreen(
         (context.applicationContext as? com.moviznow.app.MovizNowApp)?.firestoreRepository
     }
 
-    fun isLinkReported(linkId: String, linkUrl: String): Boolean {
+    fun isLinkReported(
+        linkId: String,
+        linkUrl: String,
+        linkName: String = "",
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): Boolean {
         val cleanUrl = linkUrl.trim()
         val cleanId = linkId.trim()
         val contentIdTrimmed = currentContent.id.trim()
+        val expectedClid = com.moviznow.app.data.util.ClickHistoryUtils.formatReportedLinkClid(
+            contentId = contentIdTrimmed,
+            linkName = linkName.ifBlank { "Link" },
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber
+        )
         val pending = com.moviznow.app.data.util.SafeStorage.getInstance(context).getPendingReportedLinks().orEmpty()
         return (userProfile?.reported_links.orEmpty() + pending).any { r ->
+            if (!r.status.equals("pending", ignoreCase = true)) return@any false
+            val matchesClid = r.clid.isNotBlank() && linkName.isNotBlank() && r.clid.trim().equals(expectedClid, ignoreCase = true)
             val sameContent = r.contentId.isBlank() || contentIdTrimmed.isBlank() || r.contentId.trim() == contentIdTrimmed
-            sameContent && r.status.equals("pending", ignoreCase = true) && (
+            val matchesLegacy = sameContent && (
                 (r.linkId.isNotBlank() && cleanId.isNotBlank() && cleanId != "unknown" && cleanId != "sample" && r.linkId.trim() == cleanId) ||
                     (cleanUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == cleanUrl)
                 )
+            matchesClid || matchesLegacy
         }
     }
 
@@ -898,7 +913,11 @@ fun MovieDetailsScreen(
                         candidates = emptyList(),
                         accessibleSeasonNumbers = accessibleSeasonNumbers
                     )
-                    val linkLabel = "S%02dE%02d • %s".format(chosenSeason.seasonNumber, chosenEp.episodeNumber, offlineQuality)
+                    val linkLabel = com.moviznow.app.data.util.ClickHistoryUtils.buildReportedLinkTag(
+                        linkName = offlineQuality,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episodeNumber = chosenEp.episodeNumber
+                    )
                     firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, linkLabel)
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
@@ -959,7 +978,11 @@ fun MovieDetailsScreen(
                         candidates = sortedCands,
                         accessibleSeasonNumbers = accessibleSeasonNumbers
                     )
-                    val linkLabel = "S%02dE%02d • %s".format(chosenSeason.seasonNumber, chosenEp.episodeNumber, resolvedQuality)
+                    val linkLabel = com.moviznow.app.data.util.ClickHistoryUtils.buildReportedLinkTag(
+                        linkName = resolvedQuality,
+                        seasonNumber = chosenSeason.seasonNumber,
+                        episodeNumber = chosenEp.episodeNumber
+                    )
                     firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, linkLabel)
                     if (onPlaySessionInApp != null) {
                         onPlaySessionInApp(session)
@@ -1138,10 +1161,10 @@ fun MovieDetailsScreen(
 
     fun handleTelegramLink(link: StreamLink, seasonNumber: Int? = null, subtitle: String? = null) {
         if (!verifyAccess(link = link, seasonNumber = seasonNumber)) return
-        val tgName = listOfNotNull(
-            seasonNumber?.let { "S$it" },
-            link.name.trim().takeIf { it.isNotBlank() } ?: "Telegram"
-        ).joinToString(" • ")
+        val tgName = com.moviznow.app.data.util.ClickHistoryUtils.buildReportedLinkTag(
+            linkName = link.name.trim().takeIf { it.isNotBlank() } ?: "Telegram",
+            seasonNumber = seasonNumber
+        )
         firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, tgName)
         selectedTelegramLink = link
         selectedTelegramSubtitle = subtitle
@@ -2136,7 +2159,13 @@ fun MovieDetailsScreen(
                 isSeries = currentContent.type.equals("series", ignoreCase = true),
                 isZip = activePlaybackIsZip,
                 isMkv = activePlaybackIsMkv,
-                isLinkReported = isLinkReported(activePlaybackLinkId, activePlaybackSourceUrl),
+                isLinkReported = isLinkReported(
+                    linkId = activePlaybackLinkId,
+                    linkUrl = activePlaybackSourceUrl,
+                    linkName = activePlaybackLinkName,
+                    seasonNumber = activePlaybackSeasonNumber,
+                    episodeNumber = activePlaybackEpisode?.episodeNumber
+                ),
                 onReportLink = {
                     if (userProfile == null || userProfile.isGuest) {
                         showPlaybackModal = false
@@ -2146,21 +2175,21 @@ fun MovieDetailsScreen(
                             val (_, msg) = firestoreRepo?.reportBrokenLink(
                                 content = currentContent,
                                 linkId = activePlaybackLinkId,
-                                linkName = activePlaybackTitle.ifBlank { activePlaybackLinkName },
-                                linkUrl = activePlaybackSourceUrl.ifBlank { activePlaybackUrl }
+                                linkName = activePlaybackLinkName.ifBlank { "Link" },
+                                linkUrl = activePlaybackSourceUrl.ifBlank { activePlaybackUrl },
+                                seasonNumber = activePlaybackSeasonNumber,
+                                episodeNumber = activePlaybackEpisode?.episodeNumber
                             ) ?: (false to "Unable to submit report right now")
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
                 },
                 onTrackLinkOpen = { linkLabel ->
-                    val resolvedLabel = when {
-                        activePlaybackSeasonNumber != null && activePlaybackEpisode != null ->
-                            "S%02dE%02d • %s".format(activePlaybackSeasonNumber, activePlaybackEpisode!!.episodeNumber, linkLabel)
-                        activePlaybackSeasonNumber != null ->
-                            "S${activePlaybackSeasonNumber} • $linkLabel"
-                        else -> linkLabel
-                    }
+                    val resolvedLabel = com.moviznow.app.data.util.ClickHistoryUtils.buildReportedLinkTag(
+                        linkName = linkLabel,
+                        seasonNumber = activePlaybackSeasonNumber,
+                        episodeNumber = activePlaybackEpisode?.episodeNumber
+                    )
                     firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, resolvedLabel)
                 },
                 onDismiss = { showPlaybackModal = false },

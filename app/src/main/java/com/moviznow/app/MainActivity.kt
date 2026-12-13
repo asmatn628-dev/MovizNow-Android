@@ -2432,15 +2432,26 @@ class MainActivity : AppCompatActivity() {
                             val modalLinkName = selectedOpt?.label.orEmpty()
                                 .ifBlank { activePlaybackSession?.selectedQualityLabel.orEmpty() }
                             val sessionContentId = sessionContent?.id.orEmpty().trim()
+                            val modalSeasonNum = activePlaybackSession?.seasonNumber
+                            val modalEpNum = activePlaybackSession?.episode?.episodeNumber
+                            val expectedModalClid = com.moviznow.app.data.util.ClickHistoryUtils.formatReportedLinkClid(
+                                contentId = sessionContentId,
+                                linkName = modalLinkName.ifBlank { "Link" },
+                                seasonNumber = modalSeasonNum,
+                                episodeNumber = modalEpNum
+                            )
                             val modalIsReported = (
                                 userProfile?.reported_links.orEmpty() +
                                     com.moviznow.app.data.util.SafeStorage.getInstance(this@MainActivity).getPendingReportedLinks().orEmpty()
                                 ).any { r ->
+                                if (!r.status.equals("pending", ignoreCase = true)) return@any false
+                                val matchesClid = r.clid.isNotBlank() && modalLinkName.isNotBlank() && r.clid.trim().equals(expectedModalClid, ignoreCase = true)
                                 val sameContent = r.contentId.isBlank() || sessionContentId.isBlank() || r.contentId.trim() == sessionContentId
-                                sameContent && r.status.equals("pending", ignoreCase = true) && (
+                                val matchesLegacy = sameContent && (
                                     (r.linkId.isNotBlank() && modalLinkId.isNotBlank() && modalLinkId != "unknown" && modalLinkId != "sample" && r.linkId.trim() == modalLinkId.trim()) ||
                                         (modalSourceUrl.isNotBlank() && r.linkUrl.orEmpty().trim() == modalSourceUrl.trim())
                                     )
+                                matchesClid || matchesLegacy
                             }
                             PlaybackOptionsModal(
                                 title = activeStreamTitle.orEmpty(),
@@ -2463,8 +2474,10 @@ class MainActivity : AppCompatActivity() {
                                             val (_, msg) = firestoreRepo.reportBrokenLink(
                                                 content = sessionContent,
                                                 linkId = modalLinkId.ifBlank { modalSourceUrl.ifBlank { "unknown" } },
-                                                linkName = activeStreamTitle.orEmpty().ifBlank { modalLinkName },
-                                                linkUrl = modalSourceUrl.ifBlank { activeStreamUrl.orEmpty() }
+                                                linkName = modalLinkName.ifBlank { "Link" },
+                                                linkUrl = modalSourceUrl.ifBlank { activeStreamUrl.orEmpty() },
+                                                seasonNumber = modalSeasonNum,
+                                                episodeNumber = modalEpNum
                                             )
                                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                         }
@@ -2474,11 +2487,11 @@ class MainActivity : AppCompatActivity() {
                                     if (sessionContent != null) {
                                         val sNum = activePlaybackSession?.seasonNumber
                                         val ep = activePlaybackSession?.episode
-                                        val resolvedLabel = when {
-                                            sNum != null && ep != null -> "S%02dE%02d • %s".format(sNum, ep.episodeNumber, linkLabel)
-                                            sNum != null -> "S$sNum • $linkLabel"
-                                            else -> linkLabel
-                                        }
+                                        val resolvedLabel = com.moviznow.app.data.util.ClickHistoryUtils.buildReportedLinkTag(
+                                            linkName = linkLabel,
+                                            seasonNumber = sNum,
+                                            episodeNumber = ep?.episodeNumber
+                                        )
                                         firestoreRepo.recordLinkOpen(sessionContent.id, sessionContent.title, resolvedLabel)
                                     }
                                 },

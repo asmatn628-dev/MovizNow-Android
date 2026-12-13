@@ -83,38 +83,15 @@ object SyncUserDataManager {
         return orderMap.values.toList()
     }
 
-    private fun reportKey(m: Map<*, *>): String {
-        val id = m["id"]?.toString()?.trim().orEmpty()
-        if (id.isNotBlank()) return id
-        val cid = m["contentId"]?.toString()?.trim().orEmpty()
-        val lid = m["linkId"]?.toString()?.trim().orEmpty()
-        val url = m["linkUrl"]?.toString()?.trim().orEmpty()
-        return "$cid|$lid|$url"
-    }
-
     private fun mergeReportedLinksWithServer(
         serverReports: List<Map<String, Any>>,
         pendingReports: List<Map<String, Any>>
     ): List<Map<String, Any>> {
-        val map = linkedMapOf<String, Map<String, Any>>()
-        serverReports.forEach { r ->
-            val k = reportKey(r)
-            if (k.isNotBlank()) map[k] = r
-        }
-        pendingReports.forEach { p ->
-            val k = reportKey(p)
-            if (k.isBlank()) return@forEach
-            val existing = map[k]
-            if (existing != null) {
-                val existingSt = existing["status"]?.toString()?.trim()?.lowercase().orEmpty()
-                if (existingSt in RESOLVED_REPORT_STATUSES) {
-                    return@forEach
-                }
-            } else {
-                map[k] = p
-            }
-        }
-        return map.values.toList()
+        return ClickHistoryUtils.mergeReportedLinksWithServer(
+            serverRaw = serverReports,
+            pendingRaw = pendingReports,
+            defaultPlatform = "a"
+        )
     }
 
     private fun requestKey(m: Map<*, *>): String {
@@ -263,19 +240,7 @@ object SyncUserDataManager {
                             ?.toMap()
                     } ?: emptyList()
                 val pendingReportsRaw = pendingReported.map { r ->
-                    buildMap<String, Any> {
-                        if (r.id.isNotBlank()) put("id", r.id)
-                        if (r.userId.isNotBlank()) put("userId", r.userId)
-                        if (r.userName.isNotBlank()) put("userName", r.userName)
-                        if (r.contentId.isNotBlank()) put("contentId", r.contentId)
-                        put("contentTitle", r.contentTitle)
-                        if (r.contentType.isNotBlank()) put("contentType", r.contentType)
-                        if (r.linkId.isNotBlank()) put("linkId", r.linkId)
-                        put("linkName", r.linkName ?: "")
-                        put("linkUrl", r.linkUrl ?: "")
-                        put("status", r.status)
-                        if (r.createdAt.isNotBlank()) put("createdAt", r.createdAt)
-                    }
+                    ClickHistoryUtils.toFirestoreReportedLink(r, fallbackPlatform = "a")
                 }
                 updatesToPush["reported_links"] = mergeReportedLinksWithServer(serverReportsRaw, pendingReportsRaw)
             }
