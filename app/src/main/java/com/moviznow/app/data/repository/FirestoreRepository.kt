@@ -772,27 +772,6 @@ class FirestoreRepository(private val context: Context) {
         if (totalSessions > 0L || orderedDocs.any { (_, d) -> d.containsKey("sessionsCount") }) {
             combined["sessionsCount"] = totalSessions
         }
-        val localCachedForTarget = safeStorage.getCachedProfile()?.takeIf { it.uid == targetUid }
-        val totalWebTime = orderedDocs.sumOf { (_, d) ->
-            (d["timeSpent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
-        }
-        val mergedWebTime = maxOf(totalWebTime, localCachedForTarget?.timeSpent ?: 0L)
-        if (mergedWebTime > 0L || orderedDocs.any { (_, d) -> d.containsKey("timeSpent") }) {
-            combined["timeSpent"] = mergedWebTime
-        }
-        val totalAndroidTime = orderedDocs.sumOf { (_, d) ->
-            (d["android_timeSpent"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
-        }
-        val mergedAndroidTime = maxOf(totalAndroidTime, localCachedForTarget?.android_timeSpent ?: 0L)
-        if (mergedAndroidTime > 0L || orderedDocs.any { (_, d) -> d.containsKey("android_timeSpent") }) {
-            combined["android_timeSpent"] = mergedAndroidTime
-        }
-        val totalSessions = orderedDocs.sumOf { (_, d) ->
-            (d["sessionsCount"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
-        }
-        if (totalSessions > 0L || orderedDocs.any { (_, d) -> d.containsKey("sessionsCount") }) {
-            combined["sessionsCount"] = totalSessions
-        }
         combined["createdAt"] = earliestCreatedAt
         combined["updatedAt"] = nowUtc
         combined["android"] = true
