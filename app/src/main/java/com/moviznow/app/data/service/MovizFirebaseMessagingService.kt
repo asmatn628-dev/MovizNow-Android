@@ -56,6 +56,15 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
+    data class AndroidFcmCheckStatus(
+        val hasPermission: Boolean,
+        val mapKey: String,
+        val liveToken: String?,
+        val savedInRegistry: Boolean,
+        val registryMatchesLive: Boolean,
+        val registryToken: String?
+    )
+
     companion object {
         private const val TAG = "MovizFCMService"
         const val CHANNEL_ID = "moviznow_notifications_channel"
@@ -80,15 +89,6 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
         private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val firestoreSyncMutex = Mutex()
-
-        data class AndroidFcmCheckStatus(
-            val hasPermission: Boolean,
-            val mapKey: String,
-            val liveToken: String?,
-            val savedInRegistry: Boolean,
-            val registryMatchesLive: Boolean,
-            val registryToken: String?
-        )
 
         private data class AndroidRegistrySlotInspection(
             val foundEntry: Boolean,
