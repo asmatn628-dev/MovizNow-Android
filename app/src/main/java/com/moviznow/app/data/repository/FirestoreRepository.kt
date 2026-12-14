@@ -694,7 +694,6 @@ class FirestoreRepository(private val context: Context) {
         }
         if (resolvedCity.isNotBlank()) combined["city"] = resolvedCity
         if (resolvedDob.isNotBlank()) {
-            combined["dateOfBirth"] = resolvedDob
             combined["dob"] = resolvedDob
         }
         if (resolvedGender.isNotBlank()) combined["gender"] = resolvedGender
@@ -774,6 +773,7 @@ class FirestoreRepository(private val context: Context) {
         }
         combined["createdAt"] = earliestCreatedAt
         combined["updatedAt"] = nowUtc
+        combined["lastActive"] = nowUtc
         combined["android"] = true
         val currentAndroidDevice = DeviceInfoUtils.getAndroidDeviceInfo(context)
         combined["device"] = DeviceInfoUtils.mergeDeviceRawList(
@@ -1006,7 +1006,9 @@ class FirestoreRepository(private val context: Context) {
                     }
                     val cachedMap = ownData.toMutableMap()
                     if (patch.isNotEmpty()) {
-                        patch["updatedAt"] = ChunkMetaUtils.getIsoUtcTimestamp()
+                        val patchNowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+                        patch["updatedAt"] = patchNowUtc
+                        patch["lastActive"] = patchNowUtc
                         val patchRes = runCatching {
                             firestore.collection("users").document(uid).set(
                                 patch,
@@ -1160,6 +1162,7 @@ class FirestoreRepository(private val context: Context) {
             val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
             val updatesWithMeta = safeDataMap.toMutableMap()
             updatesWithMeta["updatedAt"] = nowUtc
+            updatesWithMeta["lastActive"] = nowUtc
             updatesWithMeta["android"] = true
 
             if (freshData != null) {
@@ -1191,7 +1194,9 @@ class FirestoreRepository(private val context: Context) {
                         photoURL = (safeDataMap["photoURL"] as? String) ?: (safeDataMap["photoUrl"] as? String) ?: current.photoURL,
                         phone = (safeDataMap["phone"] as? String) ?: current.phone,
                         city = (safeDataMap["city"] as? String) ?: current.city,
-                        dateOfBirth = (safeDataMap["dateOfBirth"] as? String) ?: current.dateOfBirth,
+                        dateOfBirth = (safeDataMap["dob"] as? String)
+                            ?: (safeDataMap["dateOfBirth"] as? String)
+                            ?: current.dateOfBirth,
                         gender = (safeDataMap["gender"] as? String) ?: current.gender,
                         lastNotificationCheck = (safeDataMap["lastNotificationCheck"] as? String) ?: current.lastNotificationCheck,
                         android = true
@@ -1475,7 +1480,8 @@ class FirestoreRepository(private val context: Context) {
                             mapOf(
                                 "upcomingSubscriptions" to serverSubs,
                                 "android" to true,
-                                "updatedAt" to nowUtc
+                                "updatedAt" to nowUtc,
+                                "lastActive" to nowUtc
                             )
                         )
                         .await()
@@ -1606,7 +1612,8 @@ class FirestoreRepository(private val context: Context) {
                                         "android" to true,
                                         "device" to mapOf("android" to DeviceInfoUtils.toAndroidMap(synthAndroidDev)),
                                         "createdAt" to nowUtc,
-                                        "updatedAt" to nowUtc
+                                        "updatedAt" to nowUtc,
+                                        "lastActive" to nowUtc
                                     ),
                                     com.google.firebase.firestore.SetOptions.merge()
                                 ).await()
@@ -1793,7 +1800,8 @@ class FirestoreRepository(private val context: Context) {
                     mapOf(
                         "orders" to newRaw,
                         "android" to true,
-                        "updatedAt" to nowIso
+                        "updatedAt" to nowIso,
+                        "lastActive" to nowIso
                     )
                 ).await()
 
@@ -1886,7 +1894,8 @@ class FirestoreRepository(private val context: Context) {
                     mapOf(
                         "orders" to newRaw,
                         "android" to true,
-                        "updatedAt" to nowUtc
+                        "updatedAt" to nowUtc,
+                        "lastActive" to nowUtc
                     )
                 ).await()
 
@@ -1946,7 +1955,8 @@ class FirestoreRepository(private val context: Context) {
                     "isGoogleUser" to true,
                     "provider" to "google.com",
                     "android" to true,
-                    "updatedAt" to nowUtc
+                    "updatedAt" to nowUtc,
+                    "lastActive" to nowUtc
                 )
 
                 val existingEmail = (existingData["email"] as? String).orEmpty()
@@ -1980,8 +1990,10 @@ class FirestoreRepository(private val context: Context) {
                     updates["photoURL"] = cleanPhoto
                 }
                 if (cleanDob.isNotBlank()) {
-                    updates["dateOfBirth"] = cleanDob
                     updates["dob"] = cleanDob
+                }
+                if (existingData.containsKey("dateOfBirth")) {
+                    updates["dateOfBirth"] = FieldValue.delete()
                 }
                 if (cleanGender.isNotBlank()) {
                     updates["gender"] = cleanGender
@@ -2008,6 +2020,8 @@ class FirestoreRepository(private val context: Context) {
                             existingDeviceRaw = existingDevRaw,
                             current = googleAndroidDev
                         )
+                    } else if (v is FieldValue) {
+                        combined.remove(k)
                     } else if (v != null && (!docExists || k !in ADMIN_PROTECTED_FIELDS)) {
                         combined[k] = v
                     }
@@ -2071,15 +2085,16 @@ class FirestoreRepository(private val context: Context) {
                     "displayName" to displayName,
                     "phone" to cleanPhone,
                     "android" to true,
-                    "updatedAt" to nowUtc
+                    "updatedAt" to nowUtc,
+                    "lastActive" to nowUtc
                 )
                 if (!city.isNullOrBlank()) {
                     updates["city"] = city
                 }
                 if (dateOfBirth != null) {
                     val cleanDob = dateOfBirth.trim()
-                    updates["dateOfBirth"] = cleanDob
                     updates["dob"] = cleanDob
+                    updates["dateOfBirth"] = FieldValue.delete()
                 }
                 if (gender != null) {
                     updates["gender"] = gender.trim()
@@ -2141,7 +2156,11 @@ class FirestoreRepository(private val context: Context) {
                 if (freshData != null) {
                     val combined = freshData.toMutableMap()
                     updates.forEach { (k, v) ->
-                        if (k !in ADMIN_PROTECTED_FIELDS && v !is FieldValue) combined[k] = v
+                        if (v is FieldValue) {
+                            combined.remove(k)
+                        } else if (k !in ADMIN_PROTECTED_FIELDS) {
+                            combined[k] = v
+                        }
                     }
                     val refreshed = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, combined))
                     _currentUserProfile.value = refreshed
@@ -2232,7 +2251,8 @@ class FirestoreRepository(private val context: Context) {
                         mapOf(
                             "movieRequests" to updated,
                             "android" to true,
-                            "updatedAt" to nowIso
+                            "updatedAt" to nowIso,
+                            "lastActive" to nowIso
                         )
                     )
                     .await()
@@ -2731,7 +2751,8 @@ class FirestoreRepository(private val context: Context) {
                         (existingData?.get("displayName") as? String)?.takeIf { it.isNotBlank() && !isGenericPlaceholderName(it) }.orEmpty()
                     },
                     "android" to true,
-                    "updatedAt" to isoNow
+                    "updatedAt" to isoNow,
+                    "lastActive" to isoNow
                 )
                 if (cleanEmail.contains("@") && !cleanEmail.endsWith("@moviznow.com")) {
                     userUpdates["email"] = cleanEmail
@@ -2898,7 +2919,8 @@ class FirestoreRepository(private val context: Context) {
                             "hasPassword" to true,
                             "requirePasswordReset" to false,
                             "android" to true,
-                            "updatedAt" to nowUtc
+                            "updatedAt" to nowUtc,
+                            "lastActive" to nowUtc
                         )
                     )
                     .await()
@@ -3251,8 +3273,8 @@ class FirestoreRepository(private val context: Context) {
                     ?: (data["photoUrl"] as? String).orEmpty()),
                 phone = (data["phone"] as? String).orEmpty(),
                 city = (data["city"] as? String).orEmpty(),
-                dateOfBirth = ((data["dateOfBirth"] as? String)?.takeIf { it.isNotBlank() }
-                    ?: (data["dob"] as? String)?.takeIf { it.isNotBlank() }
+                dateOfBirth = ((data["dob"] as? String)?.takeIf { it.isNotBlank() }
+                    ?: (data["dateOfBirth"] as? String)?.takeIf { it.isNotBlank() }
                     ?: (data["birthday"] as? String).orEmpty()),
                 gender = (data["gender"] as? String).orEmpty(),
                 hasPassword = (data["hasPassword"] as? Boolean) ?: false,
