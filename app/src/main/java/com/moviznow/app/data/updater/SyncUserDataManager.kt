@@ -339,6 +339,16 @@ object SyncUserDataManager {
                             "android_timeSpent" -> {
                                 // Merged below alongside accumulated Android foreground seconds
                             }
+                            "np" -> {
+                                @Suppress("UNCHECKED_CAST")
+                                val rawNp = v as? Map<String, Any>
+                                if (rawNp != null) {
+                                    updatesToPush["np"] = rawNp
+                                    updatesToPush["notificationPreferences"] = com.google.firebase.firestore.FieldValue.delete()
+                                    updatesToPush["notification"] = com.google.firebase.firestore.FieldValue.delete()
+                                    updatesToPush["isFcmDisabled"] = com.google.firebase.firestore.FieldValue.delete()
+                                }
+                            }
                             "notificationPreferences" -> {
                                 @Suppress("UNCHECKED_CAST")
                                 val rawMap = v as? Map<String, Any>
@@ -448,6 +458,14 @@ object SyncUserDataManager {
                                     existingDeviceRaw = serverData["device"],
                                     current = currentAndroidDevice
                                 )
+                            } else if (k == "np" && v is Map<*, *>) {
+                                val existingNp = (serverData["np"] as? Map<*, *>)?.entries
+                                    ?.mapNotNull { (nk, nv) -> if (nk != null && nv != null) nk.toString() to nv else null }
+                                    ?.toMap()?.toMutableMap() ?: mutableMapOf()
+                                v.forEach { (nk, nv) ->
+                                    if (nk != null && nv != null) existingNp[nk.toString()] = nv
+                                }
+                                combinedData["np"] = existingNp
                             } else if (v is FieldValue) {
                                 combinedData.remove(k)
                             } else if (k !in ADMIN_PROTECTED_FIELDS) {

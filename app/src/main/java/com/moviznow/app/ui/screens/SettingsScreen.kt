@@ -92,38 +92,57 @@ fun SettingsScreen(
 
     val safeStorage = remember { com.moviznow.app.data.util.SafeStorage.getInstance(context) }
 
-    fun readPrefBool(parentKey: String, childKey: String, defaultVal: Boolean): Boolean {
+    fun readPrefBool(parentKey: String, childKey: String, defaultVal: Boolean, fallbackKey: String? = null): Boolean {
         val prefsMap = userProfile?.notificationPreferences ?: return defaultVal
         val section = prefsMap[parentKey]
         return when (section) {
-            is Map<*, *> -> (section[childKey] as? Boolean) ?: defaultVal
-            is org.json.JSONObject -> if (section.has(childKey)) section.optBoolean(childKey, defaultVal) else defaultVal
+            is Map<*, *> -> (section[childKey] as? Boolean)
+                ?: (fallbackKey?.let { section[it] as? Boolean })
+                ?: defaultVal
+            is org.json.JSONObject -> when {
+                section.has(childKey) -> section.optBoolean(childKey, defaultVal)
+                fallbackKey != null && section.has(fallbackKey) -> section.optBoolean(fallbackKey, defaultVal)
+                else -> defaultVal
+            }
             else -> defaultVal
         }
     }
 
-    // Android-only notification channels (all enabled by default; separate from Web `fcm`)
-    var androidAllChannels by remember(userProfile?.uid) {
+    val prefsKey = userProfile?.notificationPreferences
+
+    // Android-only notification channels (all enabled by default; stored separately in np.ac from Web np.f)
+    var androidAllChannels by remember(userProfile?.uid, prefsKey) {
         mutableStateOf(readPrefBool("androidChannels", "all", safeStorage.isAndroidChannelEnabled("all", true)))
     }
-    var channelContent by remember(userProfile?.uid) {
+    var channelContent by remember(userProfile?.uid, prefsKey) {
         mutableStateOf(readPrefBool("androidChannels", "content", safeStorage.isAndroidChannelEnabled("content", true)))
     }
-    var channelMembership by remember(userProfile?.uid) {
+    var channelMembership by remember(userProfile?.uid, prefsKey) {
         mutableStateOf(readPrefBool("androidChannels", "membership", safeStorage.isAndroidChannelEnabled("membership", true)))
     }
-    var channelOrders by remember(userProfile?.uid) {
+    var channelOrders by remember(userProfile?.uid, prefsKey) {
         mutableStateOf(readPrefBool("androidChannels", "orders", safeStorage.isAndroidChannelEnabled("orders", true)))
     }
-    var channelGeneral by remember(userProfile?.uid) {
+    var channelGeneral by remember(userProfile?.uid, prefsKey) {
         mutableStateOf(readPrefBool("androidChannels", "general", safeStorage.isAndroidChannelEnabled("general", true)))
     }
 
-    // Email notification sub-services (preserved from profile)
-    var emailEnabled by remember(userProfile?.uid) { mutableStateOf(readPrefBool("email", "enabled", true)) }
-    var emailLoginAlerts by remember(userProfile?.uid) { mutableStateOf(readPrefBool("email", "loginAlerts", true)) }
-    var emailNewContent by remember(userProfile?.uid) { mutableStateOf(readPrefBool("email", "newContent", true)) }
-    var emailOrders by remember(userProfile?.uid) { mutableStateOf(readPrefBool("email", "orders", true)) }
+    // Unified Email Notifications (synced via shared np.em across Android and Web)
+    var emailEnabled by remember(userProfile?.uid, prefsKey) {
+        mutableStateOf(readPrefBool("email", "enabled", true))
+    }
+    var emailLoginAlerts by remember(userProfile?.uid, prefsKey) {
+        mutableStateOf(readPrefBool("email", "loginAlerts", true))
+    }
+    var emailNewContent by remember(userProfile?.uid, prefsKey) {
+        mutableStateOf(readPrefBool("email", "newContent", true))
+    }
+    var emailMembershipAlerts by remember(userProfile?.uid, prefsKey) {
+        mutableStateOf(readPrefBool("email", "membershipAlerts", true, fallbackKey = "membershipExpiry"))
+    }
+    var emailOrders by remember(userProfile?.uid, prefsKey) {
+        mutableStateOf(readPrefBool("email", "orders", true))
+    }
 
     // Password fields
     var newPassword by remember { mutableStateOf("") }
@@ -167,25 +186,23 @@ fun SettingsScreen(
             )
             safeStorage.syncAndroidChannelPrefsFromMap(androidChannelsMap)
 
-            // Keep Web `fcm` notification preferences untouched if already saved by Web
-            val existingWebFcm: Any = userProfile?.notificationPreferences?.get("fcm") ?: mapOf(
-                "enabled" to true,
-                "newContent" to true,
-                "membershipAlerts" to true,
-                "membershipExpiry" to true,
-                "orders" to true
-            )
-
-            val notifMap = mapOf<String, Any>(
-                "fcm" to existingWebFcm,
-                "androidChannels" to androidChannelsMap,
-                "email" to mapOf(
-                    "enabled" to emailEnabled,
-                    "loginAlerts" to emailLoginAlerts,
-                    "newContent" to emailNewContent,
-                    "orders" to emailOrders
+            // Keep Web `fcm` notification preferences completely separate & untouched
+            val notifMap = buildMap<String, Any> {
+                userProfile?.notificationPreferences?.get("fcm")?.let { existingWebFcm ->
+                    put("fcm", existingWebFcm)
+                }
+                put("androidChannels", androidChannelsMap)
+                put(
+                    "email",
+                    mapOf(
+                        "enabled" to emailEnabled,
+                        "loginAlerts" to emailLoginAlerts,
+                        "newContent" to emailNewContent,
+                        "membershipAlerts" to emailMembershipAlerts,
+                        "orders" to emailOrders
+                    )
                 )
-            )
+            }
 
             if (onUpdateProfile != null) {
                 onUpdateProfile(
@@ -545,155 +562,373 @@ fun SettingsScreen(
                 }
             }
 
-            // Notification Center Section (Android Channels - separate from Web)
+            // Unified Notification Center (Android Push Channels kept separate from Web FCM + Shared Email Preferences)
             item {
-                val activeCount = if (!androidAllChannels) 0 else listOf(
+                val activeChannelsCount = (if (androidAllChannels) 1 else 0) + (if (emailEnabled) 1 else 0)
+                val activePushCount = if (!androidAllChannels) 0 else listOf(
                     channelContent,
                     channelMembership,
                     channelOrders,
                     channelGeneral
                 ).count { it }
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                val activeEmailCount = if (!emailEnabled) 0 else listOf(
+                    emailLoginAlerts,
+                    emailNewContent,
+                    emailMembershipAlerts,
+                    emailOrders
+                ).count { it }
+                val hasDeliverableEmail = email.isNotBlank() && !email.endsWith("@moviznow.com", ignoreCase = true)
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Notification Center Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(Icons.Default.Notifications, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
                                 Text(
-                                    text = "Android Notification Channels",
+                                    text = "Notification Center",
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 15.sp,
+                                    fontSize = 16.sp,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Emerald500.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    text = "$activeCount / 4 Active",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Emerald500,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        // Android Master Switch
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .tvFocusTarget(
-                                    label = "Android Push Notifications",
-                                    category = "SWITCH",
-                                    actionHint = "OK • Toggle",
-                                    shape = RoundedCornerShape(12.dp),
-                                    scaleOnFocus = 1.02f
-                                )
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    androidAllChannels = !androidAllChannels
-                                    safeStorage.setAndroidChannelEnabled("all", androidAllChannels)
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Android Push Notifications",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "All Android channels are enabled by default and managed separately from Web.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = androidAllChannels,
-                                onCheckedChange = {
-                                    androidAllChannels = it
-                                    safeStorage.setAndroidChannelEnabled("all", it)
-                                },
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Emerald500)
+                            Text(
+                                text = "Manage how you receive alerts, releases, and security updates.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
                             )
                         }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Emerald500.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f))
+                        ) {
+                            Text(
+                                text = "$activeChannelsCount / 2 Channels Active",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Emerald500,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
 
-                        AnimatedVisibility(visible = androidAllChannels) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                NotificationSubTile(
-                                    title = "New Movies & Series",
-                                    desc = "Releases, web series, and assigned titles.",
-                                    checked = channelContent,
-                                    onCheckedChange = {
-                                        channelContent = it
-                                        safeStorage.setAndroidChannelEnabled("content", it)
-                                    },
-                                    onOpenChannelSettings = {
-                                        openAndroidChannelSystemSettings(
-                                            com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_CONTENT
+                    // GROUP 1: PUSH NOTIFICATIONS (ANDROID CHANNELS - SEPARATE FROM WEB FCM)
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Push Notifications (Android)",
+                                        category = "SWITCH",
+                                        actionHint = "OK • Toggle",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        androidAllChannels = !androidAllChannels
+                                        safeStorage.setAndroidChannelEnabled("all", androidAllChannels)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF6366F1), Color(0xFF06B6D4))
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                )
-                                NotificationSubTile(
-                                    title = "Membership & Expiry",
-                                    desc = "Plan activations, renewals, and expiration alerts.",
-                                    checked = channelMembership,
-                                    onCheckedChange = {
-                                        channelMembership = it
-                                        safeStorage.setAndroidChannelEnabled("membership", it)
-                                    },
-                                    onOpenChannelSettings = {
-                                        openAndroidChannelSystemSettings(
-                                            com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_MEMBERSHIP
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Push Notifications (Android)",
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Emerald500.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "$activePushCount / 4",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Emerald500,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Device push alerts managed separately from Web browser push.",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp)
                                         )
                                     }
-                                )
-                                NotificationSubTile(
-                                    title = "Orders & Purchases",
-                                    desc = "Payment approvals, declines, and order updates.",
-                                    checked = channelOrders,
+                                }
+                                Switch(
+                                    checked = androidAllChannels,
                                     onCheckedChange = {
-                                        channelOrders = it
-                                        safeStorage.setAndroidChannelEnabled("orders", it)
+                                        androidAllChannels = it
+                                        safeStorage.setAndroidChannelEnabled("all", it)
                                     },
-                                    onOpenChannelSettings = {
-                                        openAndroidChannelSystemSettings(
-                                            com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_ORDERS
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Emerald500)
+                                )
+                            }
+
+                            AnimatedVisibility(visible = androidAllChannels) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    NotificationSubTile(
+                                        title = "New Content Notify",
+                                        desc = "Instant alerts when new HD movies, web series, or assigned titles arrive.",
+                                        checked = channelContent,
+                                        onCheckedChange = {
+                                            channelContent = it
+                                            safeStorage.setAndroidChannelEnabled("content", it)
+                                        },
+                                        icon = Icons.Default.Movie,
+                                        iconTint = Color(0xFFA855F7),
+                                        onOpenChannelSettings = {
+                                            openAndroidChannelSystemSettings(
+                                                com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_CONTENT
+                                            )
+                                        }
+                                    )
+                                    NotificationSubTile(
+                                        title = "Membership Alerts",
+                                        desc = "Plan activations, renewals, and expiration alerts.",
+                                        checked = channelMembership,
+                                        onCheckedChange = {
+                                            channelMembership = it
+                                            safeStorage.setAndroidChannelEnabled("membership", it)
+                                        },
+                                        icon = Icons.Default.NotificationsActive,
+                                        iconTint = Color(0xFFF59E0B),
+                                        onOpenChannelSettings = {
+                                            openAndroidChannelSystemSettings(
+                                                com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_MEMBERSHIP
+                                            )
+                                        }
+                                    )
+                                    NotificationSubTile(
+                                        title = "Order Updates",
+                                        desc = "Payment approvals, declines, and order status updates.",
+                                        checked = channelOrders,
+                                        onCheckedChange = {
+                                            channelOrders = it
+                                            safeStorage.setAndroidChannelEnabled("orders", it)
+                                        },
+                                        icon = Icons.Default.ShoppingBag,
+                                        iconTint = Color(0xFF6366F1),
+                                        onOpenChannelSettings = {
+                                            openAndroidChannelSystemSettings(
+                                                com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_ORDERS
+                                            )
+                                        }
+                                    )
+                                    NotificationSubTile(
+                                        title = "General Alerts & Updates",
+                                        desc = "Announcements and general account notices.",
+                                        checked = channelGeneral,
+                                        onCheckedChange = {
+                                            channelGeneral = it
+                                            safeStorage.setAndroidChannelEnabled("general", it)
+                                        },
+                                        icon = Icons.Default.Notifications,
+                                        iconTint = Emerald500,
+                                        onOpenChannelSettings = {
+                                            openAndroidChannelSystemSettings(
+                                                com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_ID
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // GROUP 2: EMAIL NOTIFICATIONS (UNIFIED ACROSS ANDROID & WEB)
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusTarget(
+                                        label = "Email Notifications",
+                                        category = "SWITCH",
+                                        actionHint = "OK • Toggle",
+                                        shape = RoundedCornerShape(12.dp),
+                                        scaleOnFocus = 1.02f
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { emailEnabled = !emailEnabled }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Emerald500, Color(0xFF14B8A6))
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Email,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                )
-                                NotificationSubTile(
-                                    title = "General Alerts & Updates",
-                                    desc = "Announcements and account notices.",
-                                    checked = channelGeneral,
-                                    onCheckedChange = {
-                                        channelGeneral = it
-                                        safeStorage.setAndroidChannelEnabled("general", it)
-                                    },
-                                    onOpenChannelSettings = {
-                                        openAndroidChannelSystemSettings(
-                                            com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_ID
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Email Notifications",
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Emerald500.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "$activeEmailCount / 4",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Emerald500,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (hasDeliverableEmail) {
+                                                "Official notices, newsletters, and security digests delivered to $email"
+                                            } else {
+                                                "Official notices, newsletters, and security digests synced across Android and Web."
+                                            },
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp)
                                         )
                                     }
+                                }
+                                Switch(
+                                    checked = emailEnabled,
+                                    onCheckedChange = { emailEnabled = it },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Emerald500)
                                 )
+                            }
+
+                            if (!hasDeliverableEmail) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.12f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.28f))
+                                ) {
+                                    Text(
+                                        text = "Add a valid Gmail address via admin support to receive email notifications.",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFF59E0B),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = emailEnabled) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    NotificationSubTile(
+                                        title = "Login & Security Alerts",
+                                        desc = "Security emails with timestamp and device info upon account login.",
+                                        checked = emailLoginAlerts,
+                                        onCheckedChange = { emailLoginAlerts = it },
+                                        icon = Icons.Default.Security,
+                                        iconTint = Emerald500
+                                    )
+                                    NotificationSubTile(
+                                        title = "New Content Notify",
+                                        desc = "Newsletters and release emails for trending movies and exclusive series.",
+                                        checked = emailNewContent,
+                                        onCheckedChange = { emailNewContent = it },
+                                        icon = Icons.Default.Movie,
+                                        iconTint = Color(0xFF14B8A6)
+                                    )
+                                    NotificationSubTile(
+                                        title = "Membership Alerts",
+                                        desc = "Official email notices when your membership plan or expiry date updates or expires.",
+                                        checked = emailMembershipAlerts,
+                                        onCheckedChange = { emailMembershipAlerts = it },
+                                        icon = Icons.Default.NotificationsActive,
+                                        iconTint = Color(0xFFF43F5E)
+                                    )
+                                    NotificationSubTile(
+                                        title = "Order Updates",
+                                        desc = "Email receipts when your membership or content orders are approved.",
+                                        checked = emailOrders,
+                                        onCheckedChange = { emailOrders = it },
+                                        icon = Icons.Default.ShoppingBag,
+                                        iconTint = Color(0xFF6366F1)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1130,6 +1365,8 @@ private fun NotificationSubTile(
     desc: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconTint: Color = Emerald500,
     onOpenChannelSettings: (() -> Unit)? = null
 ) {
     Row(
@@ -1149,9 +1386,31 @@ private fun NotificationSubTile(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-            Text(text = desc, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (icon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(iconTint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(text = desc, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (onOpenChannelSettings != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {

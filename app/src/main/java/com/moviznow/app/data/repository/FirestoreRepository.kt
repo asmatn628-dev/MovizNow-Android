@@ -746,9 +746,14 @@ class FirestoreRepository(private val context: Context) {
         if (mergedWebClickHistory.isNotEmpty() || combined.containsKey("web_clickHistory") || combined.containsKey("web_link_clicked")) {
             combined["web_clickHistory"] = ClickHistoryUtils.toFirestoreList(mergedWebClickHistory, defaultPlatform = "web")
         }
-        val mergedNotifPrefs = parsedList.mapNotNull { it.notificationPreferences }.lastOrNull()
-        if (mergedNotifPrefs != null) {
-            combined["np"] = prefsToCompactNp(mergedNotifPrefs)
+        val mergedNotifMap = mutableMapOf<String, Any>()
+        parsedList.mapNotNull { it.notificationPreferences }.forEach { prefs ->
+            prefs["fcm"]?.let { mergedNotifMap["fcm"] = it }
+            prefs["email"]?.let { mergedNotifMap["email"] = it }
+            prefs["androidChannels"]?.let { mergedNotifMap["androidChannels"] = it }
+        }
+        if (mergedNotifMap.isNotEmpty()) {
+            combined["np"] = prefsToCompactNp(mergedNotifMap)
         }
         val localCachedForTarget = safeStorage.getCachedProfile()?.takeIf { it.uid == targetUid }
         val totalWebTime = orderedDocs.sumOf { (_, d) ->
@@ -1189,6 +1194,32 @@ class FirestoreRepository(private val context: Context) {
                 safeStorage.setCachedProfile(updated)
             } else {
                 _currentUserProfile.value?.let { current ->
+                    val mergedNpTriple = (updatesWithMeta["np"] as? Map<*, *>)?.let { newNp ->
+                        val syntheticRaw = mutableMapOf<String, Any>(
+                            "np" to newNp
+                        )
+                        resolveNormalizedNotifPrefs(syntheticRaw)
+                    }
+                    val mergedNotifPrefs = if (mergedNpTriple?.first != null) {
+                        val base = current.notificationPreferences?.toMutableMap() ?: mutableMapOf()
+                        mergedNpTriple.first!!.forEach { (k, v) ->
+                            // Only overwrite blocks explicitly included in the compact payload
+                            val incomingHasBlock = when (k) {
+                                "fcm" -> (updatesWithMeta["np"] as? Map<*, *>)?.containsKey("f") == true
+                                "email" -> (updatesWithMeta["np"] as? Map<*, *>)?.containsKey("em") == true
+                                "androidChannels" -> (updatesWithMeta["np"] as? Map<*, *>)?.containsKey("ac") == true
+                                else -> false
+                            }
+                            if (incomingHasBlock || !base.containsKey(k)) {
+                                base[k] = v
+                            }
+                        }
+                        base
+                    } else {
+                        current.notificationPreferences
+                    }
+                    val resolvedWebFcm = ((mergedNotifPrefs?.get("fcm") as? Map<*, *>)?.get("enabled") as? Boolean)
+                        ?: (current.notification != "no" && !current.isFcmDisabled)
                     val updated = current.copy(
                         displayName = (safeDataMap["displayName"] as? String) ?: current.displayName,
                         photoURL = (safeDataMap["photoURL"] as? String) ?: (safeDataMap["photoUrl"] as? String) ?: current.photoURL,
@@ -1199,6 +1230,9 @@ class FirestoreRepository(private val context: Context) {
                             ?: current.dateOfBirth,
                         gender = (safeDataMap["gender"] as? String) ?: current.gender,
                         lastNotificationCheck = (safeDataMap["lastNotificationCheck"] as? String) ?: current.lastNotificationCheck,
+                        notificationPreferences = mergedNotifPrefs,
+                        notification = if (resolvedWebFcm) "yes" else "no",
+                        isFcmDisabled = !resolvedWebFcm,
                         android = true
                     )
                     _currentUserProfile.value = updated
@@ -1230,18 +1264,25 @@ class FirestoreRepository(private val context: Context) {
 
     suspend fun enableFcmNotificationsCompact() {
         val currentPrefs = _currentUserProfile.value?.notificationPreferences?.toMutableMap() ?: mutableMapOf()
-        @Suppress("UNCHECKED_CAST")
-        val fcmMap = ((currentPrefs["fcm"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to (v ?: true) }
-            ?: emptyMap<String, Any>()).toMutableMap()
-        fcmMap["enabled"] = true
-        currentPrefs["fcm"] = fcmMap
-        @Suppress("UNCHECKED_CAST")
         val acMap = ((currentPrefs["androidChannels"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to (v ?: true) }
             ?: emptyMap<String, Any>()).toMutableMap()
         acMap["all"] = true
         currentPrefs["androidChannels"] = acMap
         safeStorage.setAndroidChannelEnabled("all", true)
-        updateUserProfileData(mapOf("np" to prefsToCompactNp(currentPrefs)))
+        _currentUserProfile.value?.let { current ->
+            val updated = current.copy(notificationPreferences = currentPrefs)
+            _currentUserProfile.value = updated
+            safeStorage.setCachedProfile(updated)
+        }
+        // Only update Android channel master flag (np.ac.all); keep Web np.f untouched
+        val acCompact = mapOf(
+            "all" to true,
+            "c" to ((acMap["content"] as? Boolean) ?: (acMap["c"] as? Boolean) ?: true),
+            "m" to ((acMap["membership"] as? Boolean) ?: (acMap["m"] as? Boolean) ?: true),
+            "o" to ((acMap["orders"] as? Boolean) ?: (acMap["o"] as? Boolean) ?: true),
+            "g" to ((acMap["general"] as? Boolean) ?: (acMap["g"] as? Boolean) ?: true)
+        )
+        updateUserProfileData(mapOf("np" to mapOf("ac" to acCompact)))
     }
 
     suspend fun markNotificationsAsRead() {
@@ -2100,7 +2141,21 @@ class FirestoreRepository(private val context: Context) {
                     updates["gender"] = gender.trim()
                 }
                 if (notificationPreferences != null) {
-                    updates["np"] = prefsToCompactNp(notificationPreferences)
+                    val compactNp = prefsToCompactNp(notificationPreferences).toMutableMap()
+                    val freshNp = freshData?.get("np") as? Map<*, *>
+                    val freshFcm = (freshNp?.get("f") as? Map<*, *>)
+                        ?: ((freshData?.get("notificationPreferences") as? Map<*, *>)?.get("fcm") as? Map<*, *>)
+                    if (freshFcm != null) {
+                        compactNp["f"] = mapOf(
+                            "e" to ((freshFcm["e"] as? Boolean) ?: (freshFcm["enabled"] as? Boolean) ?: true),
+                            "nc" to ((freshFcm["nc"] as? Boolean) ?: (freshFcm["newContent"] as? Boolean) ?: true),
+                            "ma" to ((freshFcm["ma"] as? Boolean) ?: (freshFcm["membershipAlerts"] as? Boolean) ?: (freshFcm["membershipExpiry"] as? Boolean) ?: true),
+                            "o" to ((freshFcm["o"] as? Boolean) ?: (freshFcm["orders"] as? Boolean) ?: true)
+                        )
+                    } else if (notificationPreferences["fcm"] == null) {
+                        compactNp.remove("f")
+                    }
+                    updates["np"] = compactNp
                     updates["notificationPreferences"] = FieldValue.delete()
                     updates["notification"] = FieldValue.delete()
                     updates["isFcmDisabled"] = FieldValue.delete()
@@ -2861,6 +2916,12 @@ class FirestoreRepository(private val context: Context) {
      */
     fun sendLoginWelcomeEmailForUser(user: com.google.firebase.auth.FirebaseUser? = auth.currentUser) {
         val u = user ?: auth.currentUser ?: return
+        val emailPrefs = _currentUserProfile.value?.notificationPreferences?.get("email") as? Map<*, *>
+        val isEmailMasterEnabled = (emailPrefs?.get("enabled") as? Boolean) ?: true
+        val isLoginAlertEnabled = (emailPrefs?.get("loginAlerts") as? Boolean) ?: true
+        if (!isEmailMasterEnabled || !isLoginAlertEnabled) {
+            return
+        }
         val targetEmail = u.email ?: _currentUserProfile.value?.email
         if (!targetEmail.isNullOrBlank()) {
             val name = u.displayName ?: _currentUserProfile.value?.displayName ?: targetEmail.substringBefore("@")
@@ -3084,6 +3145,7 @@ class FirestoreRepository(private val context: Context) {
                     "loginAlerts" to ((emSrc?.get("la") as? Boolean) ?: (emSrc?.get("loginAlerts") as? Boolean) ?: true),
                     "newContent" to ((emSrc?.get("nc") as? Boolean) ?: (emSrc?.get("newContent") as? Boolean) ?: true),
                     "membershipAlerts" to ((emSrc?.get("ma") as? Boolean) ?: (emSrc?.get("membershipAlerts") as? Boolean) ?: (emSrc?.get("membershipExpiry") as? Boolean) ?: true),
+                    "membershipExpiry" to ((emSrc?.get("ma") as? Boolean) ?: (emSrc?.get("membershipExpiry") as? Boolean) ?: (emSrc?.get("membershipAlerts") as? Boolean) ?: true),
                     "orders" to ((emSrc?.get("o") as? Boolean) ?: (emSrc?.get("orders") as? Boolean) ?: true)
                 )
             )

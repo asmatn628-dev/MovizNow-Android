@@ -207,10 +207,16 @@ class SafeStorage private constructor(context: Context) {
 
     fun syncAndroidChannelPrefsFromMap(androidChannels: Map<*, *>?) {
         if (androidChannels == null) return
-        listOf("all", "content", "membership", "orders", "general").forEach { key ->
-            val v = androidChannels[key]
-            if (v is Boolean) {
-                setAndroidChannelEnabled(key, v)
+        listOf(
+            "all" to "all",
+            "content" to "c",
+            "membership" to "m",
+            "orders" to "o",
+            "general" to "g"
+        ).forEach { (fullKey, shortKey) ->
+            val v = (androidChannels[fullKey] as? Boolean) ?: (androidChannels[shortKey] as? Boolean)
+            if (v != null) {
+                setAndroidChannelEnabled(fullKey, v)
             }
         }
     }
@@ -484,6 +490,45 @@ class SafeStorage private constructor(context: Context) {
         removeItem("pending_movie_requests")
     }
 
+    private fun toJsonCompatible(value: Any?): Any? = when (value) {
+        null -> JSONObject.NULL
+        is Map<*, *> -> JSONObject().apply {
+            value.forEach { (mk, mv) ->
+                if (mk != null && mv != null) put(mk.toString(), toJsonCompatible(mv))
+            }
+        }
+        is Iterable<*> -> org.json.JSONArray().apply {
+            value.forEach { item -> put(toJsonCompatible(item)) }
+        }
+        else -> value
+    }
+
+    private fun fromJsonValue(value: Any): Any = when (value) {
+        is JSONObject -> {
+            val out = mutableMapOf<String, Any>()
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = value.get(k)
+                if (v != JSONObject.NULL) {
+                    out[k] = fromJsonValue(v)
+                }
+            }
+            out
+        }
+        is org.json.JSONArray -> {
+            val out = mutableListOf<Any>()
+            for (i in 0 until value.length()) {
+                val item = value.get(i)
+                if (item != JSONObject.NULL) {
+                    out.add(fromJsonValue(item))
+                }
+            }
+            out
+        }
+        else -> value
+    }
+
     // USER UPDATES MAP
     fun getPendingUserUpdates(uid: String): Map<String, Any>? {
         val str = getItem("pending_user_updates") ?: return null
@@ -495,7 +540,10 @@ class SafeStorage private constructor(context: Context) {
             val keys = userObj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
-                map[k] = userObj.get(k)
+                val rawVal = userObj.get(k)
+                if (rawVal != JSONObject.NULL) {
+                    map[k] = fromJsonValue(rawVal)
+                }
             }
             map
         } catch (e: Exception) {
@@ -508,7 +556,7 @@ class SafeStorage private constructor(context: Context) {
         val rootObj = try { JSONObject(str) } catch (_: Exception) { JSONObject() }
         val existingUserObj = if (rootObj.has(uid)) rootObj.getJSONObject(uid) else JSONObject()
         for ((k, v) in fields) {
-            existingUserObj.put(k, v)
+            existingUserObj.put(k, toJsonCompatible(v))
         }
         rootObj.put(uid, existingUserObj)
         setItem("pending_user_updates", rootObj.toString())

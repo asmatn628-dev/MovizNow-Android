@@ -135,8 +135,11 @@ fun NotificationPermissionPrompt(
     LaunchedEffect(triggerEvent) {
         val event = triggerEvent ?: return@LaunchedEffect
         NotificationPromptController.clear()
+        val acMap = userProfile?.notificationPreferences?.get("androidChannels") as? Map<*, *>
+        val acAllFromProfile = acMap?.get("all") as? Boolean
+        val isAndroidDisabled = (acAllFromProfile ?: safeStorage.isAndroidChannelEnabled("all", true)) == false
         if (checkHasSystemPermission()) {
-            if (userProfile != null && userProfile.notification != "yes" && userProfile.isFcmDisabled != true) {
+            if (userProfile != null && !isAndroidDisabled && acAllFromProfile != true) {
                 onEnableNotifications()
             }
             return@LaunchedEffect
@@ -150,21 +153,23 @@ fun NotificationPermissionPrompt(
     // Eligibility & startup timer (4.5s after login so user sees the catalog first)
     LaunchedEffect(userProfile) {
         val hasPermission = checkHasSystemPermission()
+        val acMap = userProfile?.notificationPreferences?.get("androidChannels") as? Map<*, *>
+        val acAllFromProfile = acMap?.get("all") as? Boolean
+        val isExplicitlyDisabled = (acAllFromProfile ?: safeStorage.isAndroidChannelEnabled("all", true)) == false
 
         // 1. If notification permission is ALREADY GRANTED at system level, sync silently!
         if (hasPermission) {
             safeStorage.setItem("notifications_prompt_acknowledged", "true")
             safeStorage.setItem("fcm_auto_registered_${userProfile?.uid ?: "guest"}", "true")
-            if (userProfile != null && userProfile.notification != "yes" && userProfile.isFcmDisabled != true) {
+            if (userProfile != null && !isExplicitlyDisabled && acAllFromProfile != true) {
                 onEnableNotifications()
             }
             isVisible = false
             return@LaunchedEffect
         }
 
-        // 2. If user already acknowledged or explicitly disabled notifications in settings, do not prompt automatically
+        // 2. If user already acknowledged or explicitly disabled Android push in settings, do not prompt automatically
         val isAlreadyAcknowledged = safeStorage.getItem("notifications_prompt_acknowledged") == "true"
-        val isExplicitlyDisabled = userProfile?.notification == "no" || userProfile?.isFcmDisabled == true
         if (isAlreadyAcknowledged || isExplicitlyDisabled) {
             isVisible = false
             return@LaunchedEffect
