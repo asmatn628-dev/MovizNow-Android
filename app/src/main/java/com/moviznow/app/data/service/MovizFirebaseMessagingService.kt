@@ -494,6 +494,11 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                     var anyDocMutated = false
                     var rescuedW: String? = null
                     var rescuedAd: String? = null
+                    var shouldDeleteW = false
+                    val isMatchingAndroidToken: (String?) -> Boolean = { rawSlot ->
+                        val tok = parseDatedSlotToken(rawSlot)?.second.orEmpty()
+                        tok.isNotBlank() && (tok == token || (!previousToken.isNullOrBlank() && tok == previousToken))
+                    }
                     val updatedCounts = mutableMapOf<String, Int>()
                     val cleanupPayloads = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
 
@@ -507,7 +512,14 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                             targetRef = regDoc.reference
                             hadMapKeyInTarget = true
                             val curEntry = existingTokens[mapKey] as? Map<*, *>
-                            curEntry?.get("w")?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { rescuedW = it }
+                            val curWRaw = curEntry?.get("w")?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                            if (curWRaw != null) {
+                                if (isMatchingAndroidToken(curWRaw)) {
+                                    shouldDeleteW = true
+                                } else {
+                                    rescuedW = curWRaw
+                                }
+                            }
                             curEntry?.get("ad")?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { rescuedAd = it }
 
                             val curEmail = curEntry?.get("e")?.toString()?.trim()?.lowercase().orEmpty()
@@ -521,6 +533,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                                 curEntry.containsKey("platform")
                             )
                             targetAlreadyUpToDate = !hasLegacyMeta &&
+                                !shouldDeleteW &&
                                 curEmail == resolvedEmail &&
                                 curAParsed?.second == token &&
                                 curAParsed.first.isNotBlank()
@@ -543,14 +556,17 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                                 val aVal = entry?.get("a")?.toString()?.trim().orEmpty()
                                 val p = entry?.get("p")?.toString()?.trim()?.lowercase().orEmpty()
                                 val did = entry?.get("did")?.toString()?.trim()?.lowercase().orEmpty()
+                                val devInfo = entry?.get("deviceInfo")?.toString()?.trim()?.lowercase().orEmpty()
                                 val d = entry?.get("d")?.toString()?.trim()?.takeIf { it.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$")) } ?: todayDate
 
-                                if (wVal.isNotBlank() && rescuedW.isNullOrBlank()) rescuedW = wVal
+                                if (wVal.isNotBlank() && !isMatchingAndroidToken(wVal) && rescuedW.isNullOrBlank()) {
+                                    rescuedW = wVal
+                                }
                                 if (adVal.isNotBlank() && rescuedAd.isNullOrBlank()) rescuedAd = adVal
-                                if (entry != null && !tKey.startsWith("guest_") && entry.containsKey("u")) {
-                                    if (p == "android_admin" || did == "android_admin") {
+                                if (entry != null && !tKey.startsWith("guest_") && entry.containsKey("u") && tKey != token && tKey != previousToken) {
+                                    if (p == "android_admin" || did == "android_admin" || devInfo == "android admin") {
                                         if (rescuedAd.isNullOrBlank()) rescuedAd = "$d, $tKey"
-                                    } else if (p == "web" || (p.isBlank() && !did.startsWith("android"))) {
+                                    } else if (p == "web" || (p.isBlank() && !did.startsWith("android") && !devInfo.contains("android"))) {
                                         if (rescuedW.isNullOrBlank()) rescuedW = "$d, $tKey"
                                     }
                                 }
@@ -602,7 +618,11 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                         }
 
                         val targetEntry = baseEntryMap.toMutableMap()
-                        if (!rescuedW.isNullOrBlank()) targetEntry["w"] = rescuedW!!
+                        if (shouldDeleteW) {
+                            targetEntry["w"] = FieldValue.delete()
+                        } else if (!rescuedW.isNullOrBlank()) {
+                            targetEntry["w"] = rescuedW!!
+                        }
                         if (!rescuedAd.isNullOrBlank()) targetEntry["ad"] = rescuedAd!!
 
                         val tokensPatch = mutableMapOf<String, Any>(mapKey to targetEntry)
