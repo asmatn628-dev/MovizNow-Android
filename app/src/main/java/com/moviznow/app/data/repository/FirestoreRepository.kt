@@ -106,6 +106,12 @@ class FirestoreRepository(private val context: Context) {
         lastFetchedServerAtMs = System.currentTimeMillis()
     }
 
+    @Volatile
+    private var prevAuthListenerUid: String? = null
+
+    @Volatile
+    private var hasObservedSignedOutAuth: Boolean = false
+
     private val localWatchLaterReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: android.content.Intent?) {
             val refreshedSet = loadStringSet("watch_later")
@@ -136,6 +142,9 @@ class FirestoreRepository(private val context: Context) {
             if (user != null) {
                 val cached = safeStorage.getCachedProfile()
                 val hasMatchingCache = cached != null && (cached.uid == user.uid || (!user.email.isNullOrBlank() && cached.email.equals(user.email, ignoreCase = true)))
+                val isNewLoginTransition = !hasMatchingCache || hasObservedSignedOutAuth || (prevAuthListenerUid != null && prevAuthListenerUid != user.uid)
+                hasObservedSignedOutAuth = false
+                prevAuthListenerUid = user.uid
                 if (hasMatchingCache && cached != null) {
                     val normalized = UsersUtils.normalizeUserStatusAndExpiry(cached)
                     _currentUserProfile.value = normalized
@@ -194,13 +203,14 @@ class FirestoreRepository(private val context: Context) {
                         }
                     }
 
-                    // Register FCM token only when uncached/changed (7-day signature TTL) unless new sign-in
+                    // Rotate FCM token on fresh login transitions; otherwise verify missing slot in Firestore
                     val syncedProfile = _currentUserProfile.value
                     com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
                         context = context,
                         explicitUserId = syncedProfile?.uid ?: user.uid,
                         explicitUserEmail = syncedProfile?.email?.takeIf { it.isNotBlank() } ?: user.email,
-                        forceFirestoreSync = !hasMatchingCache
+                        forceFirestoreSync = isNewLoginTransition,
+                        rotateToken = isNewLoginTransition
                     )
 
                     com.moviznow.app.data.updater.RefreshAppDataManager.executeUnifiedRefreshAndSync(
@@ -211,6 +221,8 @@ class FirestoreRepository(private val context: Context) {
                     )
                 }
             } else {
+                hasObservedSignedOutAuth = true
+                prevAuthListenerUid = null
                 val hadUnexpectedCachedUser = safeStorage.getCachedProfile()?.let { !it.uid.startsWith("user_") } == true
                 if (hadUnexpectedCachedUser) {
                     com.moviznow.app.data.updater.RefreshAppDataManager.triggerAuthRequired(
@@ -1677,7 +1689,8 @@ class FirestoreRepository(private val context: Context) {
                     context = context,
                     explicitUserId = normalized.uid,
                     explicitUserEmail = normalized.email,
-                    forceFirestoreSync = true
+                    forceFirestoreSync = true,
+                    rotateToken = true
                 )
 
                 withContext(Dispatchers.Main) {
@@ -2639,7 +2652,8 @@ class FirestoreRepository(private val context: Context) {
                                 context = context,
                                 explicitUserId = syncedProfile?.uid ?: loggedInUser.uid,
                                 explicitUserEmail = syncedProfile?.email ?: loggedInUser.email,
-                                forceFirestoreSync = true
+                                forceFirestoreSync = true,
+                                rotateToken = true
                             )
                             break
                         }
@@ -2856,7 +2870,8 @@ class FirestoreRepository(private val context: Context) {
                     context = context,
                     explicitUserId = syncedProfile?.uid ?: targetUid,
                     explicitUserEmail = syncedProfile?.email ?: (userUpdates["email"] as? String),
-                    forceFirestoreSync = true
+                    forceFirestoreSync = true,
+                    rotateToken = true
                 )
 
                 // Send welcome email upon explicit user sign-up
@@ -3002,7 +3017,8 @@ class FirestoreRepository(private val context: Context) {
                     context = context,
                     explicitUserId = syncedProfile?.uid ?: user.uid,
                     explicitUserEmail = syncedProfile?.email?.takeIf { it.isNotBlank() } ?: user.email,
-                    forceFirestoreSync = true
+                    forceFirestoreSync = true,
+                    rotateToken = true
                 )
 
                 withContext(Dispatchers.Main) { onResult(true, null) }

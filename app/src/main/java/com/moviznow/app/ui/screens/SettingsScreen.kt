@@ -153,6 +153,64 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
+    // Android Device FCM Token Verification Tracking
+    var androidFcmStatus by remember {
+        mutableStateOf<com.moviznow.app.data.service.MovizFirebaseMessagingService.AndroidFcmCheckStatus?>(null)
+    }
+    var isCheckingAndroidFcm by remember { mutableStateOf(false) }
+    var androidFcmNotice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    LaunchedEffect(userProfile?.uid, userProfile?.email) {
+        isCheckingAndroidFcm = true
+        try {
+            val uidArg = userProfile?.uid?.takeIf { it.isNotBlank() && !userProfile.isGuest }
+            val emailArg = userProfile?.email?.takeIf { it.isNotBlank() }
+            var status = com.moviznow.app.data.service.MovizFirebaseMessagingService.checkAndroidFcmStatus(
+                context = context,
+                explicitUserId = uidArg,
+                explicitUserEmail = emailArg
+            )
+            if (status.hasPermission && androidAllChannels && !status.registryMatchesLive) {
+                status = com.moviznow.app.data.service.MovizFirebaseMessagingService.verifyAndSyncAndroidFcmNow(
+                    context = context,
+                    explicitUserId = uidArg,
+                    explicitUserEmail = emailArg
+                )
+            }
+            androidFcmStatus = status
+        } catch (_: Exception) {
+        } finally {
+            isCheckingAndroidFcm = false
+        }
+    }
+
+    fun triggerCheckAndSyncAndroidFcm() {
+        if (isCheckingAndroidFcm) return
+        isCheckingAndroidFcm = true
+        androidFcmNotice = null
+        coroutineScope.launch {
+            try {
+                val uidArg = userProfile?.uid?.takeIf { it.isNotBlank() && !userProfile.isGuest }
+                val emailArg = userProfile?.email?.takeIf { it.isNotBlank() }
+                val status = com.moviznow.app.data.service.MovizFirebaseMessagingService.verifyAndSyncAndroidFcmNow(
+                    context = context,
+                    explicitUserId = uidArg,
+                    explicitUserEmail = emailArg
+                )
+                androidFcmStatus = status
+                androidFcmNotice = when {
+                    !status.hasPermission -> false to "Notifications are disabled in Android app settings."
+                    status.registryMatchesLive -> true to "Device FCM token verified & saved in fcm_tokens."
+                    else -> false to "Could not confirm FCM token in fcm_tokens. Check internet and retry."
+                }
+            } catch (_: Exception) {
+                androidFcmNotice = false to "Failed to check device FCM token."
+            } finally {
+                isCheckingAndroidFcm = false
+            }
+        }
+    }
+
     val appName = appSettings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
 
     fun openAndroidChannelSystemSettings(channelId: String) {
@@ -166,6 +224,19 @@ fun SettingsScreen(
                 context.startActivity(i)
             }
         }
+    }
+
+    fun openAndroidAppNotificationSettings() {
+        val intent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }
+        runCatching { context.startActivity(intent) }
     }
 
     val handleSaveProfile = {
@@ -219,6 +290,17 @@ fun SettingsScreen(
                         Toast.makeText(context, "Profile updated successfully!", Toast.LENGTH_SHORT).show()
                         newPassword = ""
                         confirmPassword = ""
+                        if (androidAllChannels) {
+                            coroutineScope.launch {
+                                val uidArg = userProfile?.uid?.takeIf { it.isNotBlank() && !userProfile.isGuest }
+                                val emailArg = userProfile?.email?.takeIf { it.isNotBlank() }
+                                androidFcmStatus = com.moviznow.app.data.service.MovizFirebaseMessagingService.verifyAndSyncAndroidFcmNow(
+                                    context = context,
+                                    explicitUserId = uidArg,
+                                    explicitUserEmail = emailArg
+                                )
+                            }
+                        }
                     } else {
                         Toast.makeText(context, err ?: "Failed to update profile", Toast.LENGTH_LONG).show()
                     }
@@ -241,6 +323,17 @@ fun SettingsScreen(
                             Toast.makeText(context, "Profile updated successfully!", Toast.LENGTH_SHORT).show()
                             newPassword = ""
                             confirmPassword = ""
+                            if (androidAllChannels) {
+                                coroutineScope.launch {
+                                    val uidArg = userProfile?.uid?.takeIf { it.isNotBlank() && !userProfile.isGuest }
+                                    val emailArg = userProfile?.email?.takeIf { it.isNotBlank() }
+                                    androidFcmStatus = com.moviznow.app.data.service.MovizFirebaseMessagingService.verifyAndSyncAndroidFcmNow(
+                                        context = context,
+                                        explicitUserId = uidArg,
+                                        explicitUserEmail = emailArg
+                                    )
+                                }
+                            }
                         } else {
                             Toast.makeText(context, err ?: "Failed to update profile", Toast.LENGTH_LONG).show()
                         }
@@ -710,9 +803,91 @@ fun SettingsScreen(
                                     onCheckedChange = {
                                         androidAllChannels = it
                                         safeStorage.setAndroidChannelEnabled("all", it)
+                                        if (it) triggerCheckAndSyncAndroidFcm()
                                     },
                                     colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Emerald500)
                                 )
+                            }
+
+                            // Device FCM Registration Status Banner
+                            val fcmStatusSnapshot = androidFcmStatus
+                            val hasSysPerm = fcmStatusSnapshot?.hasPermission
+                                ?: com.moviznow.app.data.service.MovizFirebaseMessagingService.hasSystemNotificationPermission(context)
+                            val isTokenVerified = fcmStatusSnapshot?.registryMatchesLive == true
+                            val bannerTint = when {
+                                !hasSysPerm -> Color(0xFFF59E0B)
+                                isTokenVerified -> Emerald500
+                                else -> Color(0xFFF59E0B)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = bannerTint.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, bannerTint.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (hasSysPerm && isTokenVerified) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                                contentDescription = null,
+                                                tint = bannerTint,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isCheckingAndroidFcm -> "Checking Android FCM token..."
+                                                    !hasSysPerm -> "Notifications disabled in Android Settings"
+                                                    isTokenVerified -> "Active — Device FCM token saved"
+                                                    else -> "Permission Active — Token missing or out of sync"
+                                                },
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = bannerTint
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                if (!hasSysPerm) openAndroidAppNotificationSettings()
+                                                else triggerCheckAndSyncAndroidFcm()
+                                            },
+                                            enabled = !isCheckingAndroidFcm,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.heightIn(min = 28.dp)
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    isCheckingAndroidFcm -> "Checking..."
+                                                    !hasSysPerm -> "Open Settings"
+                                                    isTokenVerified -> "Check Token"
+                                                    else -> "Sync Token"
+                                                },
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = bannerTint
+                                            )
+                                        }
+                                    }
+                                    androidFcmNotice?.let { (ok, msg) ->
+                                        Text(
+                                            text = msg,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (ok) Emerald500 else Color(0xFFF59E0B)
+                                        )
+                                    }
+                                }
                             }
 
                             AnimatedVisibility(visible = androidAllChannels) {

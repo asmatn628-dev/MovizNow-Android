@@ -229,6 +229,13 @@ class MainActivity : AppCompatActivity() {
                         ?: extras.getString("notifId")?.takeIf { it.isNotBlank() }
                         ?: extras.getString("google.message_id")?.takeIf { it.isNotBlank() }
                         ?: "fcm_${System.currentTimeMillis()}"
+                    val parsedTargetIds = extras.getString("targetUserIds")
+                        ?.split(",")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
+                        ?.distinct()
+                        ?: emptyList()
+                    val singleTargetUid = extras.getString("targetUserId")?.trim()?.takeIf { it.isNotBlank() }
                     val localNotif = com.moviznow.app.data.model.InAppNotification(
                         id = notifId,
                         title = rawNotifTitle ?: "MovizNow",
@@ -244,8 +251,9 @@ class MainActivity : AppCompatActivity() {
                             ?: extras.getString("link")?.takeIf { it.isNotBlank() },
                         buttonLabel = extras.getString("buttonLabel")?.takeIf { it.isNotBlank() },
                         targetAudience = extras.getString("targetAudience")?.takeIf { it.isNotBlank() }
-                            ?: if (!extras.getString("targetUserId").isNullOrBlank()) "specific" else "all",
-                        targetUserId = extras.getString("targetUserId")?.takeIf { it.isNotBlank() },
+                            ?: if (singleTargetUid != null || parsedTargetIds.isNotEmpty()) "specific" else "all",
+                        targetUserId = singleTargetUid,
+                        targetUserIds = parsedTargetIds,
                         createdAt = extras.getString("createdAt")?.takeIf { it.isNotBlank() }
                             ?: com.moviznow.app.data.util.ChunkMetaUtils.getIsoUtcTimestamp()
                     )
@@ -979,7 +987,8 @@ class MainActivity : AppCompatActivity() {
                                         context = this@MainActivity,
                                         explicitUserId = signedInUser.uid,
                                         explicitUserEmail = signedInUser.email,
-                                        forceFirestoreSync = true
+                                        forceFirestoreSync = true,
+                                        rotateToken = true
                                     )
                                     profilePromptDismissedThisSession = false
                                 }

@@ -277,6 +277,14 @@ object RefreshAppDataManager {
             !safeStorage.needsUserSync() &&
             !hasPendingFcm
         ) {
+            if (isOnline(context)) {
+                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                    context = context,
+                    explicitUserId = currentUserUid,
+                    explicitUserEmail = currentProfile?.email,
+                    forceFirestoreSync = false
+                )
+            }
             return@withContext true
         }
 

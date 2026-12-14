@@ -32,6 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.SafeStorage
@@ -89,6 +92,8 @@ fun NotificationPermissionPrompt(
     var isVisible by remember { mutableStateOf(false) }
     var isGranted by remember { mutableStateOf(false) }
     var isDenied by remember { mutableStateOf(false) }
+    var dismissedInSession by remember { mutableStateOf(false) }
+    var prevPromptUid by remember { mutableStateOf<String?>(null) }
     var contextualReason by remember { mutableStateOf<String?>(null) }
 
     val triggerEvent by NotificationPromptController.pendingTrigger.collectAsState()
@@ -131,60 +136,91 @@ fun NotificationPermissionPrompt(
         }
     }
 
+    // Reset session dismissal whenever active user logs in or changes
+    LaunchedEffect(userProfile?.uid) {
+        val uid = userProfile?.uid
+        if (prevPromptUid != uid) {
+            prevPromptUid = uid
+            dismissedInSession = false
+            safeStorage.removeItem("notif_prompt_snoozed_until")
+        }
+    }
+
+    // Re-check system notification permission whenever returning from Android App Settings
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, userProfile?.uid) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (checkHasSystemPermission()) {
+                    if (isVisible || isDenied) {
+                        isDenied = false
+                        isVisible = false
+                        dismissedInSession = false
+                        safeStorage.setItem("notifications_prompt_acknowledged", "true")
+                        safeStorage.removeItem("notif_prompt_snoozed_until")
+                        onEnableNotifications()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Immediate intent-based trigger (Notify Me, Order Submitted, Movie Request)
     LaunchedEffect(triggerEvent) {
         val event = triggerEvent ?: return@LaunchedEffect
         NotificationPromptController.clear()
+        dismissedInSession = false
         val acMap = userProfile?.notificationPreferences?.get("androidChannels") as? Map<*, *>
         val acAllFromProfile = acMap?.get("all") as? Boolean
         val isAndroidDisabled = (acAllFromProfile ?: safeStorage.isAndroidChannelEnabled("all", true)) == false
+        val syncedSig = safeStorage.getItem("fcm_registry_synced_sig_v3").orEmpty()
+        val syncedForCurrentUser = userProfile?.uid?.takeIf { it.isNotBlank() }?.let { uid ->
+            syncedSig.contains("|$uid|")
+        } ?: false
         if (checkHasSystemPermission()) {
-            if (userProfile != null && !isAndroidDisabled && acAllFromProfile != true) {
+            if (userProfile != null && !isAndroidDisabled && (acAllFromProfile != true || !syncedForCurrentUser)) {
                 onEnableNotifications()
             }
             return@LaunchedEffect
         }
         contextualReason = event.first
-        isDenied = false
+        isDenied = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         isGranted = false
         isVisible = true
     }
 
-    // Eligibility & startup timer (4.5s after login so user sees the catalog first)
-    LaunchedEffect(userProfile) {
+    // Eligibility & startup timer (1.5s settle delay — asks whenever permission is missing or blocked)
+    LaunchedEffect(userProfile?.uid, userProfile?.isPendingStandardUser, userProfile?.notificationPreferences) {
         val hasPermission = checkHasSystemPermission()
         val acMap = userProfile?.notificationPreferences?.get("androidChannels") as? Map<*, *>
         val acAllFromProfile = acMap?.get("all") as? Boolean
         val isExplicitlyDisabled = (acAllFromProfile ?: safeStorage.isAndroidChannelEnabled("all", true)) == false
+        val syncedSig = safeStorage.getItem("fcm_registry_synced_sig_v3").orEmpty()
+        val syncedForCurrentUser = userProfile?.uid?.takeIf { it.isNotBlank() }?.let { uid ->
+            syncedSig.contains("|$uid|")
+        } ?: false
 
-        // 1. If notification permission is ALREADY GRANTED at system level, sync silently!
+        // 1. If notification permission is ALREADY GRANTED at system level, sync silently if needed!
         if (hasPermission) {
             safeStorage.setItem("notifications_prompt_acknowledged", "true")
             safeStorage.setItem("fcm_auto_registered_${userProfile?.uid ?: "guest"}", "true")
-            if (userProfile != null && !isExplicitlyDisabled && acAllFromProfile != true) {
+            if (userProfile != null && !isExplicitlyDisabled && (acAllFromProfile != true || !syncedForCurrentUser)) {
                 onEnableNotifications()
             }
             isVisible = false
             return@LaunchedEffect
         }
 
-        // 2. If user already acknowledged or explicitly disabled Android push in settings, do not prompt automatically
-        val isAlreadyAcknowledged = safeStorage.getItem("notifications_prompt_acknowledged") == "true"
-        if (isAlreadyAcknowledged || isExplicitlyDisabled) {
+        // 2. Only suppress auto-prompt if explicitly disabled inside MovizNow settings or dismissed in this session
+        if (isExplicitlyDisabled || dismissedInSession) {
             isVisible = false
             return@LaunchedEffect
         }
 
-        // 3. Check snooze timer (e.g. user previously tapped Maybe Later)
-        val snoozedUntilStr = safeStorage.getItem("notif_prompt_snoozed_until")
-        val snoozedUntil = snoozedUntilStr?.toLongOrNull() ?: 0L
-        if (System.currentTimeMillis() < snoozedUntil) {
-            isVisible = false
-            return@LaunchedEffect
-        }
-
-        // Settling delay (4.5s) — let user see the Home Hero & Catalog before showing pre-prompt
-        delay(4500)
+        // Settling delay (1.5s) — let screen settle, then ask for missing/blocked notifications permission
+        delay(1500)
 
         // Re-check after delay to prevent race condition if permission was granted in background
         if (checkHasSystemPermission()) {
@@ -195,10 +231,13 @@ fun NotificationPermissionPrompt(
         if (userProfile?.isPendingStandardUser == true) {
             contextualReason = "order_pending"
         }
+        isDenied = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        isGranted = false
         isVisible = true
     }
 
     fun handleDismiss(snoozeHours: Long = 24L) {
+        dismissedInSession = true
         val snoozeUntil = System.currentTimeMillis() + snoozeHours * 3600 * 1000L
         safeStorage.setItem("notif_prompt_snoozed_until", snoozeUntil.toString())
         isVisible = false
@@ -448,7 +487,7 @@ fun NotificationPermissionPrompt(
                                 onClick = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
+                                    } else if (checkHasSystemPermission()) {
                                         isGranted = true
                                         safeStorage.setItem("notifications_prompt_acknowledged", "true")
                                         safeStorage.setItem("fcm_auto_registered_${userProfile?.uid ?: "guest"}", "true")
@@ -458,6 +497,8 @@ fun NotificationPermissionPrompt(
                                             delay(2500)
                                             isVisible = false
                                         }
+                                    } else {
+                                        isDenied = true
                                     }
                                 },
                                 shape = RoundedCornerShape(10.dp),
