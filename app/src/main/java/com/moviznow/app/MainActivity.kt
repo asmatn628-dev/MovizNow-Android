@@ -2781,6 +2781,7 @@ class MainActivity : AppCompatActivity() {
                             MembershipReminderBanner(
                                 userProfile = userProfile,
                                 isProfileSyncing = isProfileSyncing,
+                                isPlayerActive = showInAppPlayer || showPlayerFu,
                                 currentRoute = currentRoute,
                                 hasBottomNavBar = hasVisibleBottomNavBar,
                                 onNavigateToTopUp = { planId ->

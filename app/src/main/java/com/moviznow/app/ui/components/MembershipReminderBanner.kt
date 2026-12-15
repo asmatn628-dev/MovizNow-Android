@@ -45,6 +45,7 @@ fun MembershipReminderBanner(
     userProfile: UserProfile?,
     currentRoute: String,
     isProfileSyncing: Boolean = false,
+    isPlayerActive: Boolean = false,
     hasBottomNavBar: Boolean = false,
     onNavigateToTopUp: (planId: String) -> Unit,
     onNavigateToMembership: () -> Unit,
@@ -99,19 +100,21 @@ fun MembershipReminderBanner(
     var isPillReady by remember(userProfile.uid, isProfileSyncing) { mutableStateOf(false) }
     var hasDismissedInSession by remember(userProfile.uid) { mutableStateOf(isDismissedWithin30Hours()) }
 
-    val isExcludedRoute = currentRoute in listOf("membership", "top_up", "login", "admin", "admin_content", "admin_users")
+    val isExcludedRoute = isPlayerActive ||
+        currentRoute in listOf("membership", "top_up", "login", "admin", "admin_content", "admin_users")
 
     // Delay showing the floating pill and modal popup until profile sync finishes + settle delay
     LaunchedEffect(userProfile.uid, userProfile.role, resolvedStatus, isProfileSyncing, isExcludedRoute, hasDismissedInSession) {
         if (isProfileSyncing || isExcludedRoute) {
             isPillReady = false
+            isPopupOpen = false
             return@LaunchedEffect
         }
         delay(3500)
         isPillReady = true
         if (!hasDismissedInSession && !isDismissedWithin30Hours()) {
             delay(4500)
-            if (!hasDismissedInSession && !isDismissedWithin30Hours() && !isProfileSyncing) {
+            if (!hasDismissedInSession && !isDismissedWithin30Hours() && !isProfileSyncing && !isExcludedRoute) {
                 isPopupOpen = true
             }
         }

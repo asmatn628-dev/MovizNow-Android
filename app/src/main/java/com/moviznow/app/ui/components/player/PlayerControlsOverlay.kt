@@ -74,6 +74,7 @@ fun PlayerControlsOverlay(
     isHolding2x: Boolean,
     isSwitchingQuality: Boolean,
     isSwitchingEpisode: Boolean = false,
+    isPopupOpen: Boolean = false,
     isCastingRemote: Boolean = false,
     castDeviceName: String? = null,
     hasEpisodes: Boolean = false,
@@ -120,7 +121,7 @@ fun PlayerControlsOverlay(
     onRetry: () -> Unit
 ) {
     val isSlidingGesture = hudType == PlayerHudType.BRIGHTNESS || hudType == PlayerHudType.VOLUME
-    val showActionControls = visible && !isLocked && !isHolding2x && !isSlidingGesture
+    val showActionControls = visible && !isLocked && !isHolding2x && !isSlidingGesture && !isPopupOpen
 
     Box(modifier = Modifier.fillMaxSize()) {
 
@@ -453,7 +454,7 @@ fun PlayerControlsOverlay(
 
         // 7. Locked Screen Minimal Unlock Button (no background scrim/dim layer)
         AnimatedVisibility(
-            visible = isLocked && visible,
+            visible = isLocked && visible && !isPopupOpen,
             enter = fadeIn(tween(120)),
             exit = ExitTransition.None,
             modifier = Modifier
@@ -501,15 +502,13 @@ fun PlayerControlsOverlay(
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.88f),
-                                    Color.Black.copy(alpha = 0.52f),
-                                    Color.Transparent
-                                )
+                                0.0f to Color.Black.copy(alpha = 0.62f),
+                                0.55f to Color.Black.copy(alpha = 0.24f),
+                                1.0f to Color.Transparent
                             )
                         )
                         .safeDrawingPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -735,16 +734,14 @@ fun PlayerControlsOverlay(
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.62f),
-                                    Color.Black.copy(alpha = 0.94f)
-                                )
+                                0.0f to Color.Transparent,
+                                0.42f to Color.Black.copy(alpha = 0.28f),
+                                1.0f to Color.Black.copy(alpha = 0.78f)
                             )
                         )
                         .safeDrawingPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     var isScrubbing by remember { mutableStateOf(false) }
                     var scrubFraction by remember { mutableFloatStateOf(0f) }
@@ -933,13 +930,13 @@ fun PlayerControlsOverlay(
             durationMs > 30_000L &&
             (durationMs - currentPositionMs) in 1L..20_000L
         AnimatedVisibility(
-            visible = isNearEnd && !isLocked && !isSlidingGesture && !isSwitchingEpisode && errorMessage == null,
+            visible = isNearEnd && !isLocked && !isSlidingGesture && !isSwitchingEpisode && !isPopupOpen && errorMessage == null,
             enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.94f),
             exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .safeDrawingPadding()
-                .padding(end = 16.dp, bottom = if (visible) 118.dp else 24.dp)
+                .padding(end = 16.dp, bottom = if (visible) 96.dp else 24.dp)
         ) {
             Surface(
                 onClick = onPlayNextEpisode,
@@ -1017,7 +1014,7 @@ private fun CinemaProgressBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(26.dp)
             .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -1088,7 +1085,7 @@ private fun CinemaProgressBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(20.dp)
+                .height(18.dp)
         ) {
             val trackPx = trackHeight.toPx()
             val radiusPx = thumbRadius.toPx()
@@ -1236,42 +1233,44 @@ private fun PlayerActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (highlighted) Emerald500.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.1f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (highlighted) Emerald500.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f)
-        ),
+    val pillShape = RoundedCornerShape(10.dp)
+    Row(
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
             .tvFocusTarget(
                 label = label,
                 category = "BUTTON",
-                shape = RoundedCornerShape(12.dp),
+                shape = pillShape,
                 scaleOnFocus = 1.06f
             )
+            .clip(pillShape)
+            .background(
+                if (highlighted) Emerald500.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.1f)
+            )
+            .border(
+                width = 1.dp,
+                color = if (highlighted) Emerald500.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
+                shape = pillShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (highlighted) Emerald500 else Color.White,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                color = if (highlighted) Emerald500 else Color.White,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (highlighted) Emerald500 else Color.White,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            color = if (highlighted) Emerald500 else Color.White,
+            fontSize = 11.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

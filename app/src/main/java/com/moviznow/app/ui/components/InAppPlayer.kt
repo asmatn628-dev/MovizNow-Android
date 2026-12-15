@@ -1485,11 +1485,21 @@ private fun InAppPlayerContent(
         }
     }
 
-    // Immersive fullscreen system bars + restore brightness, keepScreenOn & orientation on exit
-    LaunchedEffect(isInPipMode, dialogWindow, view) {
+    // Immersive fullscreen system bars + restore brightness, keepScreenOn, bar contrast & orientation on exit
+    LaunchedEffect(isInPipMode, dialogWindow, view, isLandscape) {
         if (!isInPipMode && dialogWindow != null) {
             WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+            @Suppress("DEPRECATION")
+            dialogWindow.statusBarColor = AndroidColor.TRANSPARENT
+            @Suppress("DEPRECATION")
+            dialogWindow.navigationBarColor = AndroidColor.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                dialogWindow.isNavigationBarContrastEnforced = false
+                dialogWindow.isStatusBarContrastEnforced = false
+            }
             val controller = WindowInsetsControllerCompat(dialogWindow, view)
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -1497,9 +1507,33 @@ private fun InAppPlayerContent(
     }
 
     DisposableEffect(dialogWindow, activity, view) {
+        @Suppress("DEPRECATION")
+        val prevStatusBarColor = dialogWindow?.statusBarColor
+        @Suppress("DEPRECATION")
+        val prevNavigationBarColor = dialogWindow?.navigationBarColor
+        val prevNavContrast = if (dialogWindow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            dialogWindow.isNavigationBarContrastEnforced
+        } else null
+        val prevStatusContrast = if (dialogWindow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            dialogWindow.isStatusBarContrastEnforced
+        } else null
+        val initController = if (dialogWindow != null) WindowInsetsControllerCompat(dialogWindow, view) else null
+        val prevLightStatusBars = initController?.isAppearanceLightStatusBars
+        val prevLightNavBars = initController?.isAppearanceLightNavigationBars
+
         if (dialogWindow != null) {
             WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+            @Suppress("DEPRECATION")
+            dialogWindow.statusBarColor = AndroidColor.TRANSPARENT
+            @Suppress("DEPRECATION")
+            dialogWindow.navigationBarColor = AndroidColor.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                dialogWindow.isNavigationBarContrastEnforced = false
+                dialogWindow.isStatusBarContrastEnforced = false
+            }
             val controller = WindowInsetsControllerCompat(dialogWindow, view)
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -1508,7 +1542,17 @@ private fun InAppPlayerContent(
             view.keepScreenOn = false
             if (dialogWindow != null) {
                 dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                @Suppress("DEPRECATION")
+                if (prevStatusBarColor != null) dialogWindow.statusBarColor = prevStatusBarColor
+                @Suppress("DEPRECATION")
+                if (prevNavigationBarColor != null) dialogWindow.navigationBarColor = prevNavigationBarColor
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (prevNavContrast != null) dialogWindow.isNavigationBarContrastEnforced = prevNavContrast
+                    if (prevStatusContrast != null) dialogWindow.isStatusBarContrastEnforced = prevStatusContrast
+                }
                 val controller = WindowInsetsControllerCompat(dialogWindow, view)
+                if (prevLightStatusBars != null) controller.isAppearanceLightStatusBars = prevLightStatusBars
+                if (prevLightNavBars != null) controller.isAppearanceLightNavigationBars = prevLightNavBars
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 val lp = dialogWindow.attributes
                 lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -2892,6 +2936,7 @@ private fun InAppPlayerContent(
             isHolding2x = isHolding2x,
             isSwitchingQuality = isSwitchingQuality,
             isSwitchingEpisode = isSwitchingEpisode,
+            isPopupOpen = activePopup != PlayerPopupMode.NONE,
             isCastingRemote = isCastingRemote,
             castDeviceName = castDeviceName,
             hasEpisodes = hasSeriesEpisodes,
@@ -3174,7 +3219,7 @@ private fun InAppPlayerContent(
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 18.dp,
-                        bottom = if (controlsVisible && !isLocked) 108.dp else 22.dp
+                        bottom = if (controlsVisible && !isLocked) 92.dp else 22.dp
                     )
             ) {
                 Surface(
