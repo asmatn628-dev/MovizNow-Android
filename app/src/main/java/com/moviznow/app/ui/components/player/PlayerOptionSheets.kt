@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.EpisodeItem
 import com.moviznow.app.data.model.PlayerQualityOption
 import com.moviznow.app.data.model.SeasonItem
+import com.moviznow.app.data.player.DialogueBoostMode
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.ui.components.remoteStepScroll
@@ -375,6 +377,9 @@ fun PlayerPopupOverlay(
     audioTrackOptions: List<PlayerTrackOption>,
     subtitleTrackOptions: List<PlayerTrackOption>,
     isSwitchingQuality: Boolean,
+    isCastingRemote: Boolean = false,
+    dialogueBoostMode: DialogueBoostMode = DialogueBoostMode.OFF,
+    onSelectDialogueBoostMode: (DialogueBoostMode) -> Unit = {},
     seriesContent: ContentItem? = null,
     currentSeasonNumber: Int? = null,
     currentEpisodeNumber: Int? = null,
@@ -695,6 +700,25 @@ fun PlayerPopupOverlay(
                             }
 
                             PlayerPopupMode.AUDIO -> {
+                                if (!isCastingRemote) {
+                                    item {
+                                        SectionHeaderLabel("DIALOGUE BOOSTER (VOICE & VOLUME)")
+                                    }
+                                    items(DialogueBoostMode.entries, key = { it.storageKey }) { boostMode ->
+                                        OptionChoiceRow(
+                                            title = boostMode.title,
+                                            subtitle = boostMode.subtitle,
+                                            badgeText = boostMode.badgeText,
+                                            selected = dialogueBoostMode == boostMode,
+                                            onClick = { onSelectDialogueBoostMode(boostMode) },
+                                            modifier = Modifier.testTag("dialogue_boost_option_${boostMode.storageKey}")
+                                        )
+                                    }
+                                    item {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        SectionHeaderLabel("AUDIO TRACKS / LANGUAGE")
+                                    }
+                                }
                                 if (audioTrackOptions.isEmpty()) {
                                     item {
                                         Text(
@@ -891,6 +915,7 @@ fun PlayerPopupOverlay(
                                 item { Spacer(modifier = Modifier.height(4.dp)) }
                                 item { SectionHeaderLabel("AUDIO & DISPLAY") }
                                 item { ShortcutKeyRow(keys = listOf("M"), action = "Mute / Unmute audio") }
+                                item { ShortcutKeyRow(keys = listOf("V"), action = "Cycle Dialogue Booster (Off / Clear / High)") }
                                 item { ShortcutKeyRow(keys = listOf("↑ / ↓", "+ / -"), action = "Volume Up / Down") }
                                 item { ShortcutKeyRow(keys = listOf("C"), action = "Toggle Subtitles / Captions") }
                                 item { ShortcutKeyRow(keys = listOf("F"), action = "Cycle Aspect Ratio (Fit / Zoom / Stretch)") }
@@ -1157,10 +1182,11 @@ private fun OptionChoiceRow(
     subtitle: String,
     badgeText: String? = null,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
             .tvFocusTarget(

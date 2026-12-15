@@ -157,7 +157,7 @@ class UserNotificationActionReceiver : BroadcastReceiver() {
                         .setAutoCancel(true)
                         .setOnlyAlertOnce(true)
                         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                        .addAction(0, "Dismiss", dismissPi)
+                        .addAction(0, "✕ Dismiss", dismissPi)
 
                     try {
                         manager.notify(resolvedNotifId, builder.build())
@@ -205,9 +205,9 @@ class UserNotificationActionReceiver : BroadcastReceiver() {
                         .setOnlyAlertOnce(true)
                         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                         .setContentIntent(openWatchlistPi)
-                        .addAction(0, "Undo", undoPi)
-                        .addAction(0, "Open Watchlist", openWatchlistPi)
-                        .addAction(0, "Dismiss", dismissPi)
+                        .addAction(0, "↩️ Undo", undoPi)
+                        .addAction(0, "🔖 Open Watchlist", openWatchlistPi)
+                        .addAction(0, "✕ Dismiss", dismissPi)
 
                     try {
                         manager.notify(resolvedNotifId, builder.build())
@@ -325,8 +325,8 @@ class UserNotificationActionReceiver : BroadcastReceiver() {
                     .setOnlyAlertOnce(true)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setContentIntent(reviewPi)
-                    .addAction(0, "Review", reviewPi)
-                    .addAction(0, "Dismiss", dismissPi)
+                    .addAction(0, "👁 Review", reviewPi)
+                    .addAction(0, "✕ Dismiss", dismissPi)
 
                 try {
                     manager.notify(resolvedNotifId, resultBuilder.build())

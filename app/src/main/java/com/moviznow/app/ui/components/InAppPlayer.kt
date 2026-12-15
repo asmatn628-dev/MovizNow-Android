@@ -115,6 +115,7 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.ContentFrame
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil.compose.AsyncImage
 import com.google.android.gms.cast.framework.CastContext
 import com.moviznow.app.R
@@ -127,6 +128,7 @@ import com.moviznow.app.data.model.InAppPlaybackSession
 import com.moviznow.app.data.model.PlayerQualityOption
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.download.InAppDownloadManager
+import com.moviznow.app.data.player.DialogueBoostMode
 import com.moviznow.app.data.player.MovizPlaybackService
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.PlaybackProgressStore
@@ -394,11 +396,11 @@ fun InAppPlayer(
     // Picture-in-Picture seamlessly shrinks the video surface into the floating PiP window.
     AnimatedVisibility(
         visible = visible && resolvedIncomingUrl.isNotBlank(),
-        enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)),
+        enter = fadeIn(tween(180)),
         exit = if (activeSession?.zipFilePath?.isNotBlank() == true) {
             ExitTransition.None
         } else {
-            fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180))
+            fadeOut(tween(150))
         },
         modifier = Modifier.fillMaxSize()
     ) {
@@ -519,6 +521,8 @@ private fun InAppPlayerContent(
     var hasAppliedGlobalAudioForUrl by remember(currentUrl) { mutableStateOf(false) }
     var hasAppliedGlobalSubtitleForUrl by remember(currentUrl) { mutableStateOf(false) }
     var seenSubtitleCueForCurrentTrack by remember { mutableStateOf(false) }
+    var hasWorkedSubtitleOnceForUrl by remember(currentUrl) { mutableStateOf(false) }
+    var hasCheckedSubtitleAutoSwitchForUrl by remember(currentUrl) { mutableStateOf(false) }
 
     // Speed state (supports both popup multi-speed choice and hold-to-2x)
     var playbackSpeed by remember {
@@ -575,6 +579,11 @@ private fun InAppPlayerContent(
     var playbackDeviceInfo by remember { mutableStateOf<DeviceInfo?>(null) }
     var castDeviceName by remember { mutableStateOf<String?>(null) }
     val isCastingRemote = playbackDeviceInfo?.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+    val dialogueBoostMode by MovizPlaybackService.dialogueBoostMode.collectAsState()
+
+    LaunchedEffect(context) {
+        MovizPlaybackService.syncDialogueBoostFromPrefs(context)
+    }
 
     DisposableEffect(context) {
         val sessionToken = SessionToken(context, ComponentName(context, MovizPlaybackService::class.java))
@@ -605,6 +614,30 @@ private fun InAppPlayerContent(
             delay(1600L)
             shortcutFeedbackText = null
         }
+    }
+
+    fun dialogueBoostFeedbackLabel(mode: DialogueBoostMode): String = when (mode) {
+        DialogueBoostMode.OFF -> "Dialogue Booster: Off"
+        DialogueBoostMode.CLEAR -> "Dialogue Booster: Clear Voice"
+        DialogueBoostMode.HIGH -> "Dialogue Booster: High Boost"
+    }
+
+    fun applyDialogueBoostMode(mode: DialogueBoostMode) {
+        if (isCastingRemote) {
+            showShortcutFeedback("Dialogue Booster applies to device audio only")
+            return
+        }
+        MovizPlaybackService.setDialogueBoostMode(context, mode)
+        showShortcutFeedback(dialogueBoostFeedbackLabel(mode))
+    }
+
+    fun cycleDialogueBoost() {
+        if (isCastingRemote) {
+            showShortcutFeedback("Dialogue Booster applies to device audio only")
+            return
+        }
+        val next = MovizPlaybackService.cycleDialogueBoostMode(context)
+        showShortcutFeedback(dialogueBoostFeedbackLabel(next))
     }
 
     fun realPlaybackPositionMs(player: Player?): Long {
@@ -1347,6 +1380,8 @@ private fun InAppPlayerContent(
             val subsEnabledGlobally = PlaybackProgressStore.getSubtitlesEnabled(context)
             isSubtitlesManuallyOff = !subsEnabledGlobally
             seenSubtitleCueForCurrentTrack = false
+            hasWorkedSubtitleOnceForUrl = false
+            hasCheckedSubtitleAutoSwitchForUrl = false
             MovizPlaybackService.clearCues()
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
@@ -1913,6 +1948,8 @@ private fun InAppPlayerContent(
     LaunchedEffect(currentCueGroup, currentSelectedSubKey) {
         if (currentSelectedSubKey.isNotBlank() && currentCueGroup.cues.any { !it.text.isNullOrBlank() }) {
             seenSubtitleCueForCurrentTrack = true
+            hasWorkedSubtitleOnceForUrl = true
+            hasCheckedSubtitleAutoSwitchForUrl = true
         }
     }
 
@@ -1968,10 +2005,14 @@ private fun InAppPlayerContent(
         }
     }
 
-    // Detect empty/non-producing subtitle track during active playback and auto-switch to a working same-language track
+    // Check once on video play only: if initial subtitle track produces no cues, switch once to a working same-language track; once subtitles work or are manually changed, never auto-switch again
     LaunchedEffect(
         activePlayer,
+        currentUrl,
         currentSelectedSubKey,
+        hasAppliedGlobalSubtitleForUrl,
+        hasWorkedSubtitleOnceForUrl,
+        hasCheckedSubtitleAutoSwitchForUrl,
         seenSubtitleCueForCurrentTrack,
         isPlaying,
         isBuffering,
@@ -1979,7 +2020,16 @@ private fun InAppPlayerContent(
         subtitleTrackOptions
     ) {
         val activeTrack = currentSelectedSubtitleOption ?: return@LaunchedEffect
-        if (isSubtitlesManuallyOff || seenSubtitleCueForCurrentTrack || !isPlaying || isBuffering) return@LaunchedEffect
+        if (!hasAppliedGlobalSubtitleForUrl ||
+            hasWorkedSubtitleOnceForUrl ||
+            hasCheckedSubtitleAutoSwitchForUrl ||
+            isSubtitlesManuallyOff ||
+            seenSubtitleCueForCurrentTrack ||
+            !isPlaying ||
+            isBuffering
+        ) {
+            return@LaunchedEffect
+        }
 
         val sameLanguageAlternatives = subtitleTrackOptions.filter { cand ->
             val candKey = "${cand.groupIndex}:${cand.trackIndex}"
@@ -1996,11 +2046,19 @@ private fun InAppPlayerContent(
         var elapsed = 0L
         while (elapsed < thresholdMs) {
             delay(500L)
-            if (seenSubtitleCueForCurrentTrack || isSubtitlesManuallyOff) return@LaunchedEffect
+            if (seenSubtitleCueForCurrentTrack ||
+                hasWorkedSubtitleOnceForUrl ||
+                hasCheckedSubtitleAutoSwitchForUrl ||
+                isSubtitlesManuallyOff
+            ) {
+                return@LaunchedEffect
+            }
             if (isPlaying && !isBuffering) elapsed += 500L
         }
 
-        if (!seenSubtitleCueForCurrentTrack && !isSubtitlesManuallyOff) {
+        hasCheckedSubtitleAutoSwitchForUrl = true
+
+        if (!seenSubtitleCueForCurrentTrack && !hasWorkedSubtitleOnceForUrl && !isSubtitlesManuallyOff) {
             val nextWorking = sameLanguageAlternatives.firstOrNull() ?: return@LaunchedEffect
             failedSubtitleTrackKeys = failedSubtitleTrackKeys + currentSelectedSubKey
             seenSubtitleCueForCurrentTrack = false
@@ -2083,6 +2141,7 @@ private fun InAppPlayerContent(
         if (currentlySelected != null) {
             lastSelectedSubtitleTrack = currentlySelected
             isSubtitlesManuallyOff = true
+            hasCheckedSubtitleAutoSwitchForUrl = true
             PlaybackProgressStore.setSubtitlesEnabled(context, false)
             MovizPlaybackService.clearCues()
             player.trackSelectionParameters = player.trackSelectionParameters
@@ -2110,6 +2169,7 @@ private fun InAppPlayerContent(
             if (preferred != null) {
                 isSubtitlesManuallyOff = false
                 seenSubtitleCueForCurrentTrack = false
+                hasCheckedSubtitleAutoSwitchForUrl = true
                 PlaybackProgressStore.setSubtitlesEnabled(context, true)
                 PlaybackProgressStore.savePreferredSubtitleLanguage(
                     context,
@@ -2218,7 +2278,8 @@ private fun InAppPlayerContent(
 
         when (keyCode) {
             KeyEvent.KEYCODE_K,
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_HEADSETHOOK -> {
                 if (isDown && event.repeatCount == 0) {
                     val player = activePlayer
                     if (player != null) {
@@ -2297,6 +2358,14 @@ private fun InAppPlayerContent(
             KeyEvent.KEYCODE_VOLUME_MUTE -> {
                 if (isDown && event.repeatCount == 0) {
                     triggerToggleMute()
+                }
+                true
+            }
+
+            KeyEvent.KEYCODE_V -> {
+                if (isDown && event.repeatCount == 0) {
+                    cycleDialogueBoost()
+                    markControlInteraction()
                 }
                 true
             }
@@ -2770,6 +2839,7 @@ private fun InAppPlayerContent(
                 key(playbackDeviceInfo?.playbackType) {
                     ContentFrame(
                         player = activePlayer,
+                        surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
                         contentScale = if (isInPipMode) ContentScale.Fit else activeContentScale,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -2777,6 +2847,7 @@ private fun InAppPlayerContent(
                 AndroidView(
                     factory = { ctx ->
                         SubtitleView(ctx).apply {
+                            setBackgroundColor(AndroidColor.TRANSPARENT)
                             isClickable = false
                             isFocusable = false
                             setApplyEmbeddedStyles(true)
@@ -2929,6 +3000,11 @@ private fun InAppPlayerContent(
                 markControlInteraction()
                 activePopup = PlayerPopupMode.SHORTCUTS
             },
+            dialogueBoostMode = dialogueBoostMode,
+            onCycleDialogueBoost = {
+                markControlInteraction()
+                cycleDialogueBoost()
+            },
             shortcutFeedbackText = shortcutFeedbackText,
             playPauseFocusRequester = playPauseFocusRequester,
             onStartOver = {
@@ -2976,6 +3052,12 @@ private fun InAppPlayerContent(
                 audioTrackOptions = audioTrackOptions,
                 subtitleTrackOptions = subtitleTrackOptions,
                 isSwitchingQuality = isSwitchingQuality,
+                isCastingRemote = isCastingRemote,
+                dialogueBoostMode = dialogueBoostMode,
+                onSelectDialogueBoostMode = { boostMode ->
+                    markControlInteraction()
+                    applyDialogueBoostMode(boostMode)
+                },
                 seriesContent = session?.content,
                 currentSeasonNumber = currentSeasonNumber,
                 currentEpisodeNumber = currentEpisode?.episodeNumber,
@@ -3016,6 +3098,7 @@ private fun InAppPlayerContent(
                 onDisableSubtitles = {
                     val player = activePlayer ?: return@PlayerPopupOverlay
                     isSubtitlesManuallyOff = true
+                    hasCheckedSubtitleAutoSwitchForUrl = true
                     PlaybackProgressStore.setSubtitlesEnabled(context, false)
                     MovizPlaybackService.clearCues()
                     player.trackSelectionParameters = player.trackSelectionParameters
@@ -3029,6 +3112,7 @@ private fun InAppPlayerContent(
                     failedSubtitleTrackKeys = failedSubtitleTrackKeys - key
                     isSubtitlesManuallyOff = false
                     seenSubtitleCueForCurrentTrack = false
+                    hasCheckedSubtitleAutoSwitchForUrl = true
                     lastSelectedSubtitleTrack = track
                     PlaybackProgressStore.setSubtitlesEnabled(context, true)
                     PlaybackProgressStore.savePreferredSubtitleLanguage(

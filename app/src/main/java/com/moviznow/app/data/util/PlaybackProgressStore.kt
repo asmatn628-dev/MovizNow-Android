@@ -5,6 +5,7 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.EpisodeItem
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.player.DialogueBoostMode
 import org.json.JSONObject
 import java.util.Locale
 
@@ -183,6 +184,7 @@ object PlaybackProgressStore {
     private const val KEY_GLOBAL_SUBTITLES_ENABLED = "global_subtitles_enabled"
     private const val KEY_GLOBAL_SUBTITLE_LANG = "global_preferred_subtitle_lang"
     private const val KEY_GLOBAL_PLAYBACK_SPEED = "global_preferred_playback_speed"
+    private const val KEY_GLOBAL_DIALOGUE_BOOST = "global_dialogue_boost_mode"
 
     private val LANG_NORMALIZE_MAP = mapOf(
         "eng" to "en", "en" to "en", "english" to "en",
@@ -307,6 +309,19 @@ object PlaybackProgressStore {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getFloat(KEY_GLOBAL_PLAYBACK_SPEED, 1.0f)
         return if (raw in 0.25f..4.0f) raw else 1.0f
+    }
+
+    fun getDialogueBoostMode(context: Context): DialogueBoostMode {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_GLOBAL_DIALOGUE_BOOST, DialogueBoostMode.OFF.storageKey)
+        return DialogueBoostMode.fromStorageKey(raw)
+    }
+
+    fun setDialogueBoostMode(context: Context, mode: DialogueBoostMode) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_GLOBAL_DIALOGUE_BOOST, mode.storageKey)
+            .apply()
     }
 
     fun savePreferredQuality(

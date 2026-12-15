@@ -1,5 +1,6 @@
 package com.moviznow.app.data.player
 
+import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.cast.CastPlayer
@@ -12,12 +13,16 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.moviznow.app.data.util.PlaybackProgressStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,8 +37,30 @@ class MovizPlaybackService : MediaSessionService() {
         private val _currentCues = MutableStateFlow(CueGroup.EMPTY_TIME_ZERO)
         val currentCues: StateFlow<CueGroup> = _currentCues.asStateFlow()
 
+        private val dialogueBoostProcessor = DialogueBoostAudioProcessor()
+        private val _dialogueBoostMode = MutableStateFlow(DialogueBoostMode.OFF)
+        val dialogueBoostMode: StateFlow<DialogueBoostMode> = _dialogueBoostMode.asStateFlow()
+
         fun clearCues() {
             _currentCues.value = CueGroup.EMPTY_TIME_ZERO
+        }
+
+        fun syncDialogueBoostFromPrefs(context: Context) {
+            val saved = PlaybackProgressStore.getDialogueBoostMode(context)
+            dialogueBoostProcessor.mode = saved
+            _dialogueBoostMode.value = saved
+        }
+
+        fun setDialogueBoostMode(context: Context, mode: DialogueBoostMode) {
+            dialogueBoostProcessor.mode = mode
+            _dialogueBoostMode.value = mode
+            PlaybackProgressStore.setDialogueBoostMode(context, mode)
+        }
+
+        fun cycleDialogueBoostMode(context: Context): DialogueBoostMode {
+            val next = _dialogueBoostMode.value.next()
+            setDialogueBoostMode(context, next)
+            return next
         }
     }
 
@@ -59,6 +86,8 @@ class MovizPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        syncDialogueBoostFromPrefs(this)
+
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(PLAYER_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
@@ -78,7 +107,21 @@ class MovizPlaybackService : MediaSessionService() {
 
         val trackSelector = DefaultTrackSelector(this)
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(dialogueBoostProcessor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(trackSelector)
             .setAudioAttributes(

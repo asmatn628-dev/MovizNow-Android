@@ -326,6 +326,7 @@ object ClickHistoryUtils {
         var explicitTitle = ""
         var explicitClicks: Int? = null
         var explicitLinks: MutableMap<String, Int>? = null
+        var hasExplicitLinksField = false
         var lastClickedAt: String? = null
         var rawPlatform = ""
 
@@ -335,6 +336,7 @@ object ClickHistoryUtils {
                 label = raw.label.trim()
                 explicitTitle = raw.title.trim()
                 if (raw.clicks > 0) explicitClicks = raw.clicks
+                hasExplicitLinksField = true
                 if (raw.links.isNotEmpty()) {
                     explicitLinks = linkedMapOf()
                     raw.links.forEach { (k, v) ->
@@ -351,6 +353,7 @@ object ClickHistoryUtils {
                     explicitClicks = compact.second
                     explicitLinks = compact.third
                     explicitTitle = id
+                    hasExplicitLinksField = true
                 } else {
                     label = raw.trim()
                 }
@@ -363,6 +366,7 @@ object ClickHistoryUtils {
                     explicitClicks = compact.second
                     explicitLinks = compact.third
                     explicitTitle = raw.optString("title", "").ifBlank { raw.optString("t", "") }.trim().ifBlank { id }
+                    hasExplicitLinksField = true
                 } else {
                     id = raw.optString("id", "unknown").trim().ifBlank { "unknown" }
                     label = raw.optString("label", "").trim()
@@ -373,6 +377,7 @@ object ClickHistoryUtils {
                         else -> 0
                     }
                     if (rawC > 0) explicitClicks = rawC
+                    hasExplicitLinksField = raw.has("links") || raw.has("l")
                     val linksObj = raw.optJSONObject("links") ?: raw.optJSONObject("l")
                     if (linksObj != null) {
                         explicitLinks = linkedMapOf()
@@ -400,6 +405,7 @@ object ClickHistoryUtils {
                     explicitClicks = compact.second
                     explicitLinks = compact.third
                     explicitTitle = (raw["title"] ?: raw["t"])?.toString()?.trim().orEmpty().ifBlank { id }
+                    hasExplicitLinksField = true
                 } else {
                     id = raw["id"]?.toString()?.trim()?.ifBlank { "unknown" } ?: "unknown"
                     label = raw["label"]?.toString()?.trim().orEmpty()
@@ -408,6 +414,7 @@ object ClickHistoryUtils {
                     if (rawClicks != null && rawClicks > 0) {
                         explicitClicks = rawClicks
                     }
+                    hasExplicitLinksField = raw.containsKey("links") || raw.containsKey("l")
                     val linksMap = (raw["links"] as? Map<*, *>) ?: (raw["l"] as? Map<*, *>)
                     if (linksMap != null) {
                         explicitLinks = linkedMapOf()
@@ -440,19 +447,28 @@ object ClickHistoryUtils {
         val links = explicitLinks ?: linkedMapOf()
 
         if (label.isNotBlank()) {
-            val parts = label.split(" - ")
-            if (title.isBlank()) {
-                title = parts.firstOrNull()?.trim().orEmpty()
+            val remainderParts: List<String> = if (
+                explicitTitle.isNotBlank() &&
+                label.startsWith("$explicitTitle - ", ignoreCase = true)
+            ) {
+                val remainder = label.substring(explicitTitle.length + 3).trim()
+                if (remainder.isNotBlank()) remainder.split(" - ") else emptyList()
+            } else {
+                val parts = label.split(" - ")
+                if (title.isBlank()) {
+                    title = parts.firstOrNull()?.trim().orEmpty()
+                }
+                if (parts.size > 1) parts.drop(1) else emptyList()
             }
 
-            val tail = if (parts.size > 1) parts.last().trim() else ""
+            val tail = remainderParts.lastOrNull()?.trim().orEmpty()
             val timeMatch = Regex("^(\\d+)\\s+times?$", RegexOption.IGNORE_CASE).find(tail)
             if (clicks == 0) {
                 clicks = timeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
             }
 
-            if (links.isEmpty() && parts.size >= 2) {
-                val linkSegments = if (timeMatch != null) parts.drop(1).dropLast(1) else parts.drop(1)
+            if (!hasExplicitLinksField && links.isEmpty() && remainderParts.isNotEmpty()) {
+                val linkSegments = if (timeMatch != null) remainderParts.dropLast(1) else remainderParts
                 val joinedLinks = linkSegments.joinToString(" - ").trim()
                 if (joinedLinks.isNotBlank() && !Regex("^\\d+\\s+times?$", RegexOption.IGNORE_CASE).matches(joinedLinks)) {
                     joinedLinks.split(",").forEach { rawName ->
@@ -510,6 +526,29 @@ object ClickHistoryUtils {
         val mergedMap = linkedMapOf<String, ClickHistoryEntry>()
         val deltaTouchedKeys = linkedSetOf<String>()
 
+        val pendingDeltaIds = hashSetOf<String>()
+        val pendingDeltaTitles = hashSetOf<String>()
+        pendingDeltas?.values?.forEach { delta ->
+            val cleanId = delta.id.trim()
+            if (cleanId.isNotBlank() && cleanId != "unknown") {
+                pendingDeltaIds.add(cleanId)
+            }
+            val normTitle = delta.title.trim().lowercase(Locale.ROOT)
+            if (normTitle.isNotBlank()) {
+                pendingDeltaTitles.add(normTitle)
+            }
+        }
+
+        fun isCoveredByPendingDelta(id: String, title: String): Boolean {
+            if (pendingDeltas.isNullOrEmpty()) return false
+            val cleanId = id.trim()
+            if (cleanId.isNotBlank() && cleanId != "unknown" && pendingDeltaIds.contains(cleanId)) {
+                return true
+            }
+            val normTitle = title.trim().lowercase(Locale.ROOT)
+            return normTitle.isNotBlank() && pendingDeltaTitles.contains(normTitle)
+        }
+
         fun findExistingKey(id: String, title: String): String? {
             val cleanId = id.trim()
             val normTitle = title.trim().lowercase(Locale.ROOT)
@@ -529,13 +568,17 @@ object ClickHistoryUtils {
             return null
         }
 
-        fun mergeBaseline(rawList: List<Any?>) {
+        fun mergeBaseline(rawList: List<Any?>, skipPendingCovered: Boolean) {
             for (raw in rawList) {
                 val parsed = parseClickHistoryEntry(
                     raw = raw,
                     defaultPlatform = defaultPlatform,
                     skipWebTagged = skipWebTagged
                 ) ?: continue
+                // Skip localHistory entries that already have unsynced deltas in pendingDeltas so they aren't double-counted
+                if (skipPendingCovered && isCoveredByPendingDelta(parsed.id, parsed.title)) {
+                    continue
+                }
                 val existingKey = findExistingKey(parsed.id, parsed.title)
                 if (existingKey != null) {
                     val existing = mergedMap[existingKey]!!
@@ -567,9 +610,9 @@ object ClickHistoryUtils {
             }
         }
 
-        // Baseline: server entries (newest-first on server) then cached local entries
-        mergeBaseline(serverHistory)
-        mergeBaseline(localHistory)
+        // Baseline: server entries (newest-first on server) then cached local entries (excluding pending-covered items)
+        mergeBaseline(serverHistory, skipPendingCovered = false)
+        mergeBaseline(localHistory, skipPendingCovered = true)
 
         // Apply pending deltas and collect touched keys so newest local activity moves to front
         val pendingEntriesOrdered = mutableListOf<Pair<String, ClickHistoryEntry>>()

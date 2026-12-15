@@ -1783,11 +1783,17 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
 
+        fun formatActionLabel(emoji: String, rawLabel: String?, fallbackText: String): String {
+            val clean = rawLabel?.trim()?.takeIf { it.isNotBlank() } ?: return "$emoji $fallbackText"
+            val firstCp = clean.codePointAt(0)
+            return if (!Character.isLetterOrDigit(firstCp)) clean else "$emoji $clean"
+        }
+
         if (isOrderAlert && orderId.isNotBlank()) {
             builder
-                .addAction(0, "Approve", buildOrderQuickActionBroadcastIntent("approve", notificationId * 10 + 1))
-                .addAction(0, "Decline", buildOrderQuickActionBroadcastIntent("decline", notificationId * 10 + 2))
-                .addAction(0, "Review", buildAdminOrderActionPendingIntent("review", notificationId * 10 + 3))
+                .addAction(0, "✓ Approve", buildOrderQuickActionBroadcastIntent("approve", notificationId * 10 + 1))
+                .addAction(0, "✕ Decline", buildOrderQuickActionBroadcastIntent("decline", notificationId * 10 + 2))
+                .addAction(0, "👁 Review", buildAdminOrderActionPendingIntent("review", notificationId * 10 + 3))
         } else {
             val contentIdFromPayload = dataMap["contentId"]?.trim().orEmpty().ifBlank {
                 if (destination is DeepLinkDestination.Content) destination.id else ""
@@ -1807,7 +1813,7 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
 
             when {
                 isContentNotification -> {
-                    val primaryLabel = customLabel ?: "Watch Now"
+                    val primaryLabel = formatActionLabel("▶", customLabel, "Watch Now")
                     builder.addAction(0, primaryLabel, pendingIntent)
                     if (contentIdFromPayload.isNotBlank() || assignedIdsRaw.isNotBlank()) {
                         val watchLaterPi = buildWatchLaterBroadcastIntent(
@@ -1815,9 +1821,9 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                             assignedContentIds = assignedIdsRaw,
                             requestCode = notificationId * 10 + 6
                         )
-                        builder.addAction(0, "+ Watch Later", watchLaterPi)
+                        builder.addAction(0, "➕ Watch Later", watchLaterPi)
                     }
-                    builder.addAction(0, "Dismiss", dismissPi)
+                    builder.addAction(0, "✕ Dismiss", dismissPi)
                 }
 
                 isMembershipExpiry -> {
@@ -1832,22 +1838,26 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                         )
                     }
                     builder
-                        .addAction(0, customLabel ?: "Renew Plan", renewPi)
-                        .addAction(0, "Dismiss", dismissPi)
+                        .addAction(0, formatActionLabel("⭐", customLabel, "Renew Plan"), renewPi)
+                        .addAction(0, "✕ Dismiss", dismissPi)
                 }
 
                 isOrderStatusOrUpdate -> {
-                    val primaryLabel = customLabel ?: if (msgType == "order_declined") "View Plans" else "Start Watching"
+                    val primaryLabel = if (msgType == "order_declined") {
+                        formatActionLabel("↻", customLabel, "View Plans")
+                    } else {
+                        formatActionLabel("▶", customLabel, "Start Watching")
+                    }
                     builder
                         .addAction(0, primaryLabel, pendingIntent)
-                        .addAction(0, "Dismiss", dismissPi)
+                        .addAction(0, "✕ Dismiss", dismissPi)
                 }
 
                 else -> {
-                    val openLabel = customLabel ?: "Open"
+                    val openLabel = formatActionLabel("🔗", customLabel, "Open")
                     builder
                         .addAction(0, openLabel, pendingIntent)
-                        .addAction(0, "Dismiss", dismissPi)
+                        .addAction(0, "✕ Dismiss", dismissPi)
                 }
             }
         }

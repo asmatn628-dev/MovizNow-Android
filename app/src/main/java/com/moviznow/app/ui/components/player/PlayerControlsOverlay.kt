@@ -42,8 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.cast.MediaRouteButton
 import androidx.media3.common.util.UnstableApi
+import com.moviznow.app.data.player.DialogueBoostMode
 import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
@@ -111,15 +112,13 @@ fun PlayerControlsOverlay(
     onOpenAudioPopup: () -> Unit,
     onOpenSubtitlesPopup: () -> Unit,
     onOpenShortcutsPopup: () -> Unit = {},
+    dialogueBoostMode: DialogueBoostMode = DialogueBoostMode.OFF,
+    onCycleDialogueBoost: () -> Unit = {},
     shortcutFeedbackText: String? = null,
     playPauseFocusRequester: FocusRequester? = null,
     onStartOver: () -> Unit,
     onRetry: () -> Unit
 ) {
-    val context = LocalContext.current
-    var showRemainingTime by remember {
-        mutableStateOf(PlaybackProgressStore.getPlayerShowRemainingTime(context))
-    }
     val isSlidingGesture = hudType == PlayerHudType.BRIGHTNESS || hudType == PlayerHudType.VOLUME
     val showActionControls = visible && !isLocked && !isHolding2x && !isSlidingGesture
 
@@ -215,8 +214,7 @@ fun PlayerControlsOverlay(
             Surface(
                 color = Color(0xFF0E1015).copy(alpha = 0.88f),
                 shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.65f)),
-                shadowElevation = 6.dp
+                border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.65f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -680,7 +678,6 @@ fun PlayerControlsOverlay(
                             onClick = onTogglePlayPause,
                             shape = CircleShape,
                             color = Emerald500,
-                            shadowElevation = 8.dp,
                             modifier = Modifier
                                 .size(66.dp)
                                 .then(
@@ -802,25 +799,32 @@ fun PlayerControlsOverlay(
 
                         if (durationMs > 0L) {
                             val remainingMs = (durationMs - displayPosMs).coerceAtLeast(0L)
-                            Text(
-                                text = if (showRemainingTime) {
-                                    "-${PlaybackProgressStore.formatDurationMs(remainingMs)} left"
-                                } else {
-                                    "${(playedFraction * 100f).roundToInt()}%"
-                                },
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                color = Color(0xFFA1A1AA),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        val next = !showRemainingTime
-                                        showRemainingTime = next
-                                        PlaybackProgressStore.setPlayerShowRemainingTime(context, next)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            val playedPct = (playedFraction * 100f).roundToInt()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "$playedPct%",
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    color = if (isScrubbing) Emerald500 else Color(0xFFD4D4D8),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "•",
+                                    color = Color.White.copy(alpha = 0.35f),
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = "-${PlaybackProgressStore.formatDurationMs(remainingMs)} left",
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    color = Color(0xFFA1A1AA),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
 
@@ -892,6 +896,15 @@ fun PlayerControlsOverlay(
                             highlighted = false,
                             onClick = onOpenAudioPopup
                         )
+                        if (!isCastingRemote) {
+                            PlayerActionPill(
+                                icon = Icons.Default.RecordVoiceOver,
+                                label = dialogueBoostMode.shortLabel,
+                                highlighted = dialogueBoostMode != DialogueBoostMode.OFF,
+                                onClick = onCycleDialogueBoost,
+                                modifier = Modifier.testTag("player_dialogue_boost_pill")
+                            )
+                        }
                         PlayerActionPill(
                             icon = Icons.Default.Subtitles,
                             label = "CC",
@@ -933,7 +946,6 @@ fun PlayerControlsOverlay(
                 color = Color(0xFF101217).copy(alpha = 0.92f),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.7f)),
-                shadowElevation = 6.dp,
                 modifier = Modifier.tvFocusTarget(
                     label = "Play Next Episode",
                     category = "BUTTON",
@@ -1181,8 +1193,7 @@ private fun VerticalGestureHud(
     Surface(
         color = Color(0xFF0E1015).copy(alpha = 0.88f),
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
-        shadowElevation = 8.dp
+        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f))
     ) {
         Column(
             modifier = Modifier
@@ -1222,7 +1233,8 @@ private fun PlayerActionPill(
     icon: ImageVector,
     label: String,
     highlighted: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
@@ -1232,8 +1244,8 @@ private fun PlayerActionPill(
             width = 1.dp,
             color = if (highlighted) Emerald500.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f)
         ),
-        modifier = Modifier
-            .defaultMinSize(minHeight = 40.dp)
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
             .tvFocusTarget(
                 label = label,
                 category = "BUTTON",
