@@ -1180,7 +1180,7 @@ private fun InAppPlayerContent(
             val extracted = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
             if (HubcloudExtractor.isExtractablePageUrl(rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, rawUrl)) {
                 isSwitchingEpisode = false
-                showShortcutFeedback("Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)")
+                showShortcutFeedback(extracted.errorMessage?.takeIf { it.isNotBlank() } ?: "Unable to extract stream right now")
                 return@launch
             }
             val sortedCands = StreamExtractor.sortStreamCandidates(extracted.candidates)
@@ -1943,7 +1943,7 @@ private fun InAppPlayerContent(
             }
             if (HubcloudExtractor.isExtractablePageUrl(option.rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, option.rawUrl)) {
                 isSwitchingQuality = false
-                showShortcutFeedback("Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)")
+                showShortcutFeedback(extracted.errorMessage?.takeIf { it.isNotBlank() } ?: "Unable to extract stream right now")
                 return@launch
             }
             val sortedCandidates = StreamExtractor.sortStreamCandidates(extracted.candidates)

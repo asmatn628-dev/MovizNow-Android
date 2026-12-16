@@ -1333,7 +1333,9 @@ class MainActivity : AppCompatActivity() {
                                     linkName = link.name.ifBlank { resolvedQuality },
                                     linkUrl = rawUrl,
                                     linkSize = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else "",
-                                    formattedTitle = formattedTitle
+                                    formattedTitle = formattedTitle,
+                                    failureReason = result.failureReason,
+                                    errorMessage = result.errorMessage.orEmpty()
                                 )
                                 showExtractionErrorDialog = true
                                 return@launch
@@ -1363,7 +1365,13 @@ class MainActivity : AppCompatActivity() {
                                     linkName = link.name.ifBlank { resolvedQuality },
                                     linkUrl = rawUrl,
                                     linkSize = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else "",
-                                    formattedTitle = formattedTitle
+                                    formattedTitle = formattedTitle,
+                                    failureReason = if (e is java.io.IOException) {
+                                        com.moviznow.app.data.model.ExtractionFailureReason.NETWORK_ERROR
+                                    } else {
+                                        com.moviznow.app.data.model.ExtractionFailureReason.BACKEND_ERROR
+                                    },
+                                    errorMessage = e.localizedMessage.orEmpty()
                                 )
                                 showExtractionErrorDialog = true
                             } else {

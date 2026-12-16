@@ -1,6 +1,7 @@
 package com.moviznow.app.data.extractor
 
 import com.moviznow.app.data.model.CandidateLink
+import com.moviznow.app.data.model.ExtractionFailureReason
 import com.moviznow.app.data.model.ExtractionResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -326,6 +328,14 @@ object HubcloudExtractor {
         return if (isBlockedUrl(trimmed)) "" else trimmed
     }
 
+    private class HttpFetchException(val code: Int, message: String) : Exception(message)
+
+    private data class BackendApiOutcome(
+        val result: ExtractionResult? = null,
+        val failureReason: ExtractionFailureReason = ExtractionFailureReason.BACKEND_ERROR,
+        val isConfirmedMissing: Boolean = false
+    )
+
     private fun isCloudflareOrBlockHtml(html: String): Boolean {
         val trimmed = html.trim()
         if (trimmed.length < 150) return true
@@ -338,6 +348,35 @@ object HubcloudExtractor {
             sample.contains("enable javascript and cookies") ||
             sample.contains("error 1005") ||
             sample.contains("banned the autonomous system")
+    }
+
+    private fun isExplicitNotFoundHtml(html: String): Boolean {
+        if (html.isBlank() || isCloudflareOrBlockHtml(html)) return false
+        val sample = html.take(20000).lowercase()
+        return sample.contains("file not found") ||
+            sample.contains("404 not found") ||
+            sample.contains("page not found") ||
+            sample.contains("file has been deleted") ||
+            sample.contains("file was deleted") ||
+            sample.contains("this file does not exist") ||
+            sample.contains("no such file") ||
+            sample.contains("link has expired") ||
+            sample.contains("link expired")
+    }
+
+    private fun hasHubcloudStructureMarkers(html: String): Boolean {
+        if (html.length < 200 || isCloudflareOrBlockHtml(html)) return false
+        val sample = html.take(30000).lowercase()
+        return sample.contains("hubcloud") ||
+            sample.contains("vcloud") ||
+            sample.contains("hubdrive") ||
+            sample.contains("gamerxyt") ||
+            sample.contains("file size") ||
+            sample.contains("generate direct download link") ||
+            sample.contains("id=\"download\"") ||
+            sample.contains("id='download'") ||
+            sample.contains("pixeldrain") ||
+            sample.contains("fsl")
     }
 
     /**
@@ -380,7 +419,8 @@ object HubcloudExtractor {
                 directUrl = null,
                 candidates = emptyList(),
                 isSuccess = false,
-                errorMessage = "Empty stream URL"
+                errorMessage = "Empty stream URL",
+                failureReason = ExtractionFailureReason.BACKEND_ERROR
             )
         }
 
@@ -392,7 +432,8 @@ object HubcloudExtractor {
                 directUrl = null,
                 candidates = emptyList(),
                 isSuccess = false,
-                errorMessage = "Excluded stream host"
+                errorMessage = "Excluded stream host",
+                failureReason = ExtractionFailureReason.SERVERS_MISSING
             )
         }
 
@@ -405,7 +446,8 @@ object HubcloudExtractor {
                     directUrl = null,
                     candidates = emptyList(),
                     isSuccess = false,
-                    errorMessage = "Blocked or unavailable PixelDrain link"
+                    errorMessage = "Blocked or unavailable PixelDrain link",
+                    failureReason = ExtractionFailureReason.SERVERS_MISSING
                 )
             }
             return@withContext ExtractionResult(
@@ -430,6 +472,12 @@ object HubcloudExtractor {
         var fslv2DirectUrl: String? = null
         var fslDirectUrl: String? = null
         val extraCandidates = mutableListOf<CandidateLink>()
+
+        var directSawNotFound = false
+        var directHitCloudflare = false
+        var directHitIoException = false
+        var directHitHttpServerError = false
+        var directConfirmedValidHubcloudPage = false
 
         try {
             val visitedUrls = mutableSetOf<String>()
@@ -458,7 +506,17 @@ object HubcloudExtractor {
                 }
 
                 if (isCloudflareOrBlockHtml(hopHtml)) {
+                    directHitCloudflare = true
                     break
+                }
+
+                if (isExplicitNotFoundHtml(hopHtml)) {
+                    directSawNotFound = true
+                    break
+                }
+
+                if (hasHubcloudStructureMarkers(hopHtml)) {
+                    directConfirmedValidHubcloudPage = true
                 }
 
                 parseStreamsFromHtml(
@@ -516,21 +574,58 @@ object HubcloudExtractor {
                     directUrl = bestDirectUrl,
                     candidates = candidates,
                     isSuccess = true,
-                    errorMessage = null
+                    errorMessage = null,
+                    failureReason = ExtractionFailureReason.NONE
                 )
             }
+        } catch (httpErr: HttpFetchException) {
+            when (httpErr.code) {
+                404, 410 -> directSawNotFound = true
+                403, 503 -> directHitCloudflare = true
+                else -> directHitHttpServerError = true
+            }
+        } catch (_: IOException) {
+            directHitIoException = true
         } catch (_: Exception) {
-            // Fall through cleanly to MovizNow backend extractor
+            directHitHttpServerError = true
         }
 
-        // Fallback to MovizNow backend extractor (uses server cache first, then force refresh)
-        val backendResult = extractViaBackendApi(trimmedRaw, force = false)
-            ?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
-            ?: extractViaBackendApi(trimmedRaw, force = true)
-                ?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+        val directConfirmedMissing = directSawNotFound ||
+            (directConfirmedValidHubcloudPage && !directHitCloudflare && !directHitIoException && !directHitHttpServerError)
 
-        if (backendResult != null && backendResult.isSuccess && !backendResult.directUrl.isNullOrBlank()) {
-            return@withContext backendResult
+        // Fallback to MovizNow backend extractor (uses server cache first, then force refresh)
+        val firstOutcome = extractViaBackendApi(trimmedRaw, force = false)
+        val firstValid = firstOutcome.result?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+        if (firstValid != null && firstValid.isSuccess && !firstValid.directUrl.isNullOrBlank()) {
+            return@withContext firstValid
+        }
+
+        val secondOutcome = extractViaBackendApi(trimmedRaw, force = true)
+        val secondValid = secondOutcome.result?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+        if (secondValid != null && secondValid.isSuccess && !secondValid.directUrl.isNullOrBlank()) {
+            return@withContext secondValid
+        }
+
+        val finalReason = when {
+            secondOutcome.isConfirmedMissing || firstOutcome.isConfirmedMissing -> ExtractionFailureReason.SERVERS_MISSING
+            directConfirmedMissing && (secondOutcome.failureReason == ExtractionFailureReason.BACKEND_ERROR || secondOutcome.failureReason == ExtractionFailureReason.CLOUDFLARE_BLOCKED) ->
+                ExtractionFailureReason.SERVERS_MISSING
+            secondOutcome.failureReason == ExtractionFailureReason.CLOUDFLARE_BLOCKED || directHitCloudflare ->
+                ExtractionFailureReason.CLOUDFLARE_BLOCKED
+            secondOutcome.failureReason == ExtractionFailureReason.NETWORK_ERROR || directHitIoException ->
+                ExtractionFailureReason.NETWORK_ERROR
+            else -> ExtractionFailureReason.BACKEND_ERROR
+        }
+
+        val finalMessage = when (finalReason) {
+            ExtractionFailureReason.SERVERS_MISSING ->
+                "Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)"
+            ExtractionFailureReason.NETWORK_ERROR ->
+                "Internet connection error or timeout. Please check your connection and try again."
+            ExtractionFailureReason.CLOUDFLARE_BLOCKED ->
+                "Source server is temporarily protected or blocked. Please try again shortly."
+            else ->
+                "Extraction server is temporarily unavailable. Please try again shortly."
         }
 
         ExtractionResult(
@@ -538,11 +633,12 @@ object HubcloudExtractor {
             directUrl = null,
             candidates = emptyList(),
             isSuccess = false,
-            errorMessage = "Link expired or failed (Pixeldrain, FSL & FSL2 unavailable)"
+            errorMessage = finalMessage,
+            failureReason = finalReason
         )
     }
 
-    private fun extractViaBackendApi(rawUrl: String, force: Boolean): ExtractionResult? {
+    private fun extractViaBackendApi(rawUrl: String, force: Boolean): BackendApiOutcome {
         return try {
             val isVcloud = rawUrl.contains("vcloud", ignoreCase = true)
             val payload = JSONObject().apply {
@@ -559,12 +655,30 @@ object HubcloudExtractor {
                 .build()
 
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
+                if (!res.isSuccessful) {
+                    return BackendApiOutcome(failureReason = ExtractionFailureReason.BACKEND_ERROR)
+                }
                 val body = res.body?.string().orEmpty()
-                if (body.isBlank()) return null
+                if (body.isBlank()) {
+                    return BackendApiOutcome(failureReason = ExtractionFailureReason.BACKEND_ERROR)
+                }
                 val obj = JSONObject(body)
-                if (obj.optBoolean("isNotFound", false) || obj.optBoolean("isCloudflare", false)) {
-                    return null
+                if (obj.optBoolean("isCloudflare", false)) {
+                    return BackendApiOutcome(failureReason = ExtractionFailureReason.CLOUDFLARE_BLOCKED)
+                }
+                if (obj.optBoolean("isBackendError", false)) {
+                    return BackendApiOutcome(failureReason = ExtractionFailureReason.BACKEND_ERROR)
+                }
+
+                val explicitNotFound = obj.optBoolean("isNotFound", false)
+                val explicitServersMissing = obj.optBoolean("isServersMissing", false)
+                val extractionCompleted = obj.optBoolean("extractionCompleted", false)
+
+                if (explicitNotFound) {
+                    return BackendApiOutcome(
+                        failureReason = ExtractionFailureReason.SERVERS_MISSING,
+                        isConfirmedMissing = true
+                    )
                 }
 
                 val parsedCandidates = mutableListOf<CandidateLink>()
@@ -607,19 +721,42 @@ object HubcloudExtractor {
                     parsedCandidates.add(0, CandidateLink("Direct Server", normalizedTop))
                 }
 
-                if (parsedCandidates.isEmpty()) return null
-                ExtractionResult(
+                if (parsedCandidates.isEmpty()) {
+                    return if (explicitServersMissing || extractionCompleted) {
+                        BackendApiOutcome(
+                            failureReason = ExtractionFailureReason.SERVERS_MISSING,
+                            isConfirmedMissing = true
+                        )
+                    } else {
+                        BackendApiOutcome(failureReason = ExtractionFailureReason.BACKEND_ERROR)
+                    }
+                }
+
+                val extractionResult = ExtractionResult(
                     originalUrl = rawUrl,
                     directUrl = parsedCandidates.first().url,
                     candidates = parsedCandidates,
                     title = obj.optString("title", ""),
                     size = obj.optString("size", ""),
                     isSuccess = true,
-                    errorMessage = null
+                    errorMessage = null,
+                    failureReason = ExtractionFailureReason.NONE
                 )
+                if (StreamExtractor.hasValidExtractedStream(extractionResult, rawUrl)) {
+                    BackendApiOutcome(result = extractionResult)
+                } else if (explicitServersMissing || extractionCompleted) {
+                    BackendApiOutcome(
+                        failureReason = ExtractionFailureReason.SERVERS_MISSING,
+                        isConfirmedMissing = true
+                    )
+                } else {
+                    BackendApiOutcome(failureReason = ExtractionFailureReason.BACKEND_ERROR)
+                }
             }
+        } catch (_: IOException) {
+            BackendApiOutcome(failureReason = ExtractionFailureReason.NETWORK_ERROR)
         } catch (_: Exception) {
-            null
+            BackendApiOutcome(failureReason = ExtractionFailureReason.BACKEND_ERROR)
         }
     }
 
@@ -631,7 +768,7 @@ object HubcloudExtractor {
         }
         client.newCall(reqBuilder.build()).execute().use { response ->
             if (response.code >= 400) {
-                throw IllegalStateException("HTTP ${response.code} fetching $url")
+                throw HttpFetchException(response.code, "HTTP ${response.code} fetching $url")
             }
             val finalHost = response.request.url.host
             if (response.isSuccessful && isHubcloudHost(finalHost)) {

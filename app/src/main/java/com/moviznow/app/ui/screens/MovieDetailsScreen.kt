@@ -706,7 +706,9 @@ fun MovieDetailsScreen(
                     seasonNumber = seasonNumber,
                     episodeNumber = episode?.episodeNumber,
                     episodeTitle = episode?.title.orEmpty(),
-                    formattedTitle = label
+                    formattedTitle = label,
+                    failureReason = result.failureReason,
+                    errorMessage = result.errorMessage.orEmpty()
                 )
                 showExtractionErrorDialog = true
             }
@@ -1022,7 +1024,9 @@ fun MovieDetailsScreen(
                         seasonNumber = chosenSeason.seasonNumber,
                         episodeNumber = chosenEp.episodeNumber,
                         episodeTitle = chosenEp.title,
-                        formattedTitle = playbackTitle
+                        formattedTitle = playbackTitle,
+                        failureReason = result.failureReason,
+                        errorMessage = result.errorMessage.orEmpty()
                     )
                     showExtractionErrorDialog = true
                 }
@@ -1151,7 +1155,9 @@ fun MovieDetailsScreen(
                         linkName = chosenLink.name.ifBlank { resolvedQuality },
                         linkUrl = rawUrl,
                         linkSize = if (chosenLink.size.isNotBlank()) "${chosenLink.size} ${chosenLink.unit}".trim() else "",
-                        formattedTitle = playbackTitle
+                        formattedTitle = playbackTitle,
+                        failureReason = result.failureReason,
+                        errorMessage = result.errorMessage.orEmpty()
                     )
                     showExtractionErrorDialog = true
                 }

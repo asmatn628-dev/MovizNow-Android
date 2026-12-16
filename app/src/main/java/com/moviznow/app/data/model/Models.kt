@@ -325,6 +325,14 @@ data class MembershipPlan(
     val isPopular: Boolean = false
 )
 
+enum class ExtractionFailureReason {
+    NONE,
+    SERVERS_MISSING,
+    NETWORK_ERROR,
+    BACKEND_ERROR,
+    CLOUDFLARE_BLOCKED
+}
+
 data class ExtractionResult(
     val originalUrl: String,
     val directUrl: String? = null,
@@ -332,7 +340,8 @@ data class ExtractionResult(
     val title: String = "",
     val size: String = "",
     val isSuccess: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val failureReason: ExtractionFailureReason = ExtractionFailureReason.NONE
 )
 
 data class CandidateLink(

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.model.ExtractionFailureReason
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.FirestoreRepository
 import com.moviznow.app.data.context.LanguageManager
@@ -75,7 +76,9 @@ data class FailedExtractionInfo(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val episodeTitle: String = "",
-    val formattedTitle: String = ""
+    val formattedTitle: String = "",
+    val failureReason: ExtractionFailureReason = ExtractionFailureReason.NONE,
+    val errorMessage: String = ""
 )
 
 @Composable
@@ -127,6 +130,10 @@ fun ExtractionErrorDialog(
             (targetContent?.seasons?.isNotEmpty() == true) ||
             effectiveInfo.seasonNumber != null ||
             effectiveInfo.episodeNumber != null
+        val isExactServersMissing = effectiveInfo.failureReason == ExtractionFailureReason.SERVERS_MISSING
+        val isNetworkError = !isExactServersMissing && effectiveInfo.failureReason == ExtractionFailureReason.NETWORK_ERROR
+        val isCloudflareError = !isExactServersMissing && effectiveInfo.failureReason == ExtractionFailureReason.CLOUDFLARE_BLOCKED
+        val accentColor = if (isExactServersMissing) Color(0xFFEF4444) else Color(0xFFF59E0B)
 
         val cleanId = effectiveInfo.linkId.trim()
         val cleanUrl = effectiveInfo.linkUrl.trim()
@@ -219,7 +226,7 @@ fun ExtractionErrorDialog(
                     .background(MaterialTheme.colorScheme.surface)
                     .border(
                         1.dp,
-                        Color(0xFFEF4444).copy(alpha = 0.4f),
+                        accentColor.copy(alpha = 0.4f),
                         RoundedCornerShape(if (isLandscape) 20.dp else 24.dp)
                     )
                     .pointerInput(Unit) { detectTapGestures {} }
@@ -241,26 +248,35 @@ fun ExtractionErrorDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFEF4444).copy(alpha = 0.14f)),
+                                .background(accentColor.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = Color(0xFFEF4444),
+                                tint = accentColor,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = languageManager.t("Link Expired or Failed"),
+                                text = when {
+                                    isExactServersMissing -> languageManager.t("Link Expired or Failed")
+                                    isNetworkError -> languageManager.t("Connection Failed")
+                                    else -> languageManager.t("Extraction Unavailable")
+                                },
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = if (isLandscape) 16.sp else 18.sp
                             )
                             Text(
-                                text = languageManager.t("Pixeldrain, FSL & FSL2 servers unavailable"),
-                                color = Color(0xFFEF4444),
+                                text = when {
+                                    isExactServersMissing -> languageManager.t("Pixeldrain, FSL & FSL2 servers unavailable")
+                                    isNetworkError -> languageManager.t("Internet connection or timeout error")
+                                    isCloudflareError -> languageManager.t("Source protection blocked request")
+                                    else -> languageManager.t("Backend or source server error")
+                                },
+                                color = accentColor,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.5.sp
                             )
@@ -286,7 +302,11 @@ fun ExtractionErrorDialog(
                     }
 
                     Text(
-                        text = languageManager.t("This link is expired or failed to extract Pixeldrain, FSL, or FSL2 servers. Please report it to the admin or message the admin directly."),
+                        text = when {
+                            isExactServersMissing -> languageManager.t("This link is expired or failed to extract Pixeldrain, FSL, or FSL2 servers. Please report it to the admin or message the admin directly.")
+                            isNetworkError -> languageManager.t("Unable to extract stream links due to an internet connection issue or timeout. Please check your connection and try again.")
+                            else -> languageManager.t("Unable to extract stream links because the extraction server or source host could not be reached. Please try again shortly.")
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = if (isLandscape) 12.5.sp else 13.5.sp,
                         lineHeight = if (isLandscape) 17.sp else 19.sp
@@ -388,8 +408,10 @@ fun ExtractionErrorDialog(
                         }
                     }
 
-                    val bannerText = reportFeedbackText ?: if (alreadyReported) {
-                        languageManager.t("Broken link reported to admin! You can also message the admin directly below.")
+                    val bannerText = if (isExactServersMissing) {
+                        reportFeedbackText ?: if (alreadyReported) {
+                            languageManager.t("Broken link reported to admin! You can also message the admin directly below.")
+                        } else null
                     } else null
                     val bannerIsError = reportFeedbackIsError && !alreadyReported
 
@@ -422,141 +444,143 @@ fun ExtractionErrorDialog(
                         }
                     }
 
-                    // 1. Report Admin Button
-                    Button(
-                        onClick = {
-                            if (userProfile == null || userProfile.isGuest || userProfile.uid.isBlank()) {
-                                onDismiss()
-                                onLoginPrompt()
-                                return@Button
-                            }
-                            if (alreadyReported) {
-                                Toast.makeText(
-                                    context,
-                                    "You have already reported this link. We are working on it!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                return@Button
-                            }
-                            val reportTargetContent = targetContent ?: ContentItem(
-                                id = "",
-                                title = effectiveInfo.formattedTitle.ifBlank { effectiveInfo.linkName.ifBlank { "Content" } },
-                                type = if (isSeriesContent) "series" else "movie"
-                            )
-                            scope.launch {
-                                isReporting = true
-                                val (ok, msg) = firestoreRepo?.reportBrokenLink(
-                                    content = reportTargetContent,
-                                    linkId = cleanId.ifBlank { cleanUrl.ifBlank { "unknown" } },
-                                    linkName = effectiveInfo.linkName.ifBlank { "Stream Link" },
-                                    linkUrl = cleanUrl,
-                                    seasonNumber = effectiveInfo.seasonNumber,
-                                    episodeNumber = effectiveInfo.episodeNumber
-                                ) ?: (false to "Unable to submit report right now")
-                                isReporting = false
-                                if (ok) {
-                                    reportedLocally = true
-                                    reportFeedbackIsError = false
-                                    reportFeedbackText = msg
-                                } else {
-                                    reportFeedbackIsError = true
-                                    reportFeedbackText = msg
+                    if (isExactServersMissing) {
+                        // 1. Report Admin Button (shown only when Pixeldrain, FSL & FSL2 are confirmed missing)
+                        Button(
+                            onClick = {
+                                if (userProfile == null || userProfile.isGuest || userProfile.uid.isBlank()) {
+                                    onDismiss()
+                                    onLoginPrompt()
+                                    return@Button
                                 }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                if (alreadyReported) {
+                                    Toast.makeText(
+                                        context,
+                                        "You have already reported this link. We are working on it!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@Button
+                                }
+                                val reportTargetContent = targetContent ?: ContentItem(
+                                    id = "",
+                                    title = effectiveInfo.formattedTitle.ifBlank { effectiveInfo.linkName.ifBlank { "Content" } },
+                                    type = if (isSeriesContent) "series" else "movie"
+                                )
+                                scope.launch {
+                                    isReporting = true
+                                    val (ok, msg) = firestoreRepo?.reportBrokenLink(
+                                        content = reportTargetContent,
+                                        linkId = cleanId.ifBlank { cleanUrl.ifBlank { "unknown" } },
+                                        linkName = effectiveInfo.linkName.ifBlank { "Stream Link" },
+                                        linkUrl = cleanUrl,
+                                        seasonNumber = effectiveInfo.seasonNumber,
+                                        episodeNumber = effectiveInfo.episodeNumber
+                                    ) ?: (false to "Unable to submit report right now")
+                                    isReporting = false
+                                    if (ok) {
+                                        reportedLocally = true
+                                        reportFeedbackIsError = false
+                                        reportFeedbackText = msg
+                                    } else {
+                                        reportFeedbackIsError = true
+                                        reportFeedbackText = msg
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = !isReporting && !alreadyReported,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (alreadyReported) Color(0xFFF59E0B) else Color(0xFFEF4444),
+                                contentColor = Color.White,
+                                disabledContainerColor = Color(0xFFF59E0B).copy(alpha = 0.25f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = btnHeight)
+                                .focusRequester(primaryBtnRequester)
+                                .tvFocusTarget(
+                                    label = if (alreadyReported) "Already Reported" else "Report Admin",
+                                    category = "DIALOG",
+                                    actionHint = "OK • Report",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
+                        ) {
+                            if (isReporting) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(languageManager.t("Sending Report..."), fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(
+                                    imageVector = if (alreadyReported) Icons.Default.CheckCircle else Icons.Default.ReportProblem,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (alreadyReported) {
+                                        languageManager.t("Already Reported to Admin")
+                                    } else {
+                                        languageManager.t("Report Admin")
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                        },
-                        enabled = !isReporting && !alreadyReported,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (alreadyReported) Color(0xFFF59E0B) else Color(0xFFEF4444),
-                            contentColor = Color.White,
-                            disabledContainerColor = Color(0xFFF59E0B).copy(alpha = 0.25f),
-                            disabledContentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = btnHeight)
-                            .focusRequester(primaryBtnRequester)
-                            .tvFocusTarget(
-                                label = if (alreadyReported) "Already Reported" else "Report Admin",
-                                category = "DIALOG",
-                                actionHint = "OK • Report",
-                                shape = RoundedCornerShape(12.dp),
-                                scaleOnFocus = 1.03f
-                            )
-                    ) {
-                        if (isReporting) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(languageManager.t("Sending Report..."), fontWeight = FontWeight.Bold)
-                        } else {
+                        }
+
+                        // 2. Message Admin Directly (WhatsApp with SMS fallback)
+                        Button(
+                            onClick = {
+                                val launchedWa = com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(
+                                    context = context,
+                                    phone = adminPhone,
+                                    message = whatsappMessage
+                                )
+                                if (!launchedWa) {
+                                    runCatching {
+                                        val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$adminPhone")).apply {
+                                            putExtra("sms_body", whatsappMessage)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(smsIntent)
+                                    }.onFailure {
+                                        Toast.makeText(context, "Unable to open messaging app", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF25D366),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = btnHeight)
+                                .tvFocusTarget(
+                                    label = "Message Admin Directly",
+                                    category = "DIALOG",
+                                    actionHint = "OK • WhatsApp",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.03f
+                                )
+                        ) {
                             Icon(
-                                imageVector = if (alreadyReported) Icons.Default.CheckCircle else Icons.Default.ReportProblem,
+                                imageVector = Icons.Default.Message,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (alreadyReported) {
-                                    languageManager.t("Already Reported to Admin")
-                                } else {
-                                    languageManager.t("Report Admin")
-                                },
+                                text = languageManager.t("Message Admin Directly"),
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                    }
-
-                    // 2. Message Admin Directly (WhatsApp with SMS fallback)
-                    Button(
-                        onClick = {
-                            val launchedWa = com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(
-                                context = context,
-                                phone = adminPhone,
-                                message = whatsappMessage
-                            )
-                            if (!launchedWa) {
-                                runCatching {
-                                    val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$adminPhone")).apply {
-                                        putExtra("sms_body", whatsappMessage)
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(smsIntent)
-                                }.onFailure {
-                                    Toast.makeText(context, "Unable to open messaging app", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF25D366),
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = btnHeight)
-                            .tvFocusTarget(
-                                label = "Message Admin Directly",
-                                category = "DIALOG",
-                                actionHint = "OK • WhatsApp",
-                                shape = RoundedCornerShape(12.dp),
-                                scaleOnFocus = 1.03f
-                            )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Message,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = languageManager.t("Message Admin Directly"),
-                            fontWeight = FontWeight.Bold
-                        )
                     }
 
                     // 3. Close Button
@@ -566,6 +590,7 @@ fun ExtractionErrorDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = if (isLandscape) 36.dp else 40.dp)
+                            .let { if (!isExactServersMissing) it.focusRequester(primaryBtnRequester) else it }
                             .tvFocusTarget(
                                 label = languageManager.t("Close"),
                                 category = "DIALOG",
