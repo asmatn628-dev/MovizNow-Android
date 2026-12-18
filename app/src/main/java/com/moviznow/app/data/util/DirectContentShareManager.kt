@@ -13,9 +13,28 @@ import kotlinx.coroutines.withContext
 
 object DirectContentShareManager {
 
-    private suspend fun processLink(link: StreamLink): StreamLink {
-        if (link.url.isBlank()) return link
-        val direct = ContentShareHelper.extractDirectLinkFast(link.url)
+    private suspend fun processLink(
+        contentId: String,
+        scope: LinkSlotScope,
+        link: StreamLink,
+        fallbackIndex: Int = 0,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): StreamLink? {
+        if (!CatalogLinkSanitizer.hasPlayableLink(link)) return null
+        val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+            scope = scope,
+            link = link,
+            fallbackIndex = fallbackIndex,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber
+        )
+        val direct = if (contentId.isNotBlank() && (link.url.isBlank() || CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(link.url))) {
+            ContentShareHelper.extractSlotLinkFast(contentId, slot)
+        } else {
+            ContentShareHelper.extractDirectLinkFast(link.url)
+        }
+        if (direct.isBlank()) return null
         val tiny = ContentShareHelper.generateTinyUrl(direct)
         return link.copy(url = tiny)
     }
@@ -71,17 +90,26 @@ object DirectContentShareManager {
             sb.append("📝 Subtitles: Available\n")
         }
 
-        if (content.sampleUrl.isNotBlank()) {
-            val sampleProcessed = ContentShareHelper.extractDirectLinkFast(content.sampleUrl)
-            val sampleTiny = ContentShareHelper.generateTinyUrl(sampleProcessed)
-            sb.append("📽️ Sample: $sampleTiny\n")
+        if (CatalogLinkSanitizer.contentHasPlayableSample(content)) {
+            val sampleLink = content.movieLinks.firstOrNull { it.isSample || it.id == "sample" }
+                ?: StreamLink(id = "sample", name = "Sample", url = content.sampleUrl, isSample = true, hasLink = true)
+            val sampleSlot = CatalogLinkSanitizer.buildSlotDescriptor(LinkSlotScope.SAMPLE, sampleLink)
+            val sampleDirect = if (content.id.isNotBlank() && (sampleLink.url.isBlank() || CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(sampleLink.url))) {
+                ContentShareHelper.extractSlotLinkFast(content.id, sampleSlot)
+            } else {
+                ContentShareHelper.extractDirectLinkFast(sampleLink.url)
+            }
+            if (sampleDirect.isNotBlank()) {
+                val sampleTiny = ContentShareHelper.generateTinyUrl(sampleDirect)
+                sb.append("📽️ Sample: $sampleTiny\n")
+            }
         }
         sb.append("\n")
 
         if (content.type.equals("movie", ignoreCase = true)) {
-            val validLinks = content.movieLinks.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
-            val processedLinks = validLinks.map { link ->
-                processLink(link)
+            val validLinks = content.movieLinks.filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
+            val processedLinks = validLinks.mapIndexedNotNull { idx, link ->
+                processLink(content.id, LinkSlotScope.MOVIE, link, fallbackIndex = idx)
             }.sortedWith { a, b ->
                 val pA = ContentShareHelper.getLinkPriority(a.name, a.url)
                 val pB = ContentShareHelper.getLinkPriority(b.name, b.url)
@@ -130,8 +158,16 @@ object DirectContentShareManager {
                 else if (content.year > 0) " (${content.year})" else ""
                 sb.append("\n📺 *Season ${season.seasonNumber}$yearStr*\n")
 
-                val zipProcessed = (season.seasonZipLinks).filter { it.url.isNotBlank() }.map { processLink(it) }
-                val mkvProcessed = (season.seasonMkvLinks).filter { it.url.isNotBlank() }.map { processLink(it) }
+                val zipProcessed = season.seasonZipLinks
+                    .filter { CatalogLinkSanitizer.hasPlayableLink(it) }
+                    .mapIndexedNotNull { idx, lk ->
+                        processLink(content.id, LinkSlotScope.ZIP, lk, fallbackIndex = idx, seasonNumber = season.seasonNumber)
+                    }
+                val mkvProcessed = season.seasonMkvLinks
+                    .filter { CatalogLinkSanitizer.hasPlayableLink(it) }
+                    .mapIndexedNotNull { idx, lk ->
+                        processLink(content.id, LinkSlotScope.MKV, lk, fallbackIndex = idx, seasonNumber = season.seasonNumber)
+                    }
 
                 if (zipProcessed.isNotEmpty()) {
                     sb.append("📦 *Full Season ZIP:*\n")
@@ -148,7 +184,7 @@ object DirectContentShareManager {
                     }
                 }
 
-                val availableEps = season.episodes.filter { !it.isUpcoming && it.links.any { l -> l.url.isNotBlank() } }
+                val availableEps = season.episodes.filter { !it.isUpcoming && CatalogLinkSanitizer.episodeHasPlayableLinks(it) }
                 if (availableEps.isNotEmpty()) {
                     sb.append("\n🎬 *Episodes:*\n")
                     for (ep in availableEps) {
@@ -156,7 +192,18 @@ object DirectContentShareManager {
                         val airDateStr = if (ep.airDate.isNotBlank()) " [${ContentFormatters.formatDateToMonDDYYYY(ep.airDate)}]" else ""
                         sb.append("E${ep.episodeNumber}: ${ep.title}$durStr$airDateStr\n")
 
-                        val processedEpLinks = ep.links.filter { it.url.isNotBlank() }.map { processLink(it) }
+                        val processedEpLinks = ep.links
+                            .filter { !it.isSample && CatalogLinkSanitizer.hasPlayableLink(it) }
+                            .mapIndexedNotNull { idx, lk ->
+                                processLink(
+                                    content.id,
+                                    LinkSlotScope.EPISODE,
+                                    lk,
+                                    fallbackIndex = idx,
+                                    seasonNumber = season.seasonNumber,
+                                    episodeNumber = ep.episodeNumber
+                                )
+                            }
                         processedEpLinks.forEach { l ->
                             val sizePart = if (l.size.isNotBlank()) " (${l.size}${l.unit})" else ""
                             sb.append("- ${l.name}$sizePart\n${l.url}\n")
@@ -164,7 +211,7 @@ object DirectContentShareManager {
                     }
                 }
 
-                val upcomingEps = season.episodes.filter { it.isUpcoming || it.links.none { l -> l.url.isNotBlank() } }
+                val upcomingEps = season.episodes.filter { it.isUpcoming || !CatalogLinkSanitizer.episodeHasPlayableLinks(it) }
                 if (upcomingEps.isNotEmpty()) {
                     sb.append("\n🗓️ *Upcoming Schedule:*\n")
                     for (ep in upcomingEps) {
@@ -190,7 +237,6 @@ object DirectContentShareManager {
         try {
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, title)
                 putExtra(Intent.EXTRA_TEXT, text)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

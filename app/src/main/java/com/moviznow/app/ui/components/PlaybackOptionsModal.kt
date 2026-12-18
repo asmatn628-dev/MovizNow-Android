@@ -62,6 +62,12 @@ fun PlaybackOptionsModal(
     isSeries: Boolean = false,
     isZip: Boolean = false,
     isMkv: Boolean = false,
+    slotScope: String = "",
+    slotSeasonNumber: Int? = null,
+    slotEpisodeNumber: Int? = null,
+    slotLinkIndex: Int? = null,
+    slotLinkId: String = "",
+    slotLinkName: String = "",
     isLinkReported: Boolean = false,
     onReportLink: (() -> Unit)? = null,
     onTrackLinkOpen: ((String) -> Unit)? = null,
@@ -688,7 +694,13 @@ fun PlaybackOptionsModal(
                                     sourceUrl = sourceUrl,
                                     fallbackUrls = fallbackList,
                                     isZip = isZip,
-                                    isMkv = isMkv
+                                    isMkv = isMkv,
+                                    slotScope = slotScope,
+                                    slotSeasonNumber = slotSeasonNumber,
+                                    slotEpisodeNumber = slotEpisodeNumber,
+                                    slotLinkIndex = slotLinkIndex,
+                                    slotLinkId = slotLinkId,
+                                    slotLinkName = slotLinkName.ifBlank { linkName }
                                 )
                                 onDownloadStarted?.invoke()
                             },
@@ -838,10 +850,19 @@ private fun downloadVideo(
     sourceUrl: String = "",
     fallbackUrls: List<String> = emptyList(),
     isZip: Boolean = false,
-    isMkv: Boolean = false
+    isMkv: Boolean = false,
+    slotScope: String = "",
+    slotSeasonNumber: Int? = null,
+    slotEpisodeNumber: Int? = null,
+    slotLinkIndex: Int? = null,
+    slotLinkId: String = "",
+    slotLinkName: String = ""
 ) {
     try {
         val resolvedQuality = ContentFormatters.resolvePlaybackQuality(linkName)
+        val safeSourceUrl = sourceUrl.trim().takeUnless {
+            com.moviznow.app.data.util.CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it)
+        }.orEmpty()
         val task = InAppDownloadManager.getInstance(context).enqueueDownload(
             streamUrl = streamUrl,
             title = title,
@@ -849,10 +870,16 @@ private fun downloadVideo(
             contentId = contentId,
             posterUrl = posterUrl,
             contentKey = contentKey,
-            sourceUrl = sourceUrl,
+            sourceUrl = safeSourceUrl,
             fallbackUrls = fallbackUrls,
             isZip = isZip,
-            isMkv = isMkv
+            isMkv = isMkv,
+            slotScope = slotScope,
+            slotSeasonNumber = slotSeasonNumber,
+            slotEpisodeNumber = slotEpisodeNumber,
+            slotLinkIndex = slotLinkIndex,
+            slotLinkId = slotLinkId,
+            slotLinkName = slotLinkName
         )
         Toast.makeText(context, "High-speed download started: ${task.title}", Toast.LENGTH_SHORT).show()
     } catch (e: Exception) {

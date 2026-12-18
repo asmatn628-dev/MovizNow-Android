@@ -1,11 +1,16 @@
 package com.moviznow.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -53,7 +58,10 @@ import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.repository.FirestoreRepository
+import com.moviznow.app.data.util.CatalogLinkSanitizer
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.LinkSlotScope
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.*
 import com.moviznow.app.ui.components.home.CollectionModal
@@ -337,9 +345,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun registerAppShortcuts() {
+        runCatching {
+            val maxShortcuts = ShortcutManagerCompat.getMaxShortcutCountPerActivity(this)
+            if (maxShortcuts <= 0) return
+
+            val definitions = listOf(
+                Triple("shortcut_trending", "Trending" to "Trending Now", "moviznow://trending"),
+                Triple("shortcut_new", "New" to "Newly Added", "moviznow://newly-added"),
+                Triple("shortcut_watch_later", "Watch Later" to "Open Watch Later", "moviznow://watch-later"),
+                Triple("shortcut_favourites", "Favourites" to "Open Favourites", "moviznow://favorites")
+            )
+
+            val icon = IconCompat.createWithResource(this, R.mipmap.ic_launcher)
+            val shortcuts = definitions.take(maxShortcuts).map { (id, labels, uri) ->
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri), this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                ShortcutInfoCompat.Builder(this, id)
+                    .setShortLabel(labels.first)
+                    .setLongLabel(labels.second)
+                    .setIcon(icon)
+                    .setIntent(intent)
+                    .build()
+            }
+
+            ShortcutManagerCompat.setDynamicShortcuts(this, shortcuts)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        registerAppShortcuts()
 
         // Ensure high-priority FCM notification channel exists immediately on app start
         com.moviznow.app.data.service.MovizFirebaseMessagingService.ensureNotificationChannel(this)
@@ -407,6 +445,7 @@ class MainActivity : AppCompatActivity() {
                 val lastCatalogCheckTime by catalogRepo.lastContentCheckTime.collectAsState()
                 val userProfile by firestoreRepo.currentUserProfile.collectAsState()
                 val isProfileSyncing by firestoreRepo.isProfileSyncing.collectAsState()
+                val repoAuthError by firestoreRepo.authErrorMessage.collectAsState()
                 val favoritesSet by firestoreRepo.localFavorites.collectAsState()
                 val watchLaterSet by firestoreRepo.localWatchLater.collectAsState()
                 val watchedSet by firestoreRepo.localWatched.collectAsState()
@@ -432,6 +471,13 @@ class MainActivity : AppCompatActivity() {
 
                 // Navigation Stack State
                 var currentRoute by remember { mutableStateOf("home") }
+                LaunchedEffect(repoAuthError, currentRoute) {
+                    val err = repoAuthError
+                    if (!err.isNullOrBlank() && currentRoute != "login" && currentRoute != "auth_login") {
+                        Toast.makeText(this@MainActivity, err, Toast.LENGTH_LONG).show()
+                        firestoreRepo.clearAuthError()
+                    }
+                }
                 val navigationBackStack = remember { mutableStateListOf("home") }
                 var selectedContentId by remember { mutableStateOf<String?>(null) }
                 val detailsContentStack = remember { mutableStateListOf<String>() }
@@ -658,10 +704,17 @@ class MainActivity : AppCompatActivity() {
                             homeUiState.isCollectionsGridModalOpen = false
                             var matched = findMatchedContent(destination.id)
                             if (matched == null && isUserLoggedIn) {
-                                try {
-                                    catalogRepo.checkAndSyncCatalog(force = true)
-                                } catch (_: Exception) {}
-                                matched = findMatchedContent(destination.id)
+                                matched = try {
+                                    catalogRepo.fetchCatalogItemById(destination.id)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (matched == null) {
+                                    try {
+                                        catalogRepo.checkAndSyncCatalog(force = true)
+                                    } catch (_: Exception) {}
+                                    matched = findMatchedContent(destination.id)
+                                }
                             }
                             if (matched != null) {
                                 openContentDetails(matched.id)
@@ -841,7 +894,8 @@ class MainActivity : AppCompatActivity() {
                     catalogRepo.loadCatalog()
 
                     try {
-                        val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                        val isLibraryEmpty = catalogRepo.contentItems.value.isEmpty()
+                        val syncResult = catalogRepo.checkAndSyncCatalog(force = isLibraryEmpty)
                         if (syncResult.isSuccess && !syncResult.isUpToDate) {
                             val msg = "Catalog updated!" +
                                     if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
@@ -852,7 +906,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Check pending FCM refreshes and content_version.json on foreground resume
+                // Check pending FCM refreshes and content_version.json on foreground resume (or force R2 fetch if Library empty)
                 DisposableEffect(isUserLoggedIn, isCatalogLoaded, userProfile?.isPendingStandardUser) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn) {
@@ -871,8 +925,12 @@ class MainActivity : AppCompatActivity() {
                                         )
                                     }
                                     val canSyncCatalog = userProfile != null
-                                    if (isCatalogLoaded && canSyncCatalog) {
-                                        val syncResult = catalogRepo.checkAndSyncCatalog(force = false)
+                                    if (canSyncCatalog) {
+                                        if (!isCatalogLoaded) {
+                                            catalogRepo.loadCatalog()
+                                        }
+                                        val isLibraryEmpty = catalogRepo.contentItems.value.isEmpty()
+                                        val syncResult = catalogRepo.checkAndSyncCatalog(force = isLibraryEmpty)
                                         if (syncResult.isSuccess && !syncResult.isUpToDate) {
                                             val msg = "Catalog updated!" +
                                                     if (syncResult.exportedAtPkt.isNotEmpty()) " (Updated At: ${syncResult.exportedAtPkt})" else ""
@@ -937,6 +995,7 @@ class MainActivity : AppCompatActivity() {
                 fun launchGoogleSignIn() {
                     coroutineScope.launch {
                         isAuthFlowRunning = true
+                        firestoreRepo.clearAuthError()
                         try {
                             val googleIdOption = GetSignInWithGoogleOption.Builder(
                                 serverClientId = "460140141169-nlm0no0uhcaaaot9037sp4g31r36i808.apps.googleusercontent.com"
@@ -968,12 +1027,16 @@ class MainActivity : AppCompatActivity() {
                                         ?: signedInUser.displayName
 
                                     // 1. Immediately run merge/sync and persist Google profile photo, name & provider into Firestore
-                                    firestoreRepo.syncGoogleProfileFields(
+                                    val syncError = firestoreRepo.syncGoogleProfileFields(
                                         uid = signedInUser.uid,
                                         email = signedInUser.email,
                                         displayName = googleName,
                                         photoUrl = googlePhoto
                                     )
+                                    if (!syncError.isNullOrBlank()) {
+                                        Toast.makeText(this@MainActivity, syncError, Toast.LENGTH_LONG).show()
+                                        return@launch
+                                    }
 
                                     // 2. Silently request Google People API scopes for Date of Birth, Gender & high-res Photo and save to Firestore
                                     requestGooglePeopleProfileSync(
@@ -1013,7 +1076,12 @@ class MainActivity : AppCompatActivity() {
                                 Toast.makeText(this@MainActivity, "Sign-in: $msg. Try Email Sign-In below.", Toast.LENGTH_LONG).show()
                             }
                         } catch (e: Exception) {
-                            Toast.makeText(this@MainActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                            val errMsg = if (FirestoreRepository.isQuotaExceededException(e)) {
+                                FirestoreRepository.QUOTA_EXCEEDED_ERROR_MESSAGE
+                            } else {
+                                "Error: ${e.message}"
+                            }
+                            Toast.makeText(this@MainActivity, errMsg, Toast.LENGTH_LONG).show()
                         } finally {
                             isAuthFlowRunning = false
                         }
@@ -1279,33 +1347,46 @@ class MainActivity : AppCompatActivity() {
                     val formattedTitle = ContentFormatters.formatPlaybackTitle(content = content, link = link)
                     val resolvedQuality = ContentFormatters.resolvePlaybackQuality(link.name, content.quality)
                     val qualityOptions = content.movieLinks
-                        .filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
-                        .map { lk ->
+                        .filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
+                        .mapIndexed { idx, lk ->
+                            val origIdx = content.movieLinks.indexOf(lk).takeIf { it >= 0 } ?: idx
+                            val lkSlot = CatalogLinkSanitizer.buildSlotDescriptor(
+                                scope = LinkSlotScope.MOVIE,
+                                link = lk,
+                                fallbackIndex = origIdx
+                            )
+                            val lkSafeRaw = lk.url.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+                            val lkStableId = lk.id.ifBlank { "${lkSlot.scope.apiValue}_${lkSlot.linkIndex ?: origIdx}" }
                             val qn = ContentFormatters.resolvePlaybackQuality(lk.name, content.quality)
                                 .ifBlank { lk.name.ifBlank { "Standard" } }
                             val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
                             com.moviznow.app.data.model.PlayerQualityOption(
-                                id = lk.id,
+                                id = lkStableId,
                                 label = lk.name.ifBlank { qn },
                                 qualityName = qn,
                                 sizeText = sz,
-                                rawUrl = lk.url.trim()
+                                rawUrl = lkSafeRaw,
+                                slotScope = lkSlot.scope.apiValue,
+                                seasonNumber = lkSlot.seasonNumber,
+                                episodeNumber = lkSlot.episodeNumber,
+                                linkIndex = lkSlot.linkIndex
                             )
                         }
                     val contentKey = com.moviznow.app.data.util.PlaybackProgressStore.movieKey(content.id)
                     if (link.id == "selected") {
+                        val safeDirectUrl = link.url.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
                         firestoreRepo.recordLinkOpen(
                             content.id,
                             content.title,
                             link.name.trim().ifBlank { resolvedQuality }.ifBlank { "Stream" }
                         )
                         activeStreamTitle = formattedTitle
-                        activeStreamUrl = link.url
+                        activeStreamUrl = safeDirectUrl
                         activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
                             contentKey = contentKey,
                             content = content,
                             title = formattedTitle,
-                            streamUrl = link.url,
+                            streamUrl = safeDirectUrl,
                             selectedLinkId = link.id,
                             selectedQualityLabel = resolvedQuality,
                             qualityOptions = qualityOptions
@@ -1318,20 +1399,28 @@ class MainActivity : AppCompatActivity() {
                     coroutineScope.launch {
                         isExtracting = true
                         activeStreamTitle = formattedTitle
+                        val origIdx = content.movieLinks.indexOf(link).takeIf { it >= 0 } ?: 0
+                        val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                            scope = LinkSlotScope.MOVIE,
+                            link = link,
+                            fallbackIndex = origIdx
+                        )
+                        val stableLinkId = link.id.ifBlank { "${slot.scope.apiValue}_${slot.linkIndex ?: origIdx}" }
                         val rawUrl = link.url.trim()
-                        val needsExtraction = HubcloudExtractor.isExtractablePageUrl(rawUrl)
+                        val safeRawUrl = rawUrl.takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+                        val needsSlotExtraction = safeRawUrl.isEmpty() || HubcloudExtractor.isExtractablePageUrl(safeRawUrl)
                         try {
-                            val result = if (needsExtraction) {
-                                StreamExtractor.extractStream(rawUrl)
+                            val result = if (needsSlotExtraction) {
+                                StreamExtractor.extractCatalogSlot(content.id, slot)
                             } else {
-                                com.moviznow.app.data.model.ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl)
+                                com.moviznow.app.data.model.ExtractionResult(originalUrl = safeRawUrl, isSuccess = true, directUrl = safeRawUrl)
                             }
-                            if (needsExtraction && !StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
+                            if (needsSlotExtraction && !StreamExtractor.hasValidExtractedStream(result, "")) {
                                 failedExtractionInfo = FailedExtractionInfo(
                                     content = content,
-                                    linkId = link.id.ifBlank { rawUrl },
+                                    linkId = stableLinkId,
                                     linkName = link.name.ifBlank { resolvedQuality },
-                                    linkUrl = rawUrl,
+                                    linkUrl = safeRawUrl,
                                     linkSize = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else "",
                                     formattedTitle = formattedTitle,
                                     failureReason = result.failureReason,
@@ -1341,7 +1430,7 @@ class MainActivity : AppCompatActivity() {
                                 return@launch
                             }
                             val sortedCands = StreamExtractor.sortStreamCandidates(result.candidates)
-                            val finalUrl = StreamExtractor.pickBestStreamUrl(result, rawUrl)
+                            val finalUrl = StreamExtractor.pickBestStreamUrl(result, safeRawUrl)
                             activeStreamUrl = finalUrl
                             activeStreamCandidates = sortedCands
                             activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
@@ -1349,21 +1438,21 @@ class MainActivity : AppCompatActivity() {
                                 content = content,
                                 title = formattedTitle,
                                 streamUrl = finalUrl,
-                                selectedLinkId = link.id,
+                                selectedLinkId = stableLinkId,
                                 selectedQualityLabel = resolvedQuality,
                                 qualityOptions = qualityOptions.map {
-                                    if (it.id == link.id) it.copy(resolvedUrl = finalUrl, candidates = sortedCands) else it
+                                    if (it.id == stableLinkId) it.copy(resolvedUrl = finalUrl, candidates = sortedCands) else it
                                 },
                                 candidates = sortedCands
                             )
                             showPlaybackOptions = true
                         } catch (e: Exception) {
-                            if (needsExtraction) {
+                            if (needsSlotExtraction) {
                                 failedExtractionInfo = FailedExtractionInfo(
                                     content = content,
-                                    linkId = link.id.ifBlank { rawUrl },
+                                    linkId = stableLinkId,
                                     linkName = link.name.ifBlank { resolvedQuality },
-                                    linkUrl = rawUrl,
+                                    linkUrl = safeRawUrl,
                                     linkSize = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else "",
                                     formattedTitle = formattedTitle,
                                     failureReason = if (e is java.io.IOException) {
@@ -1375,15 +1464,15 @@ class MainActivity : AppCompatActivity() {
                                 )
                                 showExtractionErrorDialog = true
                             } else {
-                                activeStreamUrl = rawUrl
-                                val fallbackCandidates = listOf(com.moviznow.app.data.model.CandidateLink("Direct Stream", rawUrl))
+                                activeStreamUrl = safeRawUrl
+                                val fallbackCandidates = listOf(com.moviznow.app.data.model.CandidateLink("Direct Stream", safeRawUrl))
                                 activeStreamCandidates = fallbackCandidates
                                 activePlaybackSession = com.moviznow.app.data.model.InAppPlaybackSession(
                                     contentKey = contentKey,
                                     content = content,
                                     title = formattedTitle,
-                                    streamUrl = rawUrl,
-                                    selectedLinkId = link.id,
+                                    streamUrl = safeRawUrl,
+                                    selectedLinkId = stableLinkId,
                                     selectedQualityLabel = resolvedQuality,
                                     qualityOptions = qualityOptions,
                                     candidates = fallbackCandidates
@@ -2523,6 +2612,8 @@ class MainActivity : AppCompatActivity() {
                                 ?.firstOrNull { it.id == activePlaybackSession?.selectedLinkId }
                             val modalLinkId = activePlaybackSession?.selectedLinkId.orEmpty()
                             val modalSourceUrl = selectedOpt?.rawUrl.orEmpty()
+                                .takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }
+                                .orEmpty()
                             val modalLinkName = selectedOpt?.label.orEmpty()
                                 .ifBlank { activePlaybackSession?.selectedQualityLabel.orEmpty() }
                             val sessionContentId = sessionContent?.id.orEmpty().trim()
@@ -2558,6 +2649,12 @@ class MainActivity : AppCompatActivity() {
                                 posterUrl = sessionContent?.posterUrl.orEmpty(),
                                 sourceUrl = modalSourceUrl,
                                 isSeries = sessionContent?.type.equals("series", ignoreCase = true),
+                                slotScope = selectedOpt?.slotScope.orEmpty().ifBlank { LinkSlotScope.MOVIE.apiValue },
+                                slotSeasonNumber = selectedOpt?.seasonNumber ?: modalSeasonNum,
+                                slotEpisodeNumber = selectedOpt?.episodeNumber ?: modalEpNum,
+                                slotLinkIndex = selectedOpt?.linkIndex,
+                                slotLinkId = modalLinkId,
+                                slotLinkName = modalLinkName,
                                 isLinkReported = modalIsReported,
                                 onReportLink = {
                                     if (userProfile == null || userProfile?.isGuest == true) {
@@ -2565,11 +2662,15 @@ class MainActivity : AppCompatActivity() {
                                         navigateTo("login")
                                     } else if (sessionContent != null) {
                                         coroutineScope.launch {
+                                            val safeReportUrl = modalSourceUrl
+                                                .ifBlank { activeStreamUrl.orEmpty() }
+                                                .takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }
+                                                .orEmpty()
                                             val (_, msg) = firestoreRepo.reportBrokenLink(
                                                 content = sessionContent,
-                                                linkId = modalLinkId.ifBlank { modalSourceUrl.ifBlank { "unknown" } },
+                                                linkId = modalLinkId.ifBlank { "unknown" },
                                                 linkName = modalLinkName.ifBlank { "Link" },
-                                                linkUrl = modalSourceUrl.ifBlank { activeStreamUrl.orEmpty() },
+                                                linkUrl = safeReportUrl,
                                                 seasonNumber = modalSeasonNum,
                                                 episodeNumber = modalEpNum
                                             )

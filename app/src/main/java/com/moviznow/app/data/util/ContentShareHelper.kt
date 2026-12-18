@@ -43,23 +43,39 @@ object ContentShareHelper {
     }
 
     /**
-     * Extracts direct streaming/download link (e.g. PixelDrain, FastDL) using HubcloudExtractor.
+     * Resolves a sanitized catalog slot via R2 proxy (`POST /api/catalog/extract-link`)
+     * returning the highest-priority primary direct URL (Pixeldrain/FSL) or empty string if unavailable.
      */
-    suspend fun extractDirectLinkFast(rawUrl: String): String = withContext(Dispatchers.IO) {
-        if (rawUrl.isBlank() || !isExtractableLink(rawUrl)) return@withContext rawUrl
-        val cached = urlExtractionCache[rawUrl]
+    suspend fun extractSlotLinkFast(contentId: String, slot: LinkSlotDescriptor): String = withContext(Dispatchers.IO) {
+        if (contentId.isBlank()) return@withContext ""
+        val cacheKey = slot.cacheKey(contentId)
+        val cached = urlExtractionCache[cacheKey]
         if (!cached.isNullOrBlank()) return@withContext cached
 
         try {
-            val result = HubcloudExtractor.extract(rawUrl)
-            val extracted = result.directUrl
-            if (!extracted.isNullOrBlank() && extracted != rawUrl && !isExtractableLink(extracted)) {
-                urlExtractionCache[rawUrl] = extracted
-                return@withContext extracted
+            val result = com.moviznow.app.data.extractor.StreamExtractor.extractCatalogSlot(contentId, slot)
+            if (com.moviznow.app.data.extractor.StreamExtractor.hasValidExtractedStream(result, "")) {
+                val best = com.moviznow.app.data.extractor.StreamExtractor.pickBestStreamUrl(result, "")
+                if (best.isNotBlank() && !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(best)) {
+                    urlExtractionCache[cacheKey] = best
+                    return@withContext best
+                }
             }
         } catch (_: Exception) {}
 
-        rawUrl
+        ""
+    }
+
+    /**
+     * Extracts direct streaming/download link (e.g. PixelDrain, FastDL) safely without returning HubCloud URLs.
+     */
+    suspend fun extractDirectLinkFast(rawUrl: String): String = withContext(Dispatchers.IO) {
+        val cleanRaw = rawUrl.trim()
+        if (cleanRaw.isBlank()) return@withContext ""
+        if (CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(cleanRaw) || isExtractableLink(cleanRaw)) {
+            return@withContext ""
+        }
+        cleanRaw
     }
 
     /**

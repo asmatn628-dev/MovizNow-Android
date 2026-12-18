@@ -44,10 +44,57 @@ import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.extractor.HubcloudExtractor
+import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.util.CatalogLinkSanitizer
+import com.moviznow.app.data.util.LinkSlotDescriptor
+import com.moviznow.app.data.util.LinkSlotScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private data class TelegramPackSlotItem(
+    val link: StreamLink,
+    val scope: LinkSlotScope,
+    val index: Int
+)
+
+private fun inferTelegramSlotFromSubtitle(
+    link: StreamLink,
+    subtitle: String?
+): LinkSlotDescriptor {
+    val sub = subtitle.orEmpty()
+    val seMatch = Regex("""S(\d+)\s*E(\d+)""", RegexOption.IGNORE_CASE).find(sub)
+    if (seMatch != null) {
+        val sNum = seMatch.groupValues[1].toIntOrNull()
+        val eNum = seMatch.groupValues[2].toIntOrNull()
+        return CatalogLinkSanitizer.buildSlotDescriptor(
+            scope = LinkSlotScope.EPISODE,
+            link = link,
+            seasonNumber = sNum,
+            episodeNumber = eNum
+        )
+    }
+    val seasonMatch = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE).find(sub)
+    if (seasonMatch != null) {
+        val sNum = seasonMatch.groupValues[1].toIntOrNull()
+        val scope = when {
+            sub.contains("zip", ignoreCase = true) || link.name.contains("zip", ignoreCase = true) -> LinkSlotScope.ZIP
+            sub.contains("folder", ignoreCase = true) || link.id.equals("folder", ignoreCase = true) -> LinkSlotScope.FOLDER
+            else -> LinkSlotScope.MKV
+        }
+        return CatalogLinkSanitizer.buildSlotDescriptor(
+            scope = scope,
+            link = link,
+            seasonNumber = sNum
+        )
+    }
+    val fallbackScope = when {
+        link.isSample || link.id.equals("sample", ignoreCase = true) || sub.contains("sample", ignoreCase = true) -> LinkSlotScope.SAMPLE
+        else -> LinkSlotScope.MOVIE
+    }
+    return CatalogLinkSanitizer.buildSlotDescriptor(scope = fallbackScope, link = link)
+}
 
 @Composable
 fun TelegramDownloadModal(
@@ -56,7 +103,8 @@ fun TelegramDownloadModal(
     contentItem: ContentItem?,
     languageManager: LanguageManager,
     selectedLink: StreamLink? = null,
-    selectedLinkSubtitle: String? = null
+    selectedLinkSubtitle: String? = null,
+    selectedSlot: LinkSlotDescriptor? = null
 ) {
     var cachedItem by remember { mutableStateOf(contentItem) }
     if (contentItem != null) {
@@ -64,14 +112,17 @@ fun TelegramDownloadModal(
     }
     var cachedSelectedLink by remember { mutableStateOf(selectedLink) }
     var cachedSelectedSubtitle by remember { mutableStateOf(selectedLinkSubtitle) }
+    var cachedSelectedSlot by remember { mutableStateOf(selectedSlot) }
     if (isOpen) {
         cachedSelectedLink = selectedLink
         cachedSelectedSubtitle = selectedLinkSubtitle
+        cachedSelectedSlot = selectedSlot
     }
 
     val activeContent = contentItem ?: cachedItem ?: return
     val activeSelectedLink = if (isOpen) selectedLink else cachedSelectedLink
     val activeSelectedSubtitle = if (isOpen) selectedLinkSubtitle else cachedSelectedSubtitle
+    val activeSelectedSlot = if (isOpen) selectedSlot else cachedSelectedSlot
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -79,14 +130,6 @@ fun TelegramDownloadModal(
     fun t(key: String): String = languageManager.getString(key)
 
     var resolvingLinkId by remember { mutableStateOf<String?>(null) }
-
-    fun isHubcloudLink(url: String): Boolean {
-        val l = url.lowercase()
-        return l.contains("hubcloud") || l.contains("hubcould") || l.contains("hubdrive") ||
-                l.contains("vcloud") || l.contains("moviesdrive") || l.contains("skymovies") ||
-                l.contains("mdrive") || l.contains("filmygo") || l.contains("t.me") ||
-                l.contains("telegram") || l.contains("tg://")
-    }
 
     fun openTelegramOrBrowser(url: String): Boolean {
         val trimmed = url.trim()
@@ -102,12 +145,24 @@ fun TelegramDownloadModal(
         return launched
     }
 
-    fun handleResolveAndDownload(id: String, link: StreamLink, closeOnSuccess: Boolean = false) {
+    fun handleResolveAndDownload(
+        id: String,
+        link: StreamLink,
+        slot: LinkSlotDescriptor,
+        closeOnSuccess: Boolean = false
+    ) {
         if (resolvingLinkId != null) return
         coroutineScope.launch {
             resolvingLinkId = id
             try {
-                val resolvedTgUrl = HubcloudExtractor.resolveTelegramUrl(link.url)
+                val resolvedTgUrl = if (
+                    activeContent.id.isNotBlank() &&
+                    (link.url.isBlank() || CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(link.url))
+                ) {
+                    StreamExtractor.resolveTelegramSlot(activeContent.id, slot)
+                } else {
+                    HubcloudExtractor.resolveTelegramUrl(link.url)
+                }
                 if (!resolvedTgUrl.isNullOrBlank()) {
                     val launched = openTelegramOrBrowser(resolvedTgUrl)
                     if (launched && closeOnSuccess) {
@@ -202,7 +257,8 @@ fun TelegramDownloadModal(
                     .pointerInput(Unit) { detectTapGestures {} }
             ) {
                 if (activeSelectedLink != null) {
-                    val singleId = "selected_${activeSelectedLink.id.ifBlank { activeSelectedLink.url }}"
+                    val singleId = "selected_${activeSelectedLink.id.ifBlank { activeSelectedLink.name.ifBlank { "tg" } }}"
+                    val resolvedSingleSlot = activeSelectedSlot ?: inferTelegramSlotFromSubtitle(activeSelectedLink, activeSelectedSubtitle)
                     val isResolvingSingle = resolvingLinkId == singleId
                     val linkLabel = activeSelectedLink.name.ifBlank { "1080p HD" }
                     val sizeLabel = if (activeSelectedLink.size.isNotBlank()) {
@@ -349,6 +405,7 @@ fun TelegramDownloadModal(
                                     handleResolveAndDownload(
                                         id = singleId,
                                         link = activeSelectedLink,
+                                        slot = resolvedSingleSlot,
                                         closeOnSuccess = true
                                     )
                                 },
@@ -475,7 +532,10 @@ fun TelegramDownloadModal(
                             var assignedInitialFocus = false
 
                             // Movie Links (or Series root links)
-                            val validMovieLinks = activeContent.movieLinks.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
+                            val validMovieLinks = activeContent.movieLinks.filter {
+                                !it.isSample && it.id != "sample" &&
+                                    (CatalogLinkSanitizer.hasTelegramLinkOption(it) || CatalogLinkSanitizer.hasPlayableLink(it))
+                            }
                             if (validMovieLinks.isNotEmpty()) {
                                 item {
                                     Text(
@@ -488,6 +548,7 @@ fun TelegramDownloadModal(
                                 }
                                 itemsIndexed(validMovieLinks) { idx, link ->
                                     val id = "movie_$idx"
+                                    val slot = CatalogLinkSanitizer.buildSlotDescriptor(LinkSlotScope.MOVIE, link, idx)
                                     val useInitialRequester = idx == 0 && !assignedInitialFocus
                                     if (useInitialRequester) assignedInitialFocus = true
                                     TelegramLinkCard(
@@ -498,7 +559,7 @@ fun TelegramDownloadModal(
                                         isDark = isDark,
                                         buttonHeight = actionBtnHeight,
                                         buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
-                                        onDownloadClick = { handleResolveAndDownload(id, link, closeOnSuccess = true) },
+                                        onDownloadClick = { handleResolveAndDownload(id, link, slot, closeOnSuccess = true) },
                                         buttonText = t("Download via Telegram")
                                     )
                                 }
@@ -533,10 +594,28 @@ fun TelegramDownloadModal(
                                             )
                                         }
 
-                                        val seasonPacks = (season.seasonZipLinks + season.seasonMkvLinks).filter { it.url.isNotBlank() }
+                                        val seasonPacks = buildList {
+                                            season.seasonZipLinks.forEachIndexed { zIdx, packLink ->
+                                                if (CatalogLinkSanitizer.hasTelegramLinkOption(packLink) || CatalogLinkSanitizer.hasPlayableLink(packLink)) {
+                                                    add(TelegramPackSlotItem(packLink, LinkSlotScope.ZIP, zIdx))
+                                                }
+                                            }
+                                            season.seasonMkvLinks.forEachIndexed { mIdx, packLink ->
+                                                if (CatalogLinkSanitizer.hasTelegramLinkOption(packLink) || CatalogLinkSanitizer.hasPlayableLink(packLink)) {
+                                                    add(TelegramPackSlotItem(packLink, LinkSlotScope.MKV, mIdx))
+                                                }
+                                            }
+                                        }
                                         if (seasonPacks.isNotEmpty()) {
-                                            itemsIndexed(seasonPacks) { pIdx, packLink ->
-                                                val id = "sp_${season.seasonNumber}_$pIdx"
+                                            itemsIndexed(seasonPacks) { pIdx, packEntry ->
+                                                val packLink = packEntry.link
+                                                val id = "sp_${season.seasonNumber}_${packEntry.scope.apiValue}_$pIdx"
+                                                val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                                                    scope = packEntry.scope,
+                                                    link = packLink,
+                                                    fallbackIndex = packEntry.index,
+                                                    seasonNumber = season.seasonNumber
+                                                )
                                                 val useInitialRequester = sIdx == 0 && pIdx == 0 && !assignedInitialFocus
                                                 if (useInitialRequester) assignedInitialFocus = true
                                                 TelegramLinkCard(
@@ -547,7 +626,7 @@ fun TelegramDownloadModal(
                                                     isDark = isDark,
                                                     buttonHeight = actionBtnHeight,
                                                     buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
-                                                    onDownloadClick = { handleResolveAndDownload(id, packLink, closeOnSuccess = true) },
+                                                    onDownloadClick = { handleResolveAndDownload(id, packLink, slot, closeOnSuccess = true) },
                                                     buttonText = t("Download via Telegram")
                                                 )
                                             }
@@ -568,10 +647,20 @@ fun TelegramDownloadModal(
                                                         color = titleColor
                                                     )
                                                     Spacer(modifier = Modifier.height(6.dp))
-                                                    val epLinks = episode.links.filter { isHubcloudLink(it.url) || it.url.isNotEmpty() }
+                                                    val epLinks = episode.links.filter {
+                                                        !it.isSample && it.id != "sample" &&
+                                                            (CatalogLinkSanitizer.hasTelegramLinkOption(it) || CatalogLinkSanitizer.hasPlayableLink(it))
+                                                    }
                                                     if (epLinks.isNotEmpty()) {
                                                         epLinks.forEachIndexed { lIdx, l ->
                                                             val id = "se_${season.seasonNumber}_${episode.episodeNumber}_$lIdx"
+                                                            val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                                                                scope = LinkSlotScope.EPISODE,
+                                                                link = l,
+                                                                fallbackIndex = lIdx,
+                                                                seasonNumber = season.seasonNumber,
+                                                                episodeNumber = episode.episodeNumber
+                                                            )
                                                             val useInitialRequester = sIdx == 0 && eIdx == 0 && lIdx == 0 && !assignedInitialFocus
                                                             if (useInitialRequester) assignedInitialFocus = true
                                                             TelegramLinkCard(
@@ -582,7 +671,7 @@ fun TelegramDownloadModal(
                                                                 isDark = isDark,
                                                                 buttonHeight = actionBtnHeight,
                                                                 buttonModifier = if (useInitialRequester) Modifier.focusRequester(firstActionRequester) else Modifier,
-                                                                onDownloadClick = { handleResolveAndDownload(id, l, closeOnSuccess = true) },
+                                                                onDownloadClick = { handleResolveAndDownload(id, l, slot, closeOnSuccess = true) },
                                                                 buttonText = t("Download via Telegram")
                                                             )
                                                             Spacer(modifier = Modifier.height(6.dp))

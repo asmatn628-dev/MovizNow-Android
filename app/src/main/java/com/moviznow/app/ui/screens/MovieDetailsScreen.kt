@@ -96,7 +96,10 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.ImdbRatingRepository
 import com.moviznow.app.data.repository.Play4uRepository
 import com.moviznow.app.data.util.AutoMetadataEnricher
+import com.moviznow.app.data.util.CatalogLinkSanitizer
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.LinkSlotDescriptor
+import com.moviznow.app.data.util.LinkSlotScope
 import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.data.util.UpcomingSubscriptionManager
@@ -286,12 +289,14 @@ fun MovieDetailsScreen(
     var showTelegramDownloadModal by remember { mutableStateOf(false) }
     var selectedTelegramLink by remember { mutableStateOf<StreamLink?>(null) }
     var selectedTelegramSubtitle by remember { mutableStateOf<String?>(null) }
+    var selectedTelegramSlot by remember { mutableStateOf<LinkSlotDescriptor?>(null) }
 
     var showPlaybackModal by remember { mutableStateOf(false) }
     var activePlaybackTitle by remember { mutableStateOf("") }
     var activePlaybackUrl by remember { mutableStateOf("") }
     var activePlaybackSourceUrl by remember { mutableStateOf("") }
     var activePlaybackLinkName by remember { mutableStateOf("") }
+    var activePlaybackRawLinkName by remember { mutableStateOf("") }
     var activePlaybackLinkSize by remember { mutableStateOf("") }
     var activeCandidates by remember { mutableStateOf<List<CandidateLink>>(emptyList()) }
     var activePlaybackContentKey by remember { mutableStateOf("") }
@@ -301,6 +306,8 @@ fun MovieDetailsScreen(
     var activePlaybackQualityOptions by remember { mutableStateOf<List<PlayerQualityOption>>(emptyList()) }
     var activePlaybackIsZip by remember { mutableStateOf(false) }
     var activePlaybackIsMkv by remember { mutableStateOf(false) }
+    var activePlaybackSlotScope by remember { mutableStateOf("") }
+    var activePlaybackLinkIndex by remember { mutableStateOf<Int?>(null) }
     var extractingLinkId by remember { mutableStateOf<String?>(null) }
     var isDirectPlaying by remember { mutableStateOf(false) }
     var showExtractionErrorDialog by remember { mutableStateOf(false) }
@@ -363,10 +370,10 @@ fun MovieDetailsScreen(
         }
     }
 
-    // Valid movie links & upcoming detection matching web MovieDetails.tsx lines 3361-3365
+    // Valid movie links & upcoming detection matching web MovieDetails.tsx
     val validMovieLinks = remember(currentContent.movieLinks) {
         sortStreamLinksBySize(
-            currentContent.movieLinks.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+            currentContent.movieLinks.filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
         )
     }
     val isSeriesContent = remember(currentContent.type, currentContent.seasons) {
@@ -374,9 +381,7 @@ fun MovieDetailsScreen(
     }
     val hasAnyLinks = remember(validMovieLinks, currentContent.seasons) {
         validMovieLinks.isNotEmpty() || currentContent.seasons.any { s ->
-            s.seasonZipLinks.any { it.url.isNotBlank() } ||
-                    s.seasonMkvLinks.any { it.url.isNotBlank() } ||
-                    s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+            CatalogLinkSanitizer.seasonHasPlayableLinks(s)
         }
     }
     val isFutureRelease = remember(currentContent.releaseDate) {
@@ -442,9 +447,13 @@ fun MovieDetailsScreen(
     }
 
     val sampleLinkUrl = remember(currentContent.sampleUrl, currentContent.movieLinks) {
-        currentContent.sampleUrl.ifBlank {
+        val rawSample = currentContent.sampleUrl.ifBlank {
             currentContent.movieLinks.firstOrNull { it.isSample || it.id == "sample" }?.url.orEmpty()
-        }
+        }.trim()
+        rawSample.takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+    }
+    val hasPlayableSample = remember(currentContent) {
+        CatalogLinkSanitizer.contentHasPlayableSample(currentContent)
     }
 
     // Unified Non-blocking Background Missing Details Enrichment:
@@ -556,7 +565,7 @@ fun MovieDetailsScreen(
         return false
     }
 
-    // Unified Play / Download handler with 10-minute extraction cache and per-link spinner
+    // Unified Play / Download handler with R2 slot extraction, 10-minute cache, and per-link spinner
     fun handleLinkAction(
         link: StreamLink,
         label: String,
@@ -564,19 +573,46 @@ fun MovieDetailsScreen(
         seasonNumber: Int? = null,
         episode: EpisodeItem? = null,
         isZip: Boolean = false,
-        isMkv: Boolean = false
+        isMkv: Boolean = false,
+        slotIndex: Int? = null
     ) {
         if (!verifyAccess(link = link, seasonNumber = seasonNumber)) return
 
-        val rawUrl = link.url.trim()
-        if (rawUrl.isEmpty()) {
+        if (!CatalogLinkSanitizer.hasPlayableLink(link)) {
             Toast.makeText(context, "Stream link is unavailable", Toast.LENGTH_SHORT).show()
             return
         }
 
+        val rawUrl = link.url.trim()
+        val safeSourceUrl = rawUrl.takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+        val slotScopeEnum = when {
+            link.isSample || link.id.equals("sample", ignoreCase = true) -> LinkSlotScope.SAMPLE
+            link.id.equals("folder", ignoreCase = true) -> LinkSlotScope.FOLDER
+            episode != null && seasonNumber != null -> LinkSlotScope.EPISODE
+            isZip && seasonNumber != null -> LinkSlotScope.ZIP
+            isMkv && seasonNumber != null -> LinkSlotScope.MKV
+            else -> LinkSlotScope.MOVIE
+        }
+
+        val resolvedOrigIndex = slotIndex ?: link.linkIndex ?: when (slotScopeEnum) {
+            LinkSlotScope.EPISODE -> episode?.links?.indexOf(link)?.takeIf { it >= 0 }
+            LinkSlotScope.ZIP -> currentContent.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.seasonZipLinks?.indexOf(link)?.takeIf { it >= 0 }
+            LinkSlotScope.MKV -> currentContent.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.seasonMkvLinks?.indexOf(link)?.takeIf { it >= 0 }
+            LinkSlotScope.MOVIE -> currentContent.movieLinks.indexOf(link).takeIf { it >= 0 }
+            else -> null
+        } ?: 0
+
+        val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+            scope = slotScopeEnum,
+            link = link,
+            fallbackIndex = resolvedOrigIndex,
+            seasonNumber = seasonNumber,
+            episodeNumber = episode?.episodeNumber
+        )
+        val slotCacheKey = slot.cacheKey(currentContent.id)
         val sizeDisplay = if (link.size.isNotBlank()) "${link.size} ${link.unit}".trim() else ""
         val resolvedQuality = ContentFormatters.resolvePlaybackQuality(link.name, currentContent.quality)
-        val stableLinkId = link.id.ifBlank { rawUrl }
+        val stableLinkId = link.id.ifBlank { "${slot.scope.apiValue}_${slot.linkIndex ?: 0}" }
 
         val contentKey = when {
             episode != null && seasonNumber != null ->
@@ -590,27 +626,45 @@ fun MovieDetailsScreen(
         }
 
         val siblingLinks: List<StreamLink> = when {
-            episode != null -> sortStreamLinksBySize(episode.links.filter { it.url.isNotBlank() && !it.isSample && it.id != "sample" })
+            episode != null -> sortStreamLinksBySize(episode.links.filter { CatalogLinkSanitizer.hasPlayableLink(it) && !it.isSample && it.id != "sample" })
                 .ifEmpty { listOf(link) }
             isMkv && seasonNumber != null -> {
                 val matchedSeason = currentContent.seasons.firstOrNull { it.seasonNumber == seasonNumber }
                 sortStreamLinksBySize(
-                    matchedSeason?.seasonMkvLinks.orEmpty().filter { it.url.isNotBlank() && !it.isSample && it.id != "sample" }
+                    matchedSeason?.seasonMkvLinks.orEmpty().filter { CatalogLinkSanitizer.hasPlayableLink(it) && !it.isSample && it.id != "sample" }
                 ).ifEmpty { listOf(link) }
             }
             seasonNumber != null || link.isSample || link.id == "sample" -> listOf(link)
             else -> validMovieLinks.ifEmpty { listOf(link) }
         }
 
+        val siblingOriginalList: List<StreamLink> = when {
+            episode != null -> episode.links
+            isMkv && seasonNumber != null -> currentContent.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.seasonMkvLinks.orEmpty()
+            isZip && seasonNumber != null -> currentContent.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.seasonZipLinks.orEmpty()
+            else -> currentContent.movieLinks
+        }
+
         fun buildQualityOptions(
             activeResult: ExtractionResult?,
             localSources: List<com.moviznow.app.data.download.LocalMediaSource>
         ): List<PlayerQualityOption> {
-            val onlineOpts = siblingLinks.map { lk ->
-                val lkRaw = lk.url.trim()
-                val lkStableId = lk.id.ifBlank { lkRaw }
+            val onlineOpts = siblingLinks.mapIndexed { idx, lk ->
+                val lkSafeRaw = lk.url.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+                val lkOrigIdx = siblingOriginalList.indexOf(lk).takeIf { it >= 0 } ?: idx
+                val lkSlot = CatalogLinkSanitizer.buildSlotDescriptor(
+                    scope = slotScopeEnum,
+                    link = lk,
+                    fallbackIndex = lkOrigIdx,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episode?.episodeNumber
+                )
+                val lkSlotKey = lkSlot.cacheKey(currentContent.id)
+                val lkStableId = lk.id.ifBlank { "${lkSlot.scope.apiValue}_${lkSlot.linkIndex ?: idx}" }
                 val cached = if (lkStableId == stableLinkId && activeResult != null) activeResult
-                else StreamExtractor.getCachedExtraction(lkRaw) ?: streamExtractionCache[lkRaw]?.second
+                else StreamExtractor.getCachedSlotExtraction(currentContent.id, lkSlot)
+                    ?: streamExtractionCache[lkSlotKey]?.second
+                    ?: if (lkSafeRaw.isNotBlank()) StreamExtractor.getCachedExtraction(lkSafeRaw) ?: streamExtractionCache[lkSafeRaw]?.second else null
                 val qName = ContentFormatters.resolvePlaybackQuality(lk.name, currentContent.quality)
                     .ifBlank { lk.name.ifBlank { "Standard" } }
                 val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
@@ -619,9 +673,13 @@ fun MovieDetailsScreen(
                     label = lk.name.ifBlank { qName },
                     qualityName = qName,
                     sizeText = sz,
-                    rawUrl = lkRaw,
+                    rawUrl = lkSafeRaw,
                     resolvedUrl = cached?.directUrl,
-                    candidates = cached?.candidates.orEmpty()
+                    candidates = cached?.candidates.orEmpty(),
+                    slotScope = lkSlot.scope.apiValue,
+                    seasonNumber = lkSlot.seasonNumber,
+                    episodeNumber = lkSlot.episodeNumber,
+                    linkIndex = lkSlot.linkIndex
                 )
             }
             return DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(onlineOpts, localSources)
@@ -634,10 +692,11 @@ fun MovieDetailsScreen(
         ) {
             activePlaybackTitle = label
             activePlaybackLinkName = resolvedQuality
+            activePlaybackRawLinkName = link.name.trim().ifBlank { resolvedQuality }
             activePlaybackLinkSize = sizeDisplay
             activePlaybackUrl = localDirectUri
-                ?: (if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl)
-            activePlaybackSourceUrl = rawUrl
+                ?: (if (result != null) StreamExtractor.pickBestStreamUrl(result, safeSourceUrl) else safeSourceUrl)
+            activePlaybackSourceUrl = safeSourceUrl
             activeCandidates = if (localDirectUri != null) emptyList() else result?.candidates.orEmpty()
             activePlaybackContentKey = contentKey
             activePlaybackLinkId = stableLinkId
@@ -645,6 +704,8 @@ fun MovieDetailsScreen(
             activePlaybackEpisode = episode
             activePlaybackIsZip = isZip
             activePlaybackIsMkv = isMkv
+            activePlaybackSlotScope = slot.scope.apiValue
+            activePlaybackLinkIndex = slot.linkIndex
             activePlaybackQualityOptions = buildQualityOptions(result, localSources)
             showPlaybackModal = true
         }
@@ -652,9 +713,13 @@ fun MovieDetailsScreen(
         val canCrossMatchLocal = !isZip && !isMkv && !link.isSample && link.id != "sample"
         val now = System.currentTimeMillis()
         val cachedEntry = (
-            streamExtractionCache[rawUrl]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
-                ?: StreamExtractor.getCachedExtraction(rawUrl)
-            )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+            streamExtractionCache[slotCacheKey]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
+                ?: StreamExtractor.getCachedSlotExtraction(currentContent.id, slot)
+                ?: if (safeSourceUrl.isNotBlank()) {
+                    streamExtractionCache[safeSourceUrl]?.takeIf { (now - it.first) < EXTRACTION_CACHE_TTL_MS }?.second
+                        ?: StreamExtractor.getCachedExtraction(safeSourceUrl)
+                } else null
+            )?.takeIf { StreamExtractor.hasValidExtractedStream(it, if (safeSourceUrl.isNotBlank()) safeSourceUrl else "") }
 
         scope.launch {
             val localSources = if (canCrossMatchLocal) {
@@ -669,7 +734,7 @@ fun MovieDetailsScreen(
 
             val matchingReadyLocal = localSources.firstOrNull { src ->
                 !src.fileUri.isNullOrBlank() &&
-                    DownloadedMediaMatcher.doesSourceMatchLink(src, rawUrl, resolvedQuality)
+                    DownloadedMediaMatcher.doesSourceMatchLink(src, safeSourceUrl, resolvedQuality)
             }
 
             if (matchingReadyLocal?.fileUri != null) {
@@ -677,8 +742,8 @@ fun MovieDetailsScreen(
                 return@launch
             }
 
-            if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
-                openModalWith(cachedEntry ?: ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl), localSources)
+            if (safeSourceUrl.isNotBlank() && !HubcloudExtractor.isExtractablePageUrl(safeSourceUrl)) {
+                openModalWith(cachedEntry ?: ExtractionResult(originalUrl = safeSourceUrl, isSuccess = true, directUrl = safeSourceUrl), localSources)
                 return@launch
             }
 
@@ -689,19 +754,19 @@ fun MovieDetailsScreen(
 
             extractingLinkId = linkKey
             val result = withContext(Dispatchers.IO) {
-                StreamExtractor.extractStream(rawUrl)
+                StreamExtractor.extractCatalogSlot(currentContent.id, slot)
             }
             extractingLinkId = null
 
-            if (StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
-                streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
+            if (StreamExtractor.hasValidExtractedStream(result, "")) {
+                streamExtractionCache[slotCacheKey] = System.currentTimeMillis() to result
                 openModalWith(result, localSources)
             } else {
                 failedExtractionInfo = FailedExtractionInfo(
                     content = currentContent,
                     linkId = stableLinkId,
                     linkName = link.name.ifBlank { resolvedQuality },
-                    linkUrl = rawUrl,
+                    linkUrl = safeSourceUrl,
                     linkSize = sizeDisplay,
                     seasonNumber = seasonNumber,
                     episodeNumber = episode?.episodeNumber,
@@ -731,13 +796,29 @@ fun MovieDetailsScreen(
         links: List<StreamLink>,
         activeLinkId: String,
         activeResult: ExtractionResult?,
-        activeResolvedUrl: String?
+        activeResolvedUrl: String?,
+        slotScope: LinkSlotScope = LinkSlotScope.MOVIE,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        originalLinks: List<StreamLink> = emptyList()
     ): List<PlayerQualityOption> {
-        return sortStreamLinksBySize(links.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }).map { lk ->
-            val lkRaw = lk.url.trim()
-            val lkStableId = lk.id.ifBlank { lkRaw }
+        val sortedLinks = sortStreamLinksBySize(links.filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) })
+        return sortedLinks.mapIndexed { idx, lk ->
+            val lkSafeRaw = lk.url.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+            val origIdx = originalLinks.indexOf(lk).takeIf { it >= 0 } ?: idx
+            val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                scope = slotScope,
+                link = lk,
+                fallbackIndex = origIdx,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber
+            )
+            val lkSlotKey = slot.cacheKey(currentContent.id)
+            val lkStableId = lk.id.ifBlank { "${slot.scope.apiValue}_${slot.linkIndex ?: idx}" }
             val cached = if (lkStableId == activeLinkId && activeResult != null) activeResult
-            else StreamExtractor.getCachedExtraction(lkRaw) ?: streamExtractionCache[lkRaw]?.second
+            else StreamExtractor.getCachedSlotExtraction(currentContent.id, slot)
+                ?: streamExtractionCache[lkSlotKey]?.second
+                ?: if (lkSafeRaw.isNotBlank()) StreamExtractor.getCachedExtraction(lkSafeRaw) ?: streamExtractionCache[lkSafeRaw]?.second else null
             val qName = ContentFormatters.resolvePlaybackQuality(lk.name, currentContent.quality)
                 .ifBlank { lk.name.ifBlank { "Standard" } }
             val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
@@ -747,9 +828,13 @@ fun MovieDetailsScreen(
                 label = lk.name.ifBlank { qName },
                 qualityName = qName,
                 sizeText = sz,
-                rawUrl = lkRaw,
+                rawUrl = lkSafeRaw,
                 resolvedUrl = resolved,
-                candidates = cached?.candidates.orEmpty()
+                candidates = cached?.candidates.orEmpty(),
+                slotScope = slot.scope.apiValue,
+                seasonNumber = slot.seasonNumber,
+                episodeNumber = slot.episodeNumber,
+                linkIndex = slot.linkIndex
             )
         }
     }
@@ -770,11 +855,11 @@ fun MovieDetailsScreen(
                     .filter { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
                     .sortedBy { it.seasonNumber }
                     .firstOrNull { s ->
-                        s.seasonMkvLinks.any { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                        s.seasonMkvLinks.any { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
                     }
                 if (accessibleMkvSeason != null) {
                     val mkvLinks = sortStreamLinksBySize(
-                        accessibleMkvSeason.seasonMkvLinks.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                        accessibleMkvSeason.seasonMkvLinks.filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
                     )
                     val packLink = PlaybackProgressStore.pickBestLinkForQuality(
                         context = context,
@@ -783,6 +868,7 @@ fun MovieDetailsScreen(
                         defaultContentQuality = currentContent.quality
                     ) ?: mkvLinks.firstOrNull()
                     if (packLink != null) {
+                        val origIdx = accessibleMkvSeason.seasonMkvLinks.indexOf(packLink).takeIf { it >= 0 }
                         handleLinkAction(
                             link = packLink,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -790,10 +876,11 @@ fun MovieDetailsScreen(
                                 link = packLink,
                                 seasonNumber = accessibleMkvSeason.seasonNumber
                             ),
-                            linkKey = "season_mkv_${accessibleMkvSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            linkKey = "season_mkv_${accessibleMkvSeason.seasonNumber}_${packLink.id.ifBlank { packLink.name }}",
                             seasonNumber = accessibleMkvSeason.seasonNumber,
                             isZip = false,
-                            isMkv = true
+                            isMkv = true,
+                            slotIndex = origIdx
                         )
                         return
                     }
@@ -803,14 +890,15 @@ fun MovieDetailsScreen(
                     .filter { s -> RoleUtils.isSeasonAccessible(s, userProfile, currentContent) }
                     .sortedBy { it.seasonNumber }
                     .firstOrNull { s ->
-                        s.seasonZipLinks.any { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                        s.seasonZipLinks.any { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
                     }
                 if (accessibleZipSeason != null) {
                     val zipLinks = sortStreamLinksBySize(
-                        accessibleZipSeason.seasonZipLinks.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+                        accessibleZipSeason.seasonZipLinks.filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
                     )
                     val packLink = zipLinks.firstOrNull()
                     if (packLink != null) {
+                        val origIdx = accessibleZipSeason.seasonZipLinks.indexOf(packLink).takeIf { it >= 0 }
                         handleLinkAction(
                             link = packLink,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -818,10 +906,11 @@ fun MovieDetailsScreen(
                                 link = packLink,
                                 seasonNumber = accessibleZipSeason.seasonNumber
                             ),
-                            linkKey = "season_zip_${accessibleZipSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            linkKey = "season_zip_${accessibleZipSeason.seasonNumber}_${packLink.id.ifBlank { packLink.name }}",
                             seasonNumber = accessibleZipSeason.seasonNumber,
                             isZip = true,
-                            isMkv = false
+                            isMkv = false,
+                            slotIndex = origIdx
                         )
                         return
                     }
@@ -829,19 +918,21 @@ fun MovieDetailsScreen(
 
                 // Check if content/seasons exist (episodes or season packs) but user lacks access
                 val firstAnySeason = currentContent.seasons.firstOrNull { s ->
-                    s.seasonMkvLinks.any { !it.isSample && it.url.isNotBlank() } ||
-                            s.seasonZipLinks.any { !it.isSample && it.url.isNotBlank() } ||
-                            s.episodes.any { ep -> ep.links.any { !it.isSample && it.url.isNotBlank() } }
+                    s.seasonMkvLinks.any { !it.isSample && CatalogLinkSanitizer.hasPlayableLink(it) } ||
+                            s.seasonZipLinks.any { !it.isSample && CatalogLinkSanitizer.hasPlayableLink(it) } ||
+                            s.episodes.any { ep -> ep.links.any { !it.isSample && CatalogLinkSanitizer.hasPlayableLink(it) } }
                 }
                 if (firstAnySeason != null && !verifyAccess(seasonNumber = firstAnySeason.seasonNumber)) {
                     return
                 }
                 if (validMovieLinks.isNotEmpty()) {
                     val fallbackMovieLink = validMovieLinks.first()
+                    val origIdx = currentContent.movieLinks.indexOf(fallbackMovieLink).takeIf { it >= 0 }
                     handleLinkAction(
                         link = fallbackMovieLink,
                         label = ContentFormatters.formatPlaybackTitle(content = currentContent, link = fallbackMovieLink),
-                        linkKey = "movie_${fallbackMovieLink.id}"
+                        linkKey = "movie_${fallbackMovieLink.id}",
+                        slotIndex = origIdx
                     )
                     return
                 }
@@ -850,7 +941,7 @@ fun MovieDetailsScreen(
             }
 
             val (chosenSeason, chosenEp) = startPair
-            val epLinks = sortStreamLinksBySize(chosenEp.links.filter { !it.isSample && it.url.isNotBlank() })
+            val epLinks = sortStreamLinksBySize(chosenEp.links.filter { !it.isSample && CatalogLinkSanitizer.hasPlayableLink(it) })
             val chosenLink = PlaybackProgressStore.pickBestLinkForQuality(
                 context = context,
                 contentId = currentContent.id,
@@ -876,7 +967,16 @@ fun MovieDetailsScreen(
 
                 if (bestLocal?.fileUri != null) {
                     val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
-                        onlineOptions = buildQualityOptionsForLinks(epLinks, chosenLink?.id.orEmpty(), null, null),
+                        onlineOptions = buildQualityOptionsForLinks(
+                            links = epLinks,
+                            activeLinkId = chosenLink?.id.orEmpty(),
+                            activeResult = null,
+                            activeResolvedUrl = null,
+                            slotScope = LinkSlotScope.EPISODE,
+                            seasonNumber = chosenSeason.seasonNumber,
+                            episodeNumber = chosenEp.episodeNumber,
+                            originalLinks = chosenEp.links
+                        ),
                         localSources = localSources
                     )
                     val matchedOpt = mergedOptions.firstOrNull {
@@ -929,12 +1029,23 @@ fun MovieDetailsScreen(
                     return@launch
                 }
 
-                if (chosenLink == null) {
+                if (chosenLink == null || !CatalogLinkSanitizer.hasPlayableLink(chosenLink)) {
                     Toast.makeText(context, "Episode stream is unavailable", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
+                val epOrigIdx = chosenEp.links.indexOf(chosenLink).takeIf { it >= 0 } ?: 0
+                val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                    scope = LinkSlotScope.EPISODE,
+                    link = chosenLink,
+                    fallbackIndex = epOrigIdx,
+                    seasonNumber = chosenSeason.seasonNumber,
+                    episodeNumber = chosenEp.episodeNumber
+                )
+                val slotCacheKey = slot.cacheKey(currentContent.id)
+                val chosenStableId = chosenLink.id.ifBlank { "${slot.scope.apiValue}_${slot.linkIndex ?: epOrigIdx}" }
                 val rawUrl = chosenLink.url.trim()
+                val safeRawUrl = rawUrl.takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
                 val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, currentContent.quality)
                 val playbackTitle = ContentFormatters.formatPlaybackTitle(
                     content = currentContent,
@@ -950,7 +1061,7 @@ fun MovieDetailsScreen(
 
                 fun launchDirectSeries(result: ExtractionResult?) {
                     val sortedCands = if (result != null) StreamExtractor.sortStreamCandidates(result.candidates) else emptyList()
-                    val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl
+                    val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, safeRawUrl) else safeRawUrl
                     PlaybackProgressStore.saveLastSeriesEpisode(
                         context = context,
                         contentId = currentContent.id,
@@ -961,10 +1072,19 @@ fun MovieDetailsScreen(
                         context = context,
                         contentId = currentContent.id,
                         qualityName = resolvedQuality,
-                        linkId = chosenLink.id
+                        linkId = chosenStableId
                     )
                     val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
-                        onlineOptions = buildQualityOptionsForLinks(epLinks, chosenLink.id, result, streamUrl),
+                        onlineOptions = buildQualityOptionsForLinks(
+                            links = epLinks,
+                            activeLinkId = chosenStableId,
+                            activeResult = result,
+                            activeResolvedUrl = streamUrl,
+                            slotScope = LinkSlotScope.EPISODE,
+                            seasonNumber = chosenSeason.seasonNumber,
+                            episodeNumber = chosenEp.episodeNumber,
+                            originalLinks = chosenEp.links
+                        ),
                         localSources = localSources
                     )
                     val session = InAppPlaybackSession(
@@ -974,7 +1094,7 @@ fun MovieDetailsScreen(
                         episode = chosenEp,
                         title = playbackTitle,
                         streamUrl = streamUrl,
-                        selectedLinkId = chosenLink.id,
+                        selectedLinkId = chosenStableId,
                         selectedQualityLabel = resolvedQuality,
                         qualityOptions = mergedOptions,
                         candidates = sortedCands,
@@ -994,12 +1114,16 @@ fun MovieDetailsScreen(
                 }
 
                 val cached = (
-                    StreamExtractor.getCachedExtraction(rawUrl)
-                        ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
-                    )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+                    streamExtractionCache[slotCacheKey]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                        ?: StreamExtractor.getCachedSlotExtraction(currentContent.id, slot)
+                        ?: if (safeRawUrl.isNotBlank()) {
+                            StreamExtractor.getCachedExtraction(safeRawUrl)
+                                ?: streamExtractionCache[safeRawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                        } else null
+                    )?.takeIf { StreamExtractor.hasValidExtractedStream(it, safeRawUrl) }
 
-                if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
-                    launchDirectSeries(cached ?: ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl))
+                if (safeRawUrl.isNotBlank() && !HubcloudExtractor.isExtractablePageUrl(safeRawUrl)) {
+                    launchDirectSeries(cached ?: ExtractionResult(originalUrl = safeRawUrl, isSuccess = true, directUrl = safeRawUrl))
                     return@launch
                 }
 
@@ -1009,17 +1133,17 @@ fun MovieDetailsScreen(
                 }
 
                 isDirectPlaying = true
-                val result = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
+                val result = withContext(Dispatchers.IO) { StreamExtractor.extractCatalogSlot(currentContent.id, slot) }
                 isDirectPlaying = false
-                if (StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
-                    streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
+                if (StreamExtractor.hasValidExtractedStream(result, "")) {
+                    streamExtractionCache[slotCacheKey] = System.currentTimeMillis() to result
                     launchDirectSeries(result)
                 } else {
                     failedExtractionInfo = FailedExtractionInfo(
                         content = currentContent,
-                        linkId = chosenLink.id.ifBlank { rawUrl },
+                        linkId = chosenStableId,
                         linkName = chosenLink.name.ifBlank { resolvedQuality },
-                        linkUrl = rawUrl,
+                        linkUrl = safeRawUrl,
                         linkSize = if (chosenLink.size.isNotBlank()) "${chosenLink.size} ${chosenLink.unit}".trim() else "",
                         seasonNumber = chosenSeason.seasonNumber,
                         episodeNumber = chosenEp.episodeNumber,
@@ -1052,7 +1176,14 @@ fun MovieDetailsScreen(
 
                 if (bestLocal?.fileUri != null) {
                     val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
-                        onlineOptions = buildQualityOptionsForLinks(validMovieLinks, chosenLink?.id.orEmpty(), null, null),
+                        onlineOptions = buildQualityOptionsForLinks(
+                            links = validMovieLinks,
+                            activeLinkId = chosenLink?.id.orEmpty(),
+                            activeResult = null,
+                            activeResolvedUrl = null,
+                            slotScope = LinkSlotScope.MOVIE,
+                            originalLinks = currentContent.movieLinks
+                        ),
                         localSources = localSources
                     )
                     val matchedOpt = mergedOptions.firstOrNull {
@@ -1085,27 +1216,43 @@ fun MovieDetailsScreen(
                     return@launch
                 }
 
-                if (chosenLink == null) {
+                if (chosenLink == null || !CatalogLinkSanitizer.hasPlayableLink(chosenLink)) {
                     Toast.makeText(context, "No stream links available yet", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
 
+                val movieOrigIdx = currentContent.movieLinks.indexOf(chosenLink).takeIf { it >= 0 } ?: 0
+                val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                    scope = LinkSlotScope.MOVIE,
+                    link = chosenLink,
+                    fallbackIndex = movieOrigIdx
+                )
+                val slotCacheKey = slot.cacheKey(currentContent.id)
+                val chosenStableId = chosenLink.id.ifBlank { "${slot.scope.apiValue}_${slot.linkIndex ?: movieOrigIdx}" }
                 val rawUrl = chosenLink.url.trim()
+                val safeRawUrl = rawUrl.takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
                 val resolvedQuality = ContentFormatters.resolvePlaybackQuality(chosenLink.name, currentContent.quality)
                 val playbackTitle = ContentFormatters.formatPlaybackTitle(content = currentContent, link = chosenLink)
                 val contentKey = PlaybackProgressStore.movieKey(currentContent.id)
 
                 fun launchDirectMovie(result: ExtractionResult?) {
                     val sortedCands = if (result != null) StreamExtractor.sortStreamCandidates(result.candidates) else emptyList()
-                    val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, rawUrl) else rawUrl
+                    val streamUrl = if (result != null) StreamExtractor.pickBestStreamUrl(result, safeRawUrl) else safeRawUrl
                     PlaybackProgressStore.savePreferredQuality(
                         context = context,
                         contentId = currentContent.id,
                         qualityName = resolvedQuality,
-                        linkId = chosenLink.id
+                        linkId = chosenStableId
                     )
                     val mergedOptions = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
-                        onlineOptions = buildQualityOptionsForLinks(validMovieLinks, chosenLink.id, result, streamUrl),
+                        onlineOptions = buildQualityOptionsForLinks(
+                            links = validMovieLinks,
+                            activeLinkId = chosenStableId,
+                            activeResult = result,
+                            activeResolvedUrl = streamUrl,
+                            slotScope = LinkSlotScope.MOVIE,
+                            originalLinks = currentContent.movieLinks
+                        ),
                         localSources = localSources
                     )
                     val session = InAppPlaybackSession(
@@ -1113,7 +1260,7 @@ fun MovieDetailsScreen(
                         content = currentContent,
                         title = playbackTitle,
                         streamUrl = streamUrl,
-                        selectedLinkId = chosenLink.id,
+                        selectedLinkId = chosenStableId,
                         selectedQualityLabel = resolvedQuality,
                         qualityOptions = mergedOptions,
                         candidates = sortedCands
@@ -1128,12 +1275,16 @@ fun MovieDetailsScreen(
                 }
 
                 val cached = (
-                    StreamExtractor.getCachedExtraction(rawUrl)
-                        ?: streamExtractionCache[rawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
-                    )?.takeIf { StreamExtractor.hasValidExtractedStream(it, rawUrl) }
+                    streamExtractionCache[slotCacheKey]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                        ?: StreamExtractor.getCachedSlotExtraction(currentContent.id, slot)
+                        ?: if (safeRawUrl.isNotBlank()) {
+                            StreamExtractor.getCachedExtraction(safeRawUrl)
+                                ?: streamExtractionCache[safeRawUrl]?.takeIf { System.currentTimeMillis() - it.first < EXTRACTION_CACHE_TTL_MS }?.second
+                        } else null
+                    )?.takeIf { StreamExtractor.hasValidExtractedStream(it, safeRawUrl) }
 
-                if (!HubcloudExtractor.isExtractablePageUrl(rawUrl)) {
-                    launchDirectMovie(cached ?: ExtractionResult(originalUrl = rawUrl, isSuccess = true, directUrl = rawUrl))
+                if (safeRawUrl.isNotBlank() && !HubcloudExtractor.isExtractablePageUrl(safeRawUrl)) {
+                    launchDirectMovie(cached ?: ExtractionResult(originalUrl = safeRawUrl, isSuccess = true, directUrl = safeRawUrl))
                     return@launch
                 }
 
@@ -1143,17 +1294,17 @@ fun MovieDetailsScreen(
                 }
 
                 isDirectPlaying = true
-                val result = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
+                val result = withContext(Dispatchers.IO) { StreamExtractor.extractCatalogSlot(currentContent.id, slot) }
                 isDirectPlaying = false
-                if (StreamExtractor.hasValidExtractedStream(result, rawUrl)) {
-                    streamExtractionCache[rawUrl] = System.currentTimeMillis() to result
+                if (StreamExtractor.hasValidExtractedStream(result, "")) {
+                    streamExtractionCache[slotCacheKey] = System.currentTimeMillis() to result
                     launchDirectMovie(result)
                 } else {
                     failedExtractionInfo = FailedExtractionInfo(
                         content = currentContent,
-                        linkId = chosenLink.id.ifBlank { rawUrl },
+                        linkId = chosenStableId,
                         linkName = chosenLink.name.ifBlank { resolvedQuality },
-                        linkUrl = rawUrl,
+                        linkUrl = safeRawUrl,
                         linkSize = if (chosenLink.size.isNotBlank()) "${chosenLink.size} ${chosenLink.unit}".trim() else "",
                         formattedTitle = playbackTitle,
                         failureReason = result.failureReason,
@@ -1165,13 +1316,50 @@ fun MovieDetailsScreen(
         }
     }
 
-    fun handleTelegramLink(link: StreamLink, seasonNumber: Int? = null, subtitle: String? = null) {
+    fun handleTelegramLink(
+        link: StreamLink,
+        seasonNumber: Int? = null,
+        subtitle: String? = null,
+        episodeNumber: Int? = null,
+        fallbackScope: LinkSlotScope? = null,
+        slotIndex: Int? = null
+    ) {
         if (!verifyAccess(link = link, seasonNumber = seasonNumber)) return
         val tgName = com.moviznow.app.data.util.ClickHistoryUtils.buildReportedLinkTag(
             linkName = link.name.trim().takeIf { it.isNotBlank() } ?: "Telegram",
-            seasonNumber = seasonNumber
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber
         )
         firestoreRepo?.recordLinkOpen(currentContent.id, currentContent.title, tgName)
+        val resolvedScope = fallbackScope ?: when {
+            episodeNumber != null && seasonNumber != null -> LinkSlotScope.EPISODE
+            seasonNumber != null && (subtitle.orEmpty().contains("zip", true) || link.name.contains("zip", true)) -> LinkSlotScope.ZIP
+            seasonNumber != null && link.id.equals("folder", true) -> LinkSlotScope.FOLDER
+            seasonNumber != null -> LinkSlotScope.MKV
+            link.isSample || link.id.equals("sample", true) -> LinkSlotScope.SAMPLE
+            else -> LinkSlotScope.MOVIE
+        }
+        val origIdx = slotIndex ?: link.linkIndex ?: when (resolvedScope) {
+            LinkSlotScope.EPISODE -> currentContent.seasons
+                .firstOrNull { it.seasonNumber == seasonNumber }
+                ?.episodes?.firstOrNull { it.episodeNumber == episodeNumber }
+                ?.links?.indexOf(link)?.takeIf { it >= 0 }
+            LinkSlotScope.ZIP -> currentContent.seasons
+                .firstOrNull { it.seasonNumber == seasonNumber }
+                ?.seasonZipLinks?.indexOf(link)?.takeIf { it >= 0 }
+            LinkSlotScope.MKV -> currentContent.seasons
+                .firstOrNull { it.seasonNumber == seasonNumber }
+                ?.seasonMkvLinks?.indexOf(link)?.takeIf { it >= 0 }
+            LinkSlotScope.MOVIE -> currentContent.movieLinks.indexOf(link).takeIf { it >= 0 }
+            else -> null
+        } ?: 0
+        selectedTelegramSlot = CatalogLinkSanitizer.buildSlotDescriptor(
+            scope = resolvedScope,
+            link = link,
+            fallbackIndex = origIdx,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber
+        )
         selectedTelegramLink = link
         selectedTelegramSubtitle = subtitle
         showTelegramDownloadModal = true
@@ -1221,7 +1409,7 @@ fun MovieDetailsScreen(
                 "📞 WhatsApp: $snFormatted"
 
         val sanitizedText = baseText
-            .replace(Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE), "MovizNow.com/$1")
+            .replace(Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE), "MovizNow.com/$1")
             .trim()
 
         sharePreviewConfig = SharePreviewConfig(
@@ -1263,9 +1451,7 @@ fun MovieDetailsScreen(
     }
 
     fun seasonHasLinks(s: com.moviznow.app.data.model.SeasonItem): Boolean {
-        return s.seasonZipLinks.any { it.url.isNotBlank() } ||
-            s.seasonMkvLinks.any { it.url.isNotBlank() } ||
-            s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+        return CatalogLinkSanitizer.seasonHasPlayableLinks(s)
     }
 
     var hasUserSelectedSeason by rememberSaveable(currentContent.id) {
@@ -1462,10 +1648,10 @@ fun MovieDetailsScreen(
                         }
                     },
                     onToggleUpcomingSubscribe = { handleToggleUpcomingSubscription() },
-                    onSampleClick = if (sampleLinkUrl.isNotBlank()) {
+                    onSampleClick = if (hasPlayableSample) {
                         {
                             val sampleLink = currentContent.movieLinks.firstOrNull { it.isSample || it.id == "sample" }
-                                ?: StreamLink(id = "sample", name = "Sample", url = sampleLinkUrl, isSample = true)
+                                ?: StreamLink(id = "sample", name = "Sample", url = sampleLinkUrl, isSample = true, hasLink = true)
                             handleLinkAction(
                                 link = sampleLink,
                                 label = ContentFormatters.formatPlaybackTitle(
@@ -1790,6 +1976,7 @@ fun MovieDetailsScreen(
                     availableWidthDp = availableWidthDp,
                     onToggleEpisodeWatched = onToggleEpisodeWatched,
                     onPlayEpisode = { sNum, ep, link ->
+                        val origIdx = ep.links.indexOf(link).takeIf { it >= 0 }
                         handleLinkAction(
                             link = link,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -1800,10 +1987,12 @@ fun MovieDetailsScreen(
                             ),
                             linkKey = "ep_${sNum}_${ep.episodeNumber}_${link.id}",
                             seasonNumber = sNum,
-                            episode = ep
+                            episode = ep,
+                            slotIndex = origIdx
                         )
                     },
                     onDownloadEpisode = { sNum, ep, link ->
+                        val origIdx = ep.links.indexOf(link).takeIf { it >= 0 }
                         handleLinkAction(
                             link = link,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -1814,13 +2003,23 @@ fun MovieDetailsScreen(
                             ),
                             linkKey = "ep_${sNum}_${ep.episodeNumber}_${link.id}",
                             seasonNumber = sNum,
-                            episode = ep
+                            episode = ep,
+                            slotIndex = origIdx
                         )
                     },
                     onTelegramEpisode = { sNum, ep, link ->
-                        handleTelegramLink(link, sNum, "S$sNum E${ep.episodeNumber}")
+                        val origIdx = ep.links.indexOf(link).takeIf { it >= 0 }
+                        handleTelegramLink(
+                            link = link,
+                            seasonNumber = sNum,
+                            subtitle = "S$sNum E${ep.episodeNumber}",
+                            episodeNumber = ep.episodeNumber,
+                            fallbackScope = LinkSlotScope.EPISODE,
+                            slotIndex = origIdx
+                        )
                     },
                     onDownloadSeasonZip = { season, packLink ->
+                        val origIdx = season.seasonZipLinks.indexOf(packLink).takeIf { it >= 0 }
                         handleLinkAction(
                             link = packLink,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -1828,13 +2027,15 @@ fun MovieDetailsScreen(
                                 link = packLink,
                                 seasonNumber = season.seasonNumber
                             ),
-                            linkKey = "season_zip_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            linkKey = "season_zip_${season.seasonNumber}_${packLink.id.ifBlank { packLink.name }}",
                             seasonNumber = season.seasonNumber,
                             isZip = true,
-                            isMkv = false
+                            isMkv = false,
+                            slotIndex = origIdx
                         )
                     },
                     onPlaySeasonMkv = { season, packLink ->
+                        val origIdx = season.seasonMkvLinks.indexOf(packLink).takeIf { it >= 0 }
                         handleLinkAction(
                             link = packLink,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -1842,13 +2043,15 @@ fun MovieDetailsScreen(
                                 link = packLink,
                                 seasonNumber = season.seasonNumber
                             ),
-                            linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.name }}",
                             seasonNumber = season.seasonNumber,
                             isZip = false,
-                            isMkv = true
+                            isMkv = true,
+                            slotIndex = origIdx
                         )
                     },
                     onDownloadSeasonMkv = { season, packLink ->
+                        val origIdx = season.seasonMkvLinks.indexOf(packLink).takeIf { it >= 0 }
                         handleLinkAction(
                             link = packLink,
                             label = ContentFormatters.formatPlaybackTitle(
@@ -1856,14 +2059,28 @@ fun MovieDetailsScreen(
                                 link = packLink,
                                 seasonNumber = season.seasonNumber
                             ),
-                            linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.url }}",
+                            linkKey = "season_mkv_${season.seasonNumber}_${packLink.id.ifBlank { packLink.name }}",
                             seasonNumber = season.seasonNumber,
                             isZip = false,
-                            isMkv = true
+                            isMkv = true,
+                            slotIndex = origIdx
                         )
                     },
                     onTelegramSeasonPack = { season, packLink ->
-                        handleTelegramLink(packLink, season.seasonNumber, "Season ${season.seasonNumber} Pack")
+                        val zipIdx = season.seasonZipLinks.indexOf(packLink).takeIf { it >= 0 }
+                        val mkvIdx = season.seasonMkvLinks.indexOf(packLink).takeIf { it >= 0 }
+                        val inferredScope = when {
+                            packLink.id.equals("folder", ignoreCase = true) -> LinkSlotScope.FOLDER
+                            zipIdx != null -> LinkSlotScope.ZIP
+                            else -> LinkSlotScope.MKV
+                        }
+                        handleTelegramLink(
+                            link = packLink,
+                            seasonNumber = season.seasonNumber,
+                            subtitle = "Season ${season.seasonNumber} Pack",
+                            fallbackScope = inferredScope,
+                            slotIndex = zipIdx ?: mkvIdx
+                        )
                     },
                     isSeasonAccessible = { season ->
                         RoleUtils.isSeasonAccessible(season, userProfile, currentContent)
@@ -1941,6 +2158,7 @@ fun MovieDetailsScreen(
                                         ) {
                                             rowLinks.forEach { link ->
                                                 val linkKey = "movie_${link.id}"
+                                                val origIdx = currentContent.movieLinks.indexOf(link).takeIf { it >= 0 }
                                                 StreamLinkActionCard(
                                                     link = link,
                                                     isLocked = !canPlay,
@@ -1952,7 +2170,8 @@ fun MovieDetailsScreen(
                                                                 content = currentContent,
                                                                 link = link
                                                             ),
-                                                            linkKey = linkKey
+                                                            linkKey = linkKey,
+                                                            slotIndex = origIdx
                                                         )
                                                     },
                                                     onDownload = {
@@ -1962,10 +2181,17 @@ fun MovieDetailsScreen(
                                                                 content = currentContent,
                                                                 link = link
                                                             ),
-                                                            linkKey = linkKey
+                                                            linkKey = linkKey,
+                                                            slotIndex = origIdx
                                                         )
                                                     },
-                                                    onTelegram = { handleTelegramLink(link) },
+                                                    onTelegram = {
+                                                        handleTelegramLink(
+                                                            link = link,
+                                                            fallbackScope = LinkSlotScope.MOVIE,
+                                                            slotIndex = origIdx
+                                                        )
+                                                    },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             }
@@ -2165,6 +2391,12 @@ fun MovieDetailsScreen(
                 isSeries = currentContent.type.equals("series", ignoreCase = true),
                 isZip = activePlaybackIsZip,
                 isMkv = activePlaybackIsMkv,
+                slotScope = activePlaybackSlotScope,
+                slotSeasonNumber = activePlaybackSeasonNumber,
+                slotEpisodeNumber = activePlaybackEpisode?.episodeNumber,
+                slotLinkIndex = activePlaybackLinkIndex,
+                slotLinkId = activePlaybackLinkId,
+                slotLinkName = activePlaybackRawLinkName,
                 isLinkReported = isLinkReported(
                     linkId = activePlaybackLinkId,
                     linkUrl = activePlaybackSourceUrl,
@@ -2178,11 +2410,15 @@ fun MovieDetailsScreen(
                         onLoginPrompt()
                     } else {
                         scope.launch {
+                            val safeReportUrl = activePlaybackSourceUrl
+                                .ifBlank { activePlaybackUrl }
+                                .takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }
+                                .orEmpty()
                             val (_, msg) = firestoreRepo?.reportBrokenLink(
                                 content = currentContent,
                                 linkId = activePlaybackLinkId,
                                 linkName = activePlaybackLinkName.ifBlank { "Link" },
-                                linkUrl = activePlaybackSourceUrl.ifBlank { activePlaybackUrl },
+                                linkUrl = safeReportUrl,
                                 seasonNumber = activePlaybackSeasonNumber,
                                 episodeNumber = activePlaybackEpisode?.episodeNumber
                             ) ?: (false to "Unable to submit report right now")
@@ -2427,7 +2663,7 @@ fun MovieDetailsScreen(
         TrailerVideoPopupModal(
             isOpen = showTrailerPopup,
                 trailerUrl = activeTrailerUrl,
-                sampleUrl = sampleLinkUrl.ifBlank { null },
+                sampleUrl = sampleLinkUrl.takeIf { it.isNotBlank() && !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) },
                 title = activeTrailerTitle,
                 imdbId = resolvedImdbId.orEmpty(),
                 movieYear = currentContent.year,
@@ -2665,11 +2901,13 @@ fun MovieDetailsScreen(
                 showTelegramDownloadModal = false
                 selectedTelegramLink = null
                 selectedTelegramSubtitle = null
+                selectedTelegramSlot = null
             },
             contentItem = currentContent,
             languageManager = langMgr,
             selectedLink = selectedTelegramLink,
-            selectedLinkSubtitle = selectedTelegramSubtitle
+            selectedLinkSubtitle = selectedTelegramSubtitle,
+            selectedSlot = selectedTelegramSlot
         )
     }
 }

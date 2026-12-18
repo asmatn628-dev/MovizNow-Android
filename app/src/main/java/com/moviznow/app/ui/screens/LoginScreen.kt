@@ -106,6 +106,15 @@ fun LoginScreen(
     var unauthorizedPhone by remember { mutableStateOf<String?>(null) }
     var isGoogleAccountNotice by remember { mutableStateOf(false) }
 
+    val repoAuthError by firestoreRepo.authErrorMessage.collectAsState()
+    LaunchedEffect(repoAuthError) {
+        if (!repoAuthError.isNullOrBlank()) {
+            errorMessage = repoAuthError
+            unauthorizedPhone = null
+            isLoading = false
+        }
+    }
+
     // Form inputs
     var identifier by remember { mutableStateOf("") } // WhatsApp number
     var password by remember { mutableStateOf("") }
@@ -146,6 +155,7 @@ fun LoginScreen(
 
     // Back handling within login steps
     BackHandler(enabled = currentStep != LoginStep.SOCIAL) {
+        firestoreRepo.clearAuthError()
         when (currentStep) {
             LoginStep.IDENTIFIER -> {
                 errorMessage = null
@@ -177,6 +187,7 @@ fun LoginScreen(
             return
         }
 
+        firestoreRepo.clearAuthError()
         errorMessage = null
         unauthorizedPhone = null
         isGoogleAccountNotice = false
@@ -184,7 +195,17 @@ fun LoginScreen(
 
         coroutineScope.launch {
             val standardized = FirestoreRepository.standardizePhone(trimmed)
-            val record = firestoreRepo.getWhitelistedPhoneRecord(standardized.ifBlank { trimmed })
+            val record = try {
+                firestoreRepo.getWhitelistedPhoneRecord(standardized.ifBlank { trimmed })
+            } catch (e: Exception) {
+                isLoading = false
+                errorMessage = if (FirestoreRepository.isQuotaExceededException(e)) {
+                    FirestoreRepository.QUOTA_EXCEEDED_ERROR_MESSAGE
+                } else {
+                    e.localizedMessage ?: "Failed to check WhatsApp number"
+                }
+                return@launch
+            }
             resolvedRecord = record
 
             if (!record.isWhitelisted) {
@@ -228,6 +249,7 @@ fun LoginScreen(
             return
         }
 
+        firestoreRepo.clearAuthError()
         errorMessage = null
         isLoading = true
 
@@ -237,7 +259,11 @@ fun LoginScreen(
                 wrongPasswordCount = 0
                 onLoginSuccess()
             } else {
-                wrongPasswordCount += 1
+                val isQuotaErr = error == FirestoreRepository.QUOTA_EXCEEDED_ERROR_MESSAGE ||
+                    FirestoreRepository.isQuotaExceededException(error?.let { Throwable(it) })
+                if (!isQuotaErr) {
+                    wrongPasswordCount += 1
+                }
                 errorMessage = error ?: "Incorrect password. Please check your credentials or reset your password."
             }
         }

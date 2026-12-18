@@ -38,7 +38,8 @@ data class ContentItem(
     val movieLinks: List<StreamLink> = emptyList(),
     val seasons: List<SeasonItem> = emptyList(),
     val order: Long = 0L,
-    val isFree: Boolean = false
+    val isFree: Boolean = false,
+    val hasSample: Boolean = sampleUrl.isNotBlank()
 )
 
 @Immutable
@@ -49,8 +50,15 @@ data class StreamLink(
     val url: String = "",
     val size: String = "",
     val unit: String = "MB",
-    val isSample: Boolean = false
-)
+    val isSample: Boolean = false,
+    val hasLink: Boolean = url.isNotBlank(),
+    val hasTelegram: Boolean = false,
+    val linkIndex: Int? = null,
+    val isFullSeasonMKV: Boolean = false
+) {
+    val isPlayable: Boolean
+        get() = hasLink || url.isNotBlank()
+}
 
 @Immutable
 @Serializable
@@ -63,7 +71,8 @@ data class SeasonItem(
     val id: String = "s_$seasonNumber",
     val isUpcoming: Boolean = false,
     val seasonZipLinks: List<StreamLink> = emptyList(),
-    val seasonMkvLinks: List<StreamLink> = emptyList()
+    val seasonMkvLinks: List<StreamLink> = emptyList(),
+    val hasFolderLink: Boolean = false
 )
 
 @Immutable
@@ -363,7 +372,11 @@ data class PlayerQualityOption(
     val zipFilePath: String = "",
     val zipEntryName: String = "",
     val zipQualityLabel: String = "",
-    val zipSeriesTitle: String = ""
+    val zipSeriesTitle: String = "",
+    val slotScope: String = "",
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val linkIndex: Int? = null
 )
 
 @Immutable

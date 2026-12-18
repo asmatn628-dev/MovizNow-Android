@@ -130,7 +130,10 @@ import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.download.InAppDownloadManager
 import com.moviznow.app.data.player.DialogueBoostMode
 import com.moviznow.app.data.player.MovizPlaybackService
+import com.moviznow.app.data.util.CatalogLinkSanitizer
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.LinkSlotDescriptor
+import com.moviznow.app.data.util.LinkSlotScope
 import com.moviznow.app.data.util.PlaybackProgressStore
 import com.moviznow.app.data.util.ZipPackManager
 import com.moviznow.app.ui.components.player.PLAYER_SPEED_OPTIONS
@@ -1011,7 +1014,7 @@ private fun InAppPlayerContent(
         }
 
         val validEpLinks = targetEpisode.links
-            .filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+            .filter { !it.isSample && it.id != "sample" && CatalogLinkSanitizer.hasPlayableLink(it) }
 
         // Save progress of the episode we are leaving (unless auto-next already recorded completion)
         if (!isAutoNext) {
@@ -1091,21 +1094,35 @@ private fun InAppPlayerContent(
             currentSelectedLinkId = effectiveLinkId
             currentCandidates = sortedCandidates
 
-            val onlineOpts = validEpLinks.map { lk ->
-                val lkRaw = lk.url.trim()
-                val cached = if (lk.id == chosenLink?.id && activeResult != null) activeResult
-                else StreamExtractor.getCachedExtraction(lkRaw)
+            val onlineOpts = validEpLinks.mapIndexed { idx, lk ->
+                val epOrigIdx = targetEpisode.links.indexOf(lk).takeIf { it >= 0 } ?: idx
+                val lkRaw = lk.url.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+                val lkStableId = lk.id.ifBlank { "ep_${epOrigIdx}" }
+                val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                    scope = LinkSlotScope.EPISODE,
+                    link = lk,
+                    fallbackIndex = epOrigIdx,
+                    seasonNumber = targetSeason.seasonNumber,
+                    episodeNumber = targetEpisode.episodeNumber
+                )
+                val cached = if (lkStableId == chosenLink?.id && activeResult != null) activeResult
+                else StreamExtractor.getCachedSlotExtraction(contentItem.id, slot)
+                    ?: if (lkRaw.isNotBlank()) StreamExtractor.getCachedExtraction(lkRaw) else null
                 val qn = ContentFormatters.resolvePlaybackQuality(lk.name, contentItem.quality)
                     .ifBlank { lk.name.ifBlank { "Standard" } }
                 val sz = if (lk.size.isNotBlank()) "${lk.size} ${lk.unit}".trim() else ""
                 PlayerQualityOption(
-                    id = lk.id,
+                    id = lkStableId,
                     label = lk.name.ifBlank { qn },
                     qualityName = qn,
                     sizeText = sz,
                     rawUrl = lkRaw,
-                    resolvedUrl = if (lk.id == effectiveLinkId) chosenUrl else cached?.directUrl,
-                    candidates = if (lk.id == effectiveLinkId) sortedCandidates else cached?.candidates.orEmpty()
+                    resolvedUrl = if (lkStableId == effectiveLinkId) chosenUrl else cached?.directUrl,
+                    candidates = if (lkStableId == effectiveLinkId) sortedCandidates else cached?.candidates.orEmpty(),
+                    slotScope = slot.scope.apiValue,
+                    seasonNumber = slot.seasonNumber,
+                    episodeNumber = slot.episodeNumber,
+                    linkIndex = slot.linkIndex
                 )
             }
             qualityOptionsState = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(onlineOpts, localSources)
@@ -1127,11 +1144,28 @@ private fun InAppPlayerContent(
             )
             if (bestLocal?.fileUri != null) {
                 val mergedTmp = DownloadedMediaMatcher.mergeDownloadedIntoQualityOptions(
-                    onlineOptions = validEpLinks.map { lk ->
-                        val lkRaw = lk.url.trim()
+                    onlineOptions = validEpLinks.mapIndexed { idx, lk ->
+                        val epOrigIdx = targetEpisode.links.indexOf(lk).takeIf { it >= 0 } ?: idx
+                        val lkRaw = lk.url.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+                        val slot = CatalogLinkSanitizer.buildSlotDescriptor(
+                            scope = LinkSlotScope.EPISODE,
+                            link = lk,
+                            fallbackIndex = epOrigIdx,
+                            seasonNumber = targetSeason.seasonNumber,
+                            episodeNumber = targetEpisode.episodeNumber
+                        )
                         val qn = ContentFormatters.resolvePlaybackQuality(lk.name, contentItem.quality)
                             .ifBlank { lk.name.ifBlank { "Standard" } }
-                        PlayerQualityOption(id = lk.id, label = lk.name.ifBlank { qn }, qualityName = qn, rawUrl = lkRaw)
+                        PlayerQualityOption(
+                            id = lk.id.ifBlank { "ep_${epOrigIdx}" },
+                            label = lk.name.ifBlank { qn },
+                            qualityName = qn,
+                            rawUrl = lkRaw,
+                            slotScope = slot.scope.apiValue,
+                            seasonNumber = slot.seasonNumber,
+                            episodeNumber = slot.episodeNumber,
+                            linkIndex = slot.linkIndex
+                        )
                     },
                     localSources = localSources
                 )
@@ -1150,24 +1184,37 @@ private fun InAppPlayerContent(
                 return@launch
             }
 
-            if (chosenLink == null || rawUrl.isBlank()) {
+            if (chosenLink == null || !CatalogLinkSanitizer.hasPlayableLink(chosenLink)) {
                 showShortcutFeedback("Episode stream is unavailable")
                 return@launch
             }
+
+            val chosenOrigIdx = targetEpisode.links.indexOf(chosenLink).takeIf { it >= 0 }
+                ?: validEpLinks.indexOf(chosenLink).coerceAtLeast(0)
+            val chosenStableId = chosenLink.id.ifBlank { "ep_${chosenOrigIdx}" }
+            val chosenSlot = CatalogLinkSanitizer.buildSlotDescriptor(
+                scope = LinkSlotScope.EPISODE,
+                link = chosenLink,
+                fallbackIndex = chosenOrigIdx,
+                seasonNumber = targetSeason.seasonNumber,
+                episodeNumber = targetEpisode.episodeNumber
+            )
+            val safeRawUrl = rawUrl.takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
 
             PlaybackProgressStore.savePreferredQuality(
                 context = context,
                 contentId = contentItem.id,
                 qualityName = onlineQuality,
-                linkId = chosenLink.id
+                linkId = chosenStableId
             )
 
-            val cached = StreamExtractor.getCachedExtraction(rawUrl)
+            val cached = StreamExtractor.getCachedSlotExtraction(contentItem.id, chosenSlot)
+                ?: if (safeRawUrl.isNotBlank()) StreamExtractor.getCachedExtraction(safeRawUrl) else null
             if (cached != null) {
                 applyEpisodeStream(
-                    chosenUrl = StreamExtractor.pickBestStreamUrl(cached, rawUrl),
+                    chosenUrl = StreamExtractor.pickBestStreamUrl(cached, safeRawUrl),
                     effectiveQuality = onlineQuality,
-                    effectiveLinkId = chosenLink.id,
+                    effectiveLinkId = chosenStableId,
                     sortedCandidates = StreamExtractor.sortStreamCandidates(cached.candidates),
                     activeResult = cached,
                     localSources = localSources
@@ -1175,21 +1222,35 @@ private fun InAppPlayerContent(
                 return@launch
             }
 
+            if (safeRawUrl.isNotBlank() && !HubcloudExtractor.isExtractablePageUrl(safeRawUrl)) {
+                applyEpisodeStream(
+                    chosenUrl = safeRawUrl,
+                    effectiveQuality = onlineQuality,
+                    effectiveLinkId = chosenStableId,
+                    sortedCandidates = listOf(CandidateLink("Direct Stream", safeRawUrl)),
+                    activeResult = null,
+                    localSources = localSources
+                )
+                return@launch
+            }
+
             isSwitchingEpisode = true
             activePopup = PlayerPopupMode.NONE
-            val extracted = withContext(Dispatchers.IO) { StreamExtractor.extractStream(rawUrl) }
-            if (HubcloudExtractor.isExtractablePageUrl(rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, rawUrl)) {
+            val extracted = withContext(Dispatchers.IO) {
+                StreamExtractor.extractCatalogSlot(contentItem.id, chosenSlot)
+            }
+            if (!StreamExtractor.hasValidExtractedStream(extracted, "")) {
                 isSwitchingEpisode = false
                 showShortcutFeedback(extracted.errorMessage?.takeIf { it.isNotBlank() } ?: "Unable to extract stream right now")
                 return@launch
             }
             val sortedCands = StreamExtractor.sortStreamCandidates(extracted.candidates)
-            val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, rawUrl)
+            val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, "")
             isSwitchingEpisode = false
             applyEpisodeStream(
                 chosenUrl = chosenUrl,
                 effectiveQuality = onlineQuality,
-                effectiveLinkId = chosenLink.id,
+                effectiveLinkId = chosenStableId,
                 sortedCandidates = sortedCands,
                 activeResult = extracted,
                 localSources = localSources
@@ -1934,20 +1995,64 @@ private fun InAppPlayerContent(
             return
         }
 
-        // Extract the selected quality link lazily while preserving current playback position
+        val safeRawOptUrl = option.rawUrl.trim().takeUnless { CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) }.orEmpty()
+        if (safeRawOptUrl.isNotBlank() && !HubcloudExtractor.isExtractablePageUrl(safeRawOptUrl)) {
+            qualityOptionsState = qualityOptionsState.map {
+                if (it.id == option.id) it.copy(resolvedUrl = safeRawOptUrl) else it
+            }
+            failedServerUrls = emptySet()
+            autoSwitchRecoveryActive = false
+            switchToStreamPreservingProgress(
+                newUrl = safeRawOptUrl,
+                newTitle = updatedTitle,
+                newQualityBadge = option.qualityName,
+                newLinkId = option.id,
+                newCandidates = listOf(CandidateLink("Direct Stream", safeRawOptUrl))
+            )
+            return
+        }
+
+        // Extract the selected quality link lazily via R2 catalog slot while preserving playback position
         scope.launch {
+            val contentId = matchingContent?.id.orEmpty().trim()
+            val useSlot = contentId.isNotBlank() && (
+                option.slotScope.isNotBlank() || safeRawOptUrl.isBlank() || HubcloudExtractor.isExtractablePageUrl(option.rawUrl)
+            )
             isSwitchingQuality = true
             activePopup = PlayerPopupMode.NONE
             val extracted = withContext(Dispatchers.IO) {
-                StreamExtractor.extractStream(option.rawUrl)
+                if (useSlot) {
+                    val scopeEnum = LinkSlotScope.entries.firstOrNull {
+                        it.apiValue.equals(option.slotScope, ignoreCase = true)
+                    } ?: when {
+                        activeEp != null && activeSNum != null -> LinkSlotScope.EPISODE
+                        activeSNum != null && session?.isFullSeasonMkv == true -> LinkSlotScope.MKV
+                        else -> LinkSlotScope.MOVIE
+                    }
+                    val slot = LinkSlotDescriptor(
+                        scope = scopeEnum,
+                        seasonNumber = option.seasonNumber ?: activeSNum,
+                        episodeNumber = option.episodeNumber ?: activeEp?.episodeNumber,
+                        linkIndex = option.linkIndex,
+                        linkId = option.id.takeIf { it.isNotBlank() },
+                        linkName = option.label.takeIf { it.isNotBlank() },
+                        isVcloudName = option.label.contains("vcloud", ignoreCase = true)
+                    )
+                    StreamExtractor.extractCatalogSlot(contentId, slot)
+                } else {
+                    StreamExtractor.extractStream(safeRawOptUrl)
+                }
             }
-            if (HubcloudExtractor.isExtractablePageUrl(option.rawUrl) && !StreamExtractor.hasValidExtractedStream(extracted, option.rawUrl)) {
+            val validationOriginal = if (useSlot) "" else safeRawOptUrl
+            if ((useSlot || HubcloudExtractor.isExtractablePageUrl(safeRawOptUrl)) &&
+                !StreamExtractor.hasValidExtractedStream(extracted, validationOriginal)
+            ) {
                 isSwitchingQuality = false
                 showShortcutFeedback(extracted.errorMessage?.takeIf { it.isNotBlank() } ?: "Unable to extract stream right now")
                 return@launch
             }
             val sortedCandidates = StreamExtractor.sortStreamCandidates(extracted.candidates)
-            val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, option.rawUrl)
+            val chosenUrl = StreamExtractor.pickBestStreamUrl(extracted, validationOriginal)
 
             // Update cached option in list so switching back later is instant
             qualityOptionsState = qualityOptionsState.map {

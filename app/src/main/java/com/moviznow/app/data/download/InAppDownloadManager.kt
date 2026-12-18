@@ -33,7 +33,10 @@ import com.moviznow.app.R
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.ContentItem
+import com.moviznow.app.data.util.CatalogLinkSanitizer
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.LinkSlotDescriptor
+import com.moviznow.app.data.util.LinkSlotScope
 import com.moviznow.app.data.util.ZipPackManager
 import com.moviznow.app.data.util.ZipVideoEntry
 import kotlinx.coroutines.*
@@ -120,7 +123,13 @@ data class DownloadTaskItem(
     val parts: List<DownloadPartRange> = emptyList(),
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val slotScope: String = "",
+    val slotSeasonNumber: Int? = null,
+    val slotEpisodeNumber: Int? = null,
+    val slotLinkIndex: Int? = null,
+    val slotLinkId: String = "",
+    val slotLinkName: String = ""
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) {
@@ -1240,7 +1249,13 @@ class InAppDownloadManager private constructor(private val context: Context) {
         sourceUrl: String = "",
         fallbackUrls: List<String> = emptyList(),
         isZip: Boolean = false,
-        isMkv: Boolean = false
+        isMkv: Boolean = false,
+        slotScope: String = "",
+        slotSeasonNumber: Int? = null,
+        slotEpisodeNumber: Int? = null,
+        slotLinkIndex: Int? = null,
+        slotLinkId: String = "",
+        slotLinkName: String = ""
     ): DownloadTaskItem {
         val rawCleanUrl = HubcloudExtractor.cleanHref(streamUrl)
         val cleanUrl = if (
@@ -1254,8 +1269,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
         val cleanSourceUrl = HubcloudExtractor.cleanHref(sourceUrl).let { src ->
             when {
-                src.isNotBlank() -> src
-                HubcloudExtractor.isExtractablePageUrl(rawCleanUrl) -> rawCleanUrl
+                src.isNotBlank() && !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(src) -> src
                 else -> ""
             }
         }
@@ -1266,7 +1280,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     HubcloudExtractor.normalizePixeldrain(fb).ifBlank { fb }
                 } else fb
             }
-            .filter { it.isNotBlank() && it != cleanUrl && !HubcloudExtractor.isNonStreamableUrl(it) }
+            .filter {
+                it.isNotBlank() &&
+                    it != cleanUrl &&
+                    !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it) &&
+                    !HubcloudExtractor.isNonStreamableUrl(it)
+            }
             .distinct()
 
         val contactNumber = resolveSupportContactNumber()
@@ -1282,6 +1301,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
             forceZip = effectiveIsZip,
             contactNumber = contactNumber
         )
+        val cleanSlotScope = slotScope.trim()
         val existing = _tasks.value.firstOrNull {
             it.streamUrl == cleanUrl ||
                 (cleanSourceUrl.isNotBlank() && it.sourceUrl == cleanSourceUrl && it.subtitle == cleanSubtitle && it.status != DownloadStatus.COMPLETED) ||
@@ -1290,13 +1310,19 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     it.status != DownloadStatus.COMPLETED)
         }
         if (existing != null) {
-            if (cleanSourceUrl.isNotBlank() || cleanFallbacks.isNotEmpty() || effectiveIsZip) {
+            if (cleanSourceUrl.isNotBlank() || cleanFallbacks.isNotEmpty() || effectiveIsZip || cleanSlotScope.isNotBlank()) {
                 updateTask(existing.id, persist = true, notify = false) { prev ->
                     prev.copy(
                         streamUrl = if (prev.status == DownloadStatus.FAILED && cleanUrl.isNotBlank()) cleanUrl else prev.streamUrl,
                         sourceUrl = cleanSourceUrl.ifBlank { prev.sourceUrl },
                         fallbackUrls = if (cleanFallbacks.isNotEmpty()) (cleanFallbacks + prev.fallbackUrls).distinct() else prev.fallbackUrls,
-                        isZipPack = prev.isZipPack || effectiveIsZip
+                        isZipPack = prev.isZipPack || effectiveIsZip,
+                        slotScope = cleanSlotScope.ifBlank { prev.slotScope },
+                        slotSeasonNumber = slotSeasonNumber ?: prev.slotSeasonNumber,
+                        slotEpisodeNumber = slotEpisodeNumber ?: prev.slotEpisodeNumber,
+                        slotLinkIndex = slotLinkIndex ?: prev.slotLinkIndex,
+                        slotLinkId = slotLinkId.trim().ifBlank { prev.slotLinkId },
+                        slotLinkName = slotLinkName.trim().ifBlank { prev.slotLinkName }
                     )
                 }
             }
@@ -1330,7 +1356,13 @@ class InAppDownloadManager private constructor(private val context: Context) {
             status = DownloadStatus.QUEUED,
             threadCount = _threadsPerTask.value,
             createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            slotScope = cleanSlotScope,
+            slotSeasonNumber = slotSeasonNumber,
+            slotEpisodeNumber = slotEpisodeNumber,
+            slotLinkIndex = slotLinkIndex,
+            slotLinkId = slotLinkId.trim(),
+            slotLinkName = slotLinkName.trim()
         )
 
         val updatedList = synchronized(tasksLock) {
@@ -2065,17 +2097,38 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
         val attemptedUrls = linkedSetOf<String>()
         var candidateQueue = buildCandidateQueue(currentTask.streamUrl, currentTask.fallbackUrls).toMutableList()
-        val extractionSource = currentTask.sourceUrl.trim().ifBlank {
-            currentTask.streamUrl.trim().takeIf { HubcloudExtractor.isExtractablePageUrl(it) }.orEmpty()
+        val slotScopeEnum = LinkSlotScope.entries.firstOrNull {
+            it.apiValue.equals(currentTask.slotScope.trim(), ignoreCase = true)
         }
+        val slotDescriptor = if (slotScopeEnum != null && currentTask.contentId.isNotBlank()) {
+            LinkSlotDescriptor(
+                scope = slotScopeEnum,
+                seasonNumber = currentTask.slotSeasonNumber,
+                episodeNumber = currentTask.slotEpisodeNumber,
+                linkIndex = currentTask.slotLinkIndex,
+                linkId = currentTask.slotLinkId.trim().takeIf { it.isNotEmpty() },
+                linkName = currentTask.slotLinkName.trim().ifBlank { currentTask.subtitle.trim() }.takeIf { it.isNotEmpty() },
+                isVcloudName = currentTask.slotLinkName.contains("vcloud", ignoreCase = true)
+            )
+        } else null
+        val extractionSource = currentTask.sourceUrl.trim().takeUnless {
+            CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it)
+        }.orEmpty()
         var didForceReextract = false
 
-        // If streamUrl is still an extractable HubCloud/HubDrive/Pixeldrain-page URL (or no direct URLs exist yet), extract first
-        if (candidateQueue.isEmpty() && extractionSource.isNotBlank() && !currentTask.isImage) {
+        // If no direct URLs exist yet, extract via R2 slot first (or non-HubCloud direct sourceUrl)
+        if (candidateQueue.isEmpty() && !currentTask.isImage && (slotDescriptor != null || extractionSource.isNotBlank())) {
             val extracted = withContext(Dispatchers.IO) {
-                StreamExtractor.extractStream(extractionSource, force = false).let { firstRes ->
-                    if (firstRes.isSuccess && (firstRes.candidates.isNotEmpty() || !firstRes.directUrl.isNullOrBlank())) firstRes
-                    else StreamExtractor.extractStream(extractionSource, force = true)
+                if (slotDescriptor != null) {
+                    StreamExtractor.extractCatalogSlot(currentTask.contentId, slotDescriptor, force = false).let { firstRes ->
+                        if (StreamExtractor.hasValidExtractedStream(firstRes, "")) firstRes
+                        else StreamExtractor.extractCatalogSlot(currentTask.contentId, slotDescriptor, force = true)
+                    }
+                } else {
+                    StreamExtractor.extractStream(extractionSource, force = false).let { firstRes ->
+                        if (firstRes.isSuccess && (firstRes.candidates.isNotEmpty() || !firstRes.directUrl.isNullOrBlank())) firstRes
+                        else StreamExtractor.extractStream(extractionSource, force = true)
+                    }
                 }
             }
             didForceReextract = true
@@ -2105,11 +2158,15 @@ class InAppDownloadManager private constructor(private val context: Context) {
         while (!pauseFlag.get() && !completedSuccessfully) {
             val nextUrl = candidateQueue.firstOrNull { !attemptedUrls.contains(it) }
             if (nextUrl == null) {
-                // Every known candidate returned HTTP 404/403/410/5xx -> re-extract fresh URLs from sourceUrl once!
-                if (!didForceReextract && extractionSource.isNotBlank() && !currentTask.isImage) {
+                // Every known candidate returned HTTP 404/403/410/5xx -> re-extract fresh URLs via R2 slot or direct source once!
+                if (!didForceReextract && !currentTask.isImage && (slotDescriptor != null || extractionSource.isNotBlank())) {
                     didForceReextract = true
                     val fresh = withContext(Dispatchers.IO) {
-                        StreamExtractor.extractStream(extractionSource, force = true)
+                        if (slotDescriptor != null) {
+                            StreamExtractor.extractCatalogSlot(currentTask.contentId, slotDescriptor, force = true)
+                        } else {
+                            StreamExtractor.extractStream(extractionSource, force = true)
+                        }
                     }
                     val freshCands = StreamExtractor.sortStreamCandidates(fresh.candidates).map { it.url }
                     val freshBest = StreamExtractor.pickBestStreamUrl(fresh, extractionSource)

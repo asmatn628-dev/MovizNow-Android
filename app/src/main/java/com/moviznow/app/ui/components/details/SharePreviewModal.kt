@@ -17,6 +17,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -40,10 +42,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,14 +96,18 @@ import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.ui.theme.CrispNumericTextStyle
+import com.moviznow.app.util.ExternalAppLauncher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SharePreviewModal(
     visible: Boolean = true,
@@ -116,16 +124,19 @@ fun SharePreviewModal(
     val coroutineScope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    var activePosterUrl by remember(posterUrl, content.posterUrl) {
+    var activePosterUrl by remember(posterUrl, content.posterUrl, content.id) {
         mutableStateOf(posterUrl ?: content.posterUrl.ifBlank { null })
     }
     var showTmdbGallery by remember { mutableStateOf(false) }
     var galleryLoading by remember { mutableStateOf(false) }
+    var galleryError by remember { mutableStateOf<String?>(null) }
     var tmdbPosters by remember { mutableStateOf<List<String>>(emptyList()) }
     var copied by remember { mutableStateOf(false) }
+    var copiedLink by remember { mutableStateOf(false) }
     var isSharingBoth by remember { mutableStateOf(false) }
     var isSharingText by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var noticeJob by remember { mutableStateOf<Job?>(null) }
 
     val isCyan = themeColor == "cyan"
     val accentColor = if (isCyan) Color(0xFF06B6D4) else Color(0xFFF59E0B)
@@ -136,6 +147,7 @@ fun SharePreviewModal(
         if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
     }
     val successColor = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
+    val whatsappAccent = if (isDark) Color(0xFF34D399) else Color(0xFF15803D)
 
     // Light & Dark surface tokens matching SharePreviewModal.tsx
     val modalBg = if (isDark) Color(0xFF09090B) else Color.White
@@ -157,9 +169,8 @@ fun SharePreviewModal(
     val secondaryBtnText = if (isDark) Color.White else Color(0xFF18181B)
 
     val cleanShareText = remember(content, shareText) {
-        if (shareText.isNotBlank()) {
-            shareText.replace(Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE), "MovizNow.com/$1")
-                .trim()
+        val raw = if (shareText.isNotBlank()) {
+            shareText
         } else {
             val titleFormatted = com.moviznow.app.data.util.ContentFormatters.formatContentTitle(content)
             val yearPart = if (content.year > 0) " (${content.year})" else ""
@@ -167,15 +178,84 @@ fun SharePreviewModal(
             val contentLangs = content.languages.joinToString(", ").ifBlank { "N/A" }
             val contentGenres = content.genres.joinToString(", ").ifBlank { "N/A" }
 
-            val baseText = "🎬 $titleFormatted$yearPart\n\n" +
-                    "🗣️ Language: $contentLangs\n" +
-                    "🎭 Genre: $contentGenres\n" +
-                    "🖨️ Print Quality: $contentQuality\n\n" +
-                    "🔗 Watch here: MovizNow.com/${content.id}\n" +
-                    "📞 WhatsApp: 03416286423"
+            "🎬 $titleFormatted$yearPart\n\n" +
+                "🗣️ Language: $contentLangs\n" +
+                "🎭 Genre: $contentGenres\n" +
+                "🖨️ Print Quality: $contentQuality\n\n" +
+                "🔗 Watch here: MovizNow.com/${content.id}\n" +
+                "📞 WhatsApp: 03416286423"
+        }
 
-            baseText.replace(Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9_-]+)", RegexOption.IGNORE_CASE), "MovizNow.com/$1")
-                .trim()
+        raw.replace(
+            Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE),
+            "MovizNow.com/$1"
+        ).trim()
+    }
+
+    val textOnlyShareText = remember(cleanShareText) {
+        cleanShareText
+            .replace(
+                Regex("(^|[^a-zA-Z0-9.@/:-])(?:www\\.)?moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE),
+                "$1https://MovizNow.com/$2"
+            )
+            .trim()
+    }
+
+    val extractedId = remember(cleanShareText) {
+        Regex("moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE)
+            .find(cleanShareText)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() }
+    }
+    val extractedShortLink = remember(extractedId) {
+        extractedId?.let { "https://MovizNow.com/$it" }
+    }
+
+    // Reset cached posters when switching content item
+    LaunchedEffect(content.id) {
+        tmdbPosters = emptyList()
+    }
+
+    // Reset modal transient states & pre-warm OG image whenever opened
+    LaunchedEffect(visible, content.id) {
+        if (visible) {
+            showTmdbGallery = false
+            galleryError = null
+            copied = false
+            copiedLink = false
+            statusNotice = null
+            activePosterUrl = posterUrl ?: content.posterUrl.ifBlank { null }
+            if (!extractedId.isNullOrBlank()) {
+                launch(Dispatchers.IO) {
+                    runCatching {
+                        val ogUrl = URL("https://moviznow.com/api/og-image/${URLEncoder.encode(extractedId, "UTF-8")}.jpg")
+                        val conn = (ogUrl.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 5000
+                            readTimeout = 5000
+                        }
+                        conn.responseCode
+                        conn.disconnect()
+                    }
+                }
+            }
+        }
+    }
+
+    fun showStatusNotice(
+        message: String,
+        durationMs: Long = 2500L,
+        clearCopied: Boolean = false,
+        clearCopiedLink: Boolean = false
+    ) {
+        noticeJob?.cancel()
+        statusNotice = message
+        noticeJob = coroutineScope.launch {
+            delay(durationMs)
+            statusNotice = null
+            if (clearCopied) copied = false
+            if (clearCopiedLink) copiedLink = false
         }
     }
 
@@ -188,6 +268,7 @@ fun SharePreviewModal(
         if (query.isBlank()) return
 
         galleryLoading = true
+        galleryError = null
         coroutineScope.launch {
             try {
                 val res = TmdbRepository.fetchImages(
@@ -202,28 +283,48 @@ fun SharePreviewModal(
                 res.posters.forEach { if (it.isNotBlank()) set.add(it) }
                 res.backdrops.take(4).forEach { if (it.isNotBlank()) set.add(it) }
                 tmdbPosters = set.toList()
+                if (tmdbPosters.isEmpty()) {
+                    galleryError = "No posters found in gallery."
+                }
             } catch (_: Exception) {
-                // Ignore failure
+                if (tmdbPosters.isEmpty()) {
+                    galleryError = "Couldn't load posters. Tap Try Again."
+                }
             } finally {
                 galleryLoading = false
             }
         }
     }
 
-    fun handleCopy() {
-        try {
+    fun copyToClipboard(textToCopy: String): Boolean {
+        return try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("MovizNow Share", cleanShareText)
+            val clip = ClipData.newPlainText("MovizNow Share", textToCopy)
             clipboard.setPrimaryClip(clip)
-            copied = true
-            statusNotice = "Text copied to clipboard!"
-            coroutineScope.launch {
-                delay(2500)
-                copied = false
-                statusNotice = null
-            }
+            true
         } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun handleCopy(overrideText: String = textOnlyShareText, customNotice: String = "Text copied to clipboard!") {
+        if (copyToClipboard(overrideText)) {
+            copied = true
+            copiedLink = false
+            showStatusNotice(customNotice, durationMs = 2500L, clearCopied = true)
+        } else {
             Toast.makeText(context, "Failed to copy", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun handleCopyLink() {
+        val link = extractedShortLink ?: return
+        if (copyToClipboard(link)) {
+            copiedLink = true
+            copied = false
+            showStatusNotice("Link copied to clipboard!", durationMs = 2500L, clearCopiedLink = true)
+        } else {
+            Toast.makeText(context, "Failed to copy link", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -233,14 +334,38 @@ fun SharePreviewModal(
         try {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, shareSubject.ifBlank { content.title })
-                putExtra(Intent.EXTRA_TEXT, cleanShareText)
+                putExtra(Intent.EXTRA_TEXT, textOnlyShareText)
             }
-            context.startActivity(Intent.createChooser(intent, "Share with"))
+            val chooser = Intent.createChooser(intent, "Share with").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
         } catch (_: Exception) {
-            handleCopy()
+            handleCopy(textOnlyShareText)
         } finally {
             isSharingText = false
+        }
+    }
+
+    fun handleShareWhatsApp() {
+        val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in whatsappPackages) {
+            try {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    setPackage(pkg)
+                    putExtra(Intent.EXTRA_TEXT, textOnlyShareText)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // Try next WhatsApp package or fallback
+            }
+        }
+        val waUri = Uri.parse("https://wa.me/?text=${Uri.encode(textOnlyShareText)}")
+        if (!ExternalAppLauncher.openWhatsAppUri(context, waUri)) {
+            handleShareText()
         }
     }
 
@@ -248,17 +373,40 @@ fun SharePreviewModal(
         try {
             val posterDir = File(context.cacheDir, "share_posters")
             if (!posterDir.exists()) posterDir.mkdirs()
+
+            // Clean up stale cached posters older than 24h
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            posterDir.listFiles()?.forEach { oldFile ->
+                if (oldFile.lastModified() < cutoff) {
+                    runCatching { oldFile.delete() }
+                }
+            }
+
             val cleanId = content.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-            val file = File(posterDir, "poster_$cleanId.jpg")
+            val urlHash = urlStr.hashCode().toUInt().toString(16)
+            val file = File(posterDir, "poster_${cleanId}_$urlHash.jpg")
 
             val url = URL(urlStr)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 12000
-            conn.readTimeout = 15000
-            conn.inputStream.use { input ->
-                file.outputStream().use { output ->
-                    input.copyTo(output)
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 15000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "MovizNow-Android/1.0")
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) return@withContext null
+                conn.inputStream.use { input ->
+                    file.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
+            } finally {
+                conn.disconnect()
+            }
+            if (!file.exists() || file.length() <= 0L) {
+                runCatching { file.delete() }
+                return@withContext null
             }
             FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
         } catch (_: Exception) {
@@ -285,18 +433,22 @@ fun SharePreviewModal(
                         type = "image/jpeg"
                         putExtra(Intent.EXTRA_STREAM, posterUri)
                         putExtra(Intent.EXTRA_TEXT, cleanShareText)
-                        putExtra(Intent.EXTRA_SUBJECT, shareSubject.ifBlank { content.title })
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(Intent.createChooser(intent, "Share with"))
+                    val chooser = Intent.createChooser(intent, "Share with").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(chooser)
                 } else {
-                    handleCopy()
-                    statusNotice = "Text copied to clipboard!"
-                    delay(3000)
-                    statusNotice = null
+                    val fallbackMsg = if (posterUrlToUse.isNullOrBlank()) {
+                        "No poster available — text copied to clipboard!"
+                    } else {
+                        "Poster couldn't load — text copied to clipboard!"
+                    }
+                    handleCopy(textOnlyShareText, customNotice = fallbackMsg)
                 }
             } catch (_: Exception) {
-                handleCopy()
+                handleCopy(textOnlyShareText)
             } finally {
                 isSharingBoth = false
             }
@@ -313,11 +465,7 @@ fun SharePreviewModal(
     fun handleSelectPoster(url: String) {
         activePosterUrl = url
         showTmdbGallery = false
-        statusNotice = "Poster Selected"
-        coroutineScope.launch {
-            delay(2500)
-            statusNotice = null
-        }
+        showStatusNotice("Poster Selected", durationMs = 2500L)
     }
 
     AnimatedModalDialog(
@@ -328,9 +476,11 @@ fun SharePreviewModal(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) { animateAndDismiss ->
         val primaryShareRequester = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            delay(80)
-            try { primaryShareRequester.requestFocus() } catch (_: Exception) {}
+        LaunchedEffect(visible) {
+            if (visible) {
+                delay(80)
+                runCatching { primaryShareRequester.requestFocus() }
+            }
         }
         val configuration = LocalConfiguration.current
         val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
@@ -522,7 +672,11 @@ fun SharePreviewModal(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = "POSTER GALLERY",
+                                            text = if (tmdbPosters.isNotEmpty()) {
+                                                "POSTER GALLERY (${tmdbPosters.size})"
+                                            } else {
+                                                "POSTER GALLERY"
+                                            },
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = mutedColor,
@@ -657,91 +811,220 @@ fun SharePreviewModal(
                                             .height(180.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = "No posters found in gallery.",
-                                            fontSize = 12.sp,
-                                            color = mutedColor
-                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(
+                                                text = galleryError ?: "No posters found in gallery.",
+                                                fontSize = 12.sp,
+                                                color = mutedColor
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvFocusTarget(
+                                                        label = "Try Again",
+                                                        category = "BUTTON",
+                                                        actionHint = "OK • Retry",
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        scaleOnFocus = 1.05f
+                                                    )
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(accentColor.copy(alpha = if (isDark) 0.16f else 0.12f))
+                                                    .border(
+                                                        width = 0.8.dp,
+                                                        color = accentTextColor.copy(alpha = 0.40f),
+                                                        shape = RoundedCornerShape(10.dp)
+                                                    )
+                                                    .clickable { fetchTmdbPosters() }
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Try Again",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = accentTextColor,
+                                                    style = CrispCompactTextStyle
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         } else {
                             // Message Preview View (Main)
 
-                            // 1. Header with Char count & Copy Text button
-                            Row(
+                            // 1. Header with Char count + Wrapped Quick Action Chips (Copy Link, WhatsApp, Copy Text)
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "MESSAGE PREVIEW",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = mutedColor,
-                                        letterSpacing = 0.5.sp,
-                                        style = CrispCompactTextStyle
-                                    )
-                                    Surface(
-                                        color = badgeBg,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${cleanShareText.length} chars",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = mutedColor,
-                                            style = CrispNumericTextStyle,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                // Copy Text button in header row
-                                Box(
-                                    modifier = Modifier
-                                        .tvFocusTarget(
-                                            label = if (copied) "Copied!" else "Copy Text",
-                                            category = "BUTTON",
-                                            actionHint = "OK • Copy",
-                                            shape = RoundedCornerShape(10.dp),
-                                            scaleOnFocus = 1.05f
-                                        )
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (copied) Color(0xFF10B981).copy(alpha = if (isDark) 0.16f else 0.12f)
-                                            else accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
-                                        )
-                                        .border(
-                                            width = 0.8.dp,
-                                            color = if (copied) successColor.copy(alpha = 0.45f) else accentTextColor.copy(alpha = 0.35f),
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable { handleCopy() }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.Center
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                            contentDescription = null,
-                                            tint = if (copied) successColor else accentTextColor,
-                                            modifier = Modifier.size(13.dp)
-                                        )
                                         Text(
-                                            text = if (copied) "Copied!" else "Copy Text",
-                                            fontSize = 11.5.sp,
+                                            text = "MESSAGE PREVIEW",
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (copied) successColor else accentTextColor,
+                                            color = mutedColor,
+                                            letterSpacing = 0.5.sp,
                                             style = CrispCompactTextStyle
                                         )
+                                        Surface(
+                                            color = badgeBg,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "${cleanShareText.length} chars",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = mutedColor,
+                                                style = CrispNumericTextStyle,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (extractedShortLink != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .tvFocusTarget(
+                                                    label = if (copiedLink) "Link Copied" else "Copy Link",
+                                                    category = "BUTTON",
+                                                    actionHint = "OK • Copy Link",
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    scaleOnFocus = 1.05f
+                                                )
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (copiedLink) Color(0xFF10B981).copy(alpha = if (isDark) 0.16f else 0.12f)
+                                                    else badgeBg
+                                                )
+                                                .border(
+                                                    width = 0.8.dp,
+                                                    color = if (copiedLink) successColor.copy(alpha = 0.45f) else previewBoxBorder,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable { handleCopyLink() }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (copiedLink) Icons.Default.Check else Icons.Default.Link,
+                                                    contentDescription = null,
+                                                    tint = if (copiedLink) successColor else subtleColor,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = if (copiedLink) "Link Copied" else "Copy Link",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (copiedLink) successColor else subtleColor,
+                                                    style = CrispCompactTextStyle
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // WhatsApp quick share button
+                                    Box(
+                                        modifier = Modifier
+                                            .tvFocusTarget(
+                                                label = "WhatsApp",
+                                                category = "BUTTON",
+                                                actionHint = "OK • WhatsApp",
+                                                shape = RoundedCornerShape(10.dp),
+                                                scaleOnFocus = 1.05f
+                                            )
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF10B981).copy(alpha = if (isDark) 0.13f else 0.10f))
+                                            .border(
+                                                width = 0.8.dp,
+                                                color = whatsappAccent.copy(alpha = 0.38f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { handleShareWhatsApp() }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ChatBubbleOutline,
+                                                contentDescription = null,
+                                                tint = whatsappAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "WhatsApp",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = whatsappAccent,
+                                                style = CrispCompactTextStyle
+                                            )
+                                        }
+                                    }
+
+                                    // Copy Text button
+                                    Box(
+                                        modifier = Modifier
+                                            .tvFocusTarget(
+                                                label = if (copied) "Copied!" else "Copy Text",
+                                                category = "BUTTON",
+                                                actionHint = "OK • Copy",
+                                                shape = RoundedCornerShape(10.dp),
+                                                scaleOnFocus = 1.05f
+                                            )
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (copied) Color(0xFF10B981).copy(alpha = if (isDark) 0.16f else 0.12f)
+                                                else accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
+                                            )
+                                            .border(
+                                                width = 0.8.dp,
+                                                color = if (copied) successColor.copy(alpha = 0.45f) else accentTextColor.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { handleCopy() }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                                contentDescription = null,
+                                                tint = if (copied) successColor else accentTextColor,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (copied) "Copied!" else "Copy Text",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (copied) successColor else accentTextColor,
+                                                style = CrispCompactTextStyle
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -751,12 +1034,14 @@ fun SharePreviewModal(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(previewBoxHeight),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 // Left Column: Poster with overlaid Change Poster button
                                 Box(
                                     modifier = Modifier
                                         .width(previewPosterWidth)
+                                        .heightIn(max = previewBoxHeight)
                                         .aspectRatio(2f / 3f)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(previewBoxBg)
@@ -783,6 +1068,18 @@ fun SharePreviewModal(
                                             contentScale = ContentScale.Crop,
                                             filterQuality = FilterQuality.High,
                                             modifier = Modifier.fillMaxSize()
+                                        )
+                                        // Subtle bottom scrim so Change Poster remains legible over bright posters
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .height(54.dp)
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                                    )
+                                                )
                                         )
                                     } else {
                                         Box(
@@ -861,12 +1158,27 @@ fun SharePreviewModal(
                                             .fillMaxSize()
                                             .verticalScroll(previewTextScrollState)
                                             .remoteStepScroll(previewTextScrollState)
+                                            .padding(bottom = 18.dp)
                                     ) {
                                         Text(
                                             text = cleanShareText,
                                             fontSize = 12.sp,
                                             lineHeight = 17.5.sp,
                                             color = bodyTextColor
+                                        )
+                                    }
+                                    Surface(
+                                        color = badgeBg.copy(alpha = 0.92f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.align(Alignment.BottomEnd)
+                                    ) {
+                                        Text(
+                                            text = "Tap to copy",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = mutedColor,
+                                            style = CrispCompactTextStyle,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
                                 }

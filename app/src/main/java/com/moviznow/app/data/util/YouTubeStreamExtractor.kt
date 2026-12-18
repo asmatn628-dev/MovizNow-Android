@@ -245,7 +245,8 @@ object YouTubeStreamExtractor {
         // If a direct sampleUrl is available on the movie, add it as a fallback stream
         if (!sampleUrl.isNullOrBlank() &&
             !sampleUrl.contains("youtube.com", ignoreCase = true) &&
-            !sampleUrl.contains("youtu.be", ignoreCase = true)
+            !sampleUrl.contains("youtu.be", ignoreCase = true) &&
+            !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(sampleUrl)
         ) {
             rawCandidates.add(
                 ResolvedTrailerStream(

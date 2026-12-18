@@ -449,7 +449,14 @@ object RefreshAppDataManager {
             val allCriticalOk = settingsOk && notificationsOk && profileOk && syncSuccess && catalogOk
             if (!allCriticalOk) {
                 if (isManualTrigger) {
-                    _syncStatus.value = SyncStatus.Error("Sync failed. Please retry.")
+                    val profErr = app?.firestoreRepository?.lastProfileFetchException
+                    val settingsErr = app?.settingsManager?.lastException
+                    val quotaHit = com.moviznow.app.data.repository.FirestoreRepository.isQuotaExceededException(profErr) ||
+                        com.moviznow.app.data.repository.FirestoreRepository.isQuotaExceededException(settingsErr)
+                    _syncStatus.value = SyncStatus.Error(
+                        if (quotaHit) com.moviznow.app.data.repository.FirestoreRepository.QUOTA_EXCEEDED_ERROR_MESSAGE
+                        else "Sync failed. Please retry."
+                    )
                 }
                 scheduleRetry(context, currentUserUid, latestProfile, isFcm = hasPendingFcm)
                 return@withContext false

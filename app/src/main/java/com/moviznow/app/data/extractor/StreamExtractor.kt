@@ -9,8 +9,11 @@ import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
 import com.moviznow.app.data.model.CandidateLink
+import com.moviznow.app.data.model.ExtractionFailureReason
 import com.moviznow.app.data.model.ExtractionResult
+import com.moviznow.app.data.util.CatalogLinkSanitizer
 import com.moviznow.app.data.util.ContentFormatters
+import com.moviznow.app.data.util.LinkSlotDescriptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -21,44 +24,24 @@ object StreamExtractor {
     private const val CACHE_TTL_MS = 15 * 60 * 1000L // 15 minutes
 
     fun isPrimaryServerCandidate(label: String, url: String): Boolean {
-        val t = label.trim().lowercase()
-        val u = HubcloudExtractor.cleanHref(url).lowercase()
+        val u = HubcloudExtractor.cleanHref(url)
         if (u.isBlank() || HubcloudExtractor.isNonStreamableUrl(u) || HubcloudExtractor.isExtractablePageUrl(u)) {
             return false
         }
-        val isPixeldrain =
-            t.contains("pixeldrain") ||
-                t.contains("pixelserver") ||
-                u.contains("pixeldrain") ||
-                u.contains("pixeldra.in") ||
-                u.contains("pixel.drain") ||
-                u.contains("pixelserver")
-        val isFsl =
-            t.contains("fslv2") ||
-                t.contains("fsl v2") ||
-                t.contains("fsl2") ||
-                t.contains("fsl") ||
-                t.contains("fastserver") ||
-                t.contains("fast server") ||
-                u.contains("fslv2") ||
-                u.contains("fsl2") ||
-                u.contains("fsl") ||
-                u.contains("fastserver") ||
-                u.contains("r2.cloudflarestorage") ||
-                u.contains(".r2.") ||
-                u.contains("r2.dev")
-        return isPixeldrain || isFsl
+        return CatalogLinkSanitizer.isAllowedDirectServerCandidate(label, u)
     }
 
     fun hasValidExtractedStream(result: ExtractionResult?, originalUrl: String = ""): Boolean {
         if (result == null || !result.isSuccess) return false
         val cleanOriginal = HubcloudExtractor.cleanHref(originalUrl)
-        val requiresPrimaryServer = cleanOriginal.isBlank() || HubcloudExtractor.isExtractablePageUrl(cleanOriginal)
+        val isSlotOrigin = result.originalUrl.contains("::")
+        val requiresPrimaryServer = !isSlotOrigin && (cleanOriginal.isBlank() || HubcloudExtractor.isExtractablePageUrl(cleanOriginal))
 
         val hasDirectCandidate = result.candidates.any { cand ->
             val u = HubcloudExtractor.cleanHref(cand.url)
             u.isNotBlank() &&
                 u != cleanOriginal &&
+                !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(u) &&
                 HubcloudExtractor.isDirectPlayableUrl(u) &&
                 (!requiresPrimaryServer || isPrimaryServerCandidate(cand.text, u))
         }
@@ -66,12 +49,59 @@ object StreamExtractor {
         val topUrl = result.directUrl?.let { HubcloudExtractor.cleanHref(it) }.orEmpty()
         return topUrl.isNotBlank() &&
             topUrl != cleanOriginal &&
+            !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(topUrl) &&
             HubcloudExtractor.isDirectPlayableUrl(topUrl) &&
             (!requiresPrimaryServer || isPrimaryServerCandidate("", topUrl))
     }
 
+    suspend fun extractCatalogSlot(
+        contentId: String,
+        slot: LinkSlotDescriptor,
+        force: Boolean = false
+    ): ExtractionResult = withContext(Dispatchers.IO) {
+        val slotKey = slot.cacheKey(contentId)
+        val now = System.currentTimeMillis()
+
+        if (!force) {
+            val cached = cache[slotKey]
+            if (cached != null && now - cached.second < CACHE_TTL_MS && hasValidExtractedStream(cached.first, "")) {
+                return@withContext cached.first
+            }
+        }
+
+        val result = HubcloudExtractor.extractCatalogSlot(contentId = contentId, slot = slot, force = force)
+        if (hasValidExtractedStream(result, "")) {
+            cache[slotKey] = Pair(result, now)
+        } else {
+            cache.remove(slotKey)
+        }
+        result
+    }
+
+    fun getCachedSlotExtraction(contentId: String, slot: LinkSlotDescriptor): ExtractionResult? {
+        val slotKey = slot.cacheKey(contentId)
+        val cached = cache[slotKey] ?: return null
+        val now = System.currentTimeMillis()
+        return if (now - cached.second < CACHE_TTL_MS && hasValidExtractedStream(cached.first, "")) cached.first else null
+    }
+
+    suspend fun resolveTelegramSlot(
+        contentId: String,
+        slot: LinkSlotDescriptor
+    ): String? = withContext(Dispatchers.IO) {
+        HubcloudExtractor.resolveCatalogTelegramSlot(contentId = contentId, slot = slot)
+    }
+
     suspend fun extractStream(rawUrl: String, force: Boolean = false): ExtractionResult = withContext(Dispatchers.IO) {
         val cleanUrl = HubcloudExtractor.normalizeUrl(rawUrl)
+        if (cleanUrl.isBlank() || CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(cleanUrl)) {
+            return@withContext ExtractionResult(
+                originalUrl = "",
+                isSuccess = false,
+                errorMessage = "Unsupported or missing stream source",
+                failureReason = ExtractionFailureReason.BACKEND_ERROR
+            )
+        }
         val now = System.currentTimeMillis()
 
         if (!force) {

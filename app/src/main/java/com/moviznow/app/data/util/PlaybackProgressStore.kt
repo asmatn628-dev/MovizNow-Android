@@ -417,7 +417,7 @@ object PlaybackProgressStore {
         links: List<StreamLink>,
         defaultContentQuality: String = ""
     ): StreamLink? {
-        val valid = links.filter { !it.isSample && it.id != "sample" && it.url.isNotBlank() }
+        val valid = links.filter { !it.isSample && it.id != "sample" && it.isPlayable }
         if (valid.isEmpty()) return null
         val saved = getPreferredQuality(context, contentId) ?: return valid.first()
 
@@ -513,7 +513,7 @@ object PlaybackProgressStore {
         if (saved != null) {
             val matchedSeason = accessibleSeasons.firstOrNull { it.seasonNumber == saved.seasonNumber }
             val matchedEpisode = matchedSeason?.episodes?.firstOrNull { ep ->
-                ep.episodeNumber == saved.episodeNumber && ep.links.any { !it.isSample && it.url.isNotBlank() }
+                ep.episodeNumber == saved.episodeNumber && ep.links.any { !it.isSample && it.isPlayable }
             }
             if (matchedSeason != null && matchedEpisode != null) {
                 return matchedSeason to matchedEpisode
@@ -523,7 +523,7 @@ object PlaybackProgressStore {
         for (season in accessibleSeasons) {
             val firstPlayable = season.episodes
                 .sortedBy { it.episodeNumber }
-                .firstOrNull { ep -> ep.links.any { !it.isSample && it.url.isNotBlank() } }
+                .firstOrNull { ep -> ep.links.any { !it.isSample && it.isPlayable } }
             if (firstPlayable != null) {
                 return season to firstPlayable
             }
@@ -547,7 +547,7 @@ object PlaybackProgressStore {
                 .sortedBy { it.episodeNumber }
                 .firstOrNull { ep ->
                     ep.episodeNumber > currentEpisodeNumber &&
-                        ep.links.any { !it.isSample && it.url.isNotBlank() }
+                        ep.links.any { !it.isSample && it.isPlayable }
                 }
             if (nextInSameSeason != null) {
                 return curSeason to nextInSameSeason
@@ -558,7 +558,7 @@ object PlaybackProgressStore {
         for (nextSeason in laterSeasons) {
             val firstEp = nextSeason.episodes
                 .sortedBy { it.episodeNumber }
-                .firstOrNull { ep -> ep.links.any { !it.isSample && it.url.isNotBlank() } }
+                .firstOrNull { ep -> ep.links.any { !it.isSample && it.isPlayable } }
             if (firstEp != null) {
                 return nextSeason to firstEp
             }

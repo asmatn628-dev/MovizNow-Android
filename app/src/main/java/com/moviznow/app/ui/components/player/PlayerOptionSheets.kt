@@ -879,7 +879,7 @@ fun PlayerPopupOverlay(
                                     ) { ep ->
                                         val isCurrentPlaying = selectedSeason.seasonNumber == currentSeasonNumber &&
                                             ep.episodeNumber == currentEpisodeNumber
-                                        val hasPlayableLink = ep.links.any { !it.isSample && it.url.isNotBlank() }
+                                        val hasPlayableLink = ep.links.any { !it.isSample && com.moviznow.app.data.util.CatalogLinkSanitizer.hasPlayableLink(it) }
                                         val epKey = seriesContent?.id?.let {
                                             PlaybackProgressStore.episodeKey(it, selectedSeason.seasonNumber, ep.episodeNumber)
                                         }.orEmpty()

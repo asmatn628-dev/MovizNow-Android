@@ -70,6 +70,8 @@ import com.moviznow.app.ui.theme.CrispCompactTextStyle
 fun TrailerDownloadDropdown(
     trailerUrl: String,
     sampleUrl: String? = null,
+    hasSample: Boolean = false,
+    onDownloadSample: (() -> Unit)? = null,
     title: String = "",
     onDownloadStarted: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -83,8 +85,11 @@ fun TrailerDownloadDropdown(
     val mutedColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
     val closeBtnBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF4F4F5)
     val emeraldAccent = if (isDark) Color(0xFF10B981) else Color(0xFF059669)
+    val directSafeSampleUrl = sampleUrl?.trim()?.takeIf {
+        it.isNotBlank() && !com.moviznow.app.data.util.CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(it)
+    }
 
-    if (trailerUrl.isBlank() && sampleUrl.isNullOrBlank()) return
+    if (trailerUrl.isBlank() && directSafeSampleUrl == null && !(hasSample && onDownloadSample != null)) return
 
     // Trigger icon button
     Box(
@@ -245,7 +250,7 @@ fun TrailerDownloadDropdown(
                     )
 
                     // Option 3: Sample Video Download (if available)
-                    if (!sampleUrl.isNullOrBlank()) {
+                    if (directSafeSampleUrl != null || (hasSample && onDownloadSample != null)) {
                         Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 10.dp))
                         DownloadOptionRow(
                             icon = Icons.Default.Movie,
@@ -255,10 +260,14 @@ fun TrailerDownloadDropdown(
                             subtitle = "Direct video sample download",
                             badge = "Sample",
                             onClick = {
-                                val sampleTitle = if (title.isNotBlank()) "${title.trim()} - Sample" else "MovizNow Sample"
-                                downloadFile(context, sampleUrl, sampleTitle)
+                                if (onDownloadSample != null) {
+                                    onDownloadSample()
+                                } else if (directSafeSampleUrl != null) {
+                                    val sampleTitle = if (title.isNotBlank()) "${title.trim()} - Sample" else "MovizNow Sample"
+                                    downloadFile(context, directSafeSampleUrl, sampleTitle)
+                                    onDownloadStarted?.invoke()
+                                }
                                 showDialog = false
-                                onDownloadStarted?.invoke()
                             }
                         )
                     }

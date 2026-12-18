@@ -226,11 +226,9 @@ private fun normalizeClean(str: String): String {
 }
 
 private fun hasContentLinks(item: ContentItem): Boolean {
-    if (item.movieLinks.any { it.url.isNotBlank() }) return true
+    if (item.movieLinks.any { com.moviznow.app.data.util.CatalogLinkSanitizer.hasPlayableLink(it) }) return true
     return item.seasons.any { season ->
-        season.seasonZipLinks.any { it.url.isNotBlank() } ||
-            season.seasonMkvLinks.any { it.url.isNotBlank() } ||
-            season.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+        com.moviznow.app.data.util.CatalogLinkSanitizer.seasonHasPlayableLinks(season)
     }
 }
 

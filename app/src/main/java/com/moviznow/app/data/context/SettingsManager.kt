@@ -116,9 +116,6 @@ class SettingsManager(private val context: Context) {
         _settings.value = cached
         com.moviznow.app.data.util.ContentFormatters.activeSupportNumber =
             com.moviznow.app.data.util.ContentFormatters.formatContactNumber(cached.supportNumber)
-        if (cached.githubToken.isNotBlank()) {
-            com.moviznow.app.data.security.GitHubAuthSecurity.setRemoteToken(cached.githubToken)
-        }
     }
 
     private fun loadCachedSettings(): AppSettings {
@@ -236,7 +233,6 @@ class SettingsManager(private val context: Context) {
                     githubToken = (data["githubToken"] as? String).orEmpty()
                 )
 
-                com.moviznow.app.data.security.GitHubAuthSecurity.setRemoteToken(updated.githubToken)
                 com.moviznow.app.data.util.ContentFormatters.activeSupportNumber =
                     com.moviznow.app.data.util.ContentFormatters.formatContactNumber(updated.supportNumber)
                 _settings.value = updated
@@ -299,9 +295,7 @@ class SettingsManager(private val context: Context) {
             maintenanceMessage = json.optString("maintenanceMessage", ""),
             maintenanceEndTime = json.optString("maintenanceEndTime", ""),
             githubToken = json.optString("githubToken", "")
-        ).also {
-            com.moviznow.app.data.security.GitHubAuthSecurity.setRemoteToken(it.githubToken)
-        }
+        )
     }
 
     private fun saveSettingsToPrefs(s: AppSettings) {

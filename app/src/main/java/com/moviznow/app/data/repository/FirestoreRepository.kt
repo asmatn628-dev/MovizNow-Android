@@ -6,6 +6,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.moviznow.app.data.model.ClickHistoryEntry
 import com.moviznow.app.data.model.ContentItem
@@ -54,6 +55,13 @@ class FirestoreRepository(private val context: Context) {
 
     private val _isProfileSyncing = MutableStateFlow(false)
     val isProfileSyncing: StateFlow<Boolean> = _isProfileSyncing.asStateFlow()
+
+    private val _authErrorMessage = MutableStateFlow<String?>(null)
+    val authErrorMessage: StateFlow<String?> = _authErrorMessage.asStateFlow()
+
+    fun clearAuthError() {
+        _authErrorMessage.value = null
+    }
 
     private val _localFavorites = MutableStateFlow<Set<String>>(loadStringSet("favorites"))
     val localFavorites: StateFlow<Set<String>> = _localFavorites.asStateFlow()
@@ -151,29 +159,6 @@ class FirestoreRepository(private val context: Context) {
                     applyProfileToLocalState(normalized)
                 } else {
                     _isProfileSyncing.value = true
-                    val emailLower = user.email?.trim()?.lowercase().orEmpty()
-                    val isWhitelistedOwner = UsersUtils.OWNER_EMAILS.contains(emailLower)
-                    val isWhitelistedAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(emailLower)
-                    val initialRole = when {
-                        isWhitelistedOwner -> "owner"
-                        isWhitelistedAdmin -> "admin"
-                        else -> "user"
-                    }
-                    val initialStatus = if (isWhitelistedOwner || isWhitelistedAdmin) "active" else "pending"
-                    val initialExpiry = if (isWhitelistedOwner || isWhitelistedAdmin) "Lifetime" else null
-                    val cleanAuthName = user.displayName?.trim()?.takeIf { !isGenericPlaceholderName(it) }.orEmpty()
-                    val fallbackProfile = UserProfile(
-                        uid = user.uid,
-                        email = user.email.orEmpty(),
-                        displayName = cleanAuthName,
-                        photoURL = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(user.photoUrl?.toString()),
-                        isGoogleUser = user.providerData.any { it.providerId == "google.com" },
-                        provider = if (user.providerData.any { it.providerId == "google.com" }) "google.com" else "",
-                        role = initialRole,
-                        status = initialStatus,
-                        expiryDate = initialExpiry
-                    )
-                    _currentUserProfile.value = fallbackProfile
                 }
 
                 if (safeStorage.getItem("android_flag_synced_${user.uid}") != "true") {
@@ -195,8 +180,26 @@ class FirestoreRepository(private val context: Context) {
                         }
                         try {
                             val ok = fetchUserProfileDirect(user.uid)
-                            if (ok && hasDirtyProfileScope) {
-                                safeStorage.clearFcmDirtyScopes(setOf("profile"))
+                            if (ok) {
+                                _authErrorMessage.value = null
+                                if (hasDirtyProfileScope) {
+                                    safeStorage.clearFcmDirtyScopes(setOf("profile"))
+                                }
+                            } else if (!hasMatchingCache) {
+                                val fetchErr = lastProfileFetchException
+                                if (isQuotaExceededException(fetchErr)) {
+                                    _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                                    safeStorage.clearCachedProfile()
+                                    _currentUserProfile.value = null
+                                    auth.signOut()
+                                    return@launch
+                                } else if (lastProfileDeletedOrMissing) {
+                                    _authErrorMessage.value = "Your account has been deleted or deactivated. Please contact admin."
+                                    safeStorage.clearCachedProfile()
+                                    _currentUserProfile.value = null
+                                    auth.signOut()
+                                    return@launch
+                                }
                             }
                         } finally {
                             _isProfileSyncing.value = false
@@ -402,9 +405,20 @@ class FirestoreRepository(private val context: Context) {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             conn.disconnect()
+            if (code == 429 || code == 503) {
+                val errJson = runCatching { org.json.JSONObject(body) }.getOrNull()
+                val errCode = errJson?.optString("code", "").orEmpty()
+                if (code == 429 || errCode.equals("resource-exhausted", ignoreCase = true) || isQuotaExceededException(IllegalStateException(body))) {
+                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+                }
+                return emptyList()
+            }
             if (code !in 200..299 || body.isBlank()) return emptyList()
 
             val json = org.json.JSONObject(body)
+            if (json.optString("code", "").equals("resource-exhausted", ignoreCase = true)) {
+                throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+            }
             val arr = json.optJSONArray("users") ?: return emptyList()
             val results = mutableListOf<Pair<String, Map<String, Any>>>()
             for (i in 0 until arr.length()) {
@@ -415,7 +429,10 @@ class FirestoreRepository(private val context: Context) {
                 }
             }
             results
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (isQuotaExceededException(e)) {
+                throw e
+            }
             emptyList()
         }
     }
@@ -811,15 +828,26 @@ class FirestoreRepository(private val context: Context) {
         }
     }
 
-    private suspend fun fetchUserDocPreferServer(uid: String): Pair<com.google.firebase.firestore.DocumentSnapshot?, Boolean> {
+    private data class ServerDocFetchResult(
+        val snapshot: com.google.firebase.firestore.DocumentSnapshot?,
+        val confirmedFromServer: Boolean,
+        val serverError: Exception? = null
+    )
+
+    private suspend fun fetchUserDocPreferServerWithError(uid: String): ServerDocFetchResult {
         val docRef = firestore.collection("users").document(uid)
         return try {
             val serverSnap = docRef.get(Source.SERVER).await()
-            serverSnap to true
+            ServerDocFetchResult(serverSnap, true, null)
         } catch (serverErr: Exception) {
             val fallbackSnap = runCatching { docRef.get().await() }.getOrNull()
-            fallbackSnap to false
+            ServerDocFetchResult(fallbackSnap, false, serverErr)
         }
+    }
+
+    private suspend fun fetchUserDocPreferServer(uid: String): Pair<com.google.firebase.firestore.DocumentSnapshot?, Boolean> {
+        val res = fetchUserDocPreferServerWithError(uid)
+        return res.snapshot to res.confirmedFromServer
     }
 
     /**
@@ -842,7 +870,10 @@ class FirestoreRepository(private val context: Context) {
                     com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(currentUser.photoUrl?.toString())
                 } else ""
 
-                val (ownSnap, ownConfirmedFromServer) = fetchUserDocPreferServer(uid)
+                val ownRes = fetchUserDocPreferServerWithError(uid)
+                val ownSnap = ownRes.snapshot
+                val ownConfirmedFromServer = ownRes.confirmedFromServer
+                val ownServerError = ownRes.serverError
                 val ownData = if (ownSnap != null && ownSnap.exists()) ownSnap.data else null
                 val ownEmail = (ownData?.get("email") as? String)?.trim()?.lowercase()
                     ?.takeIf { it.contains("@") && !it.endsWith("@moviznow.com") }
@@ -873,6 +904,7 @@ class FirestoreRepository(private val context: Context) {
                 val mergeCheckedSignature = "$uid|$lookupEmail|$lookupPhone"
                 val isMergeAlreadyVerified = ownData != null && safeStorage.getItem(mergeCheckedKey) == mergeCheckedSignature
 
+                var mergeLookupQuotaError: Exception? = null
                 if (!isMergeAlreadyVerified) {
                     // Direct Firestore queries (succeed for admins/staff; silently skipped for non-admins due to rules)
                     if (lookupEmail.isNotBlank()) {
@@ -885,7 +917,9 @@ class FirestoreRepository(private val context: Context) {
                             lowerSnap.documents.forEach { d ->
                                 if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            if (isQuotaExceededException(e)) mergeLookupQuotaError = e
+                        }
 
                         if (rawAuthEmail.isNotBlank() && rawAuthEmail != lookupEmail && !rawAuthEmail.lowercase().endsWith("@moviznow.com")) {
                             try {
@@ -897,7 +931,9 @@ class FirestoreRepository(private val context: Context) {
                                 exactSnap.documents.forEach { d ->
                                     if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
                                 }
-                            } catch (_: Exception) {}
+                            } catch (e: Exception) {
+                                if (isQuotaExceededException(e)) mergeLookupQuotaError = e
+                            }
                         }
 
                         // Legacy email-keyed doc check (allowed for everyone by allow get)
@@ -906,7 +942,9 @@ class FirestoreRepository(private val context: Context) {
                             if (legacyEmailDoc.exists() && legacyEmailDoc.data != null) {
                                 matchedDocsById[legacyEmailDoc.id] = legacyEmailDoc.data!!
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            if (isQuotaExceededException(e)) mergeLookupQuotaError = e
+                        }
                     }
 
                     if (lookupPhone.isNotBlank()) {
@@ -919,7 +957,9 @@ class FirestoreRepository(private val context: Context) {
                             phoneSnap.documents.forEach { d ->
                                 if (d.exists() && d.data != null) matchedDocsById[d.id] = d.data!!
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            if (isQuotaExceededException(e)) mergeLookupQuotaError = e
+                        }
                     }
 
                     // Server-assisted lookup for non-admin devices (finds all matching UIDs bypassing list rule)
@@ -935,7 +975,8 @@ class FirestoreRepository(private val context: Context) {
                         if (candUid.isBlank() || matchedDocsById.containsKey(candUid)) continue
                         val candDoc = try {
                             firestore.collection("users").document(candUid).get().await()
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            if (isQuotaExceededException(e)) mergeLookupQuotaError = e
                             null
                         }
                         if (candDoc != null && candDoc.exists() && candDoc.data != null) {
@@ -1053,9 +1094,13 @@ class FirestoreRepository(private val context: Context) {
                     updateLastFetchedServerMap(uid, cachedMap)
                     true
                 } else {
+                    if (ownData == null && (isQuotaExceededException(ownServerError) || isQuotaExceededException(mergeLookupQuotaError))) {
+                        lastProfileFetchException = if (isQuotaExceededException(ownServerError)) ownServerError else mergeLookupQuotaError
+                        return@withLock false
+                    }
                     if (ownData == null && oldDocIds.isEmpty()) {
                         if (!ownConfirmedFromServer) {
-                            lastProfileFetchException = IllegalStateException("Could not verify profile from server while offline")
+                            lastProfileFetchException = ownServerError ?: IllegalStateException("Could not verify profile from server while offline")
                             return@withLock false
                         }
                         if (!uid.startsWith("user_") && safeStorage.getCachedProfile()?.uid == uid) {
@@ -1566,6 +1611,7 @@ class FirestoreRepository(private val context: Context) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val matchedDocs = linkedMapOf<String, Map<String, Any>>()
+                var queryQuotaErr: Exception? = null
 
                 try {
                     val querySnapshot = firestore.collection("users")
@@ -1576,16 +1622,25 @@ class FirestoreRepository(private val context: Context) {
                     querySnapshot.documents.forEach { d ->
                         if (d.exists() && d.data != null) matchedDocs[d.id] = d.data!!
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    if (isQuotaExceededException(e)) queryQuotaErr = e
+                }
 
                 try {
                     val doc = firestore.collection("users").document(cleanEmail).get().await()
                     if (doc.exists() && doc.data != null) matchedDocs[doc.id] = doc.data!!
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    if (isQuotaExceededException(e)) queryQuotaErr = e
+                }
 
                 lookupCandidateUsersViaBackend(cleanEmail).forEach { (candUid, fallbackMap) ->
                     if (!matchedDocs.containsKey(candUid)) {
-                        val snap = runCatching { firestore.collection("users").document(candUid).get().await() }.getOrNull()
+                        val snap = try {
+                            firestore.collection("users").document(candUid).get().await()
+                        } catch (e: Exception) {
+                            if (isQuotaExceededException(e)) queryQuotaErr = e
+                            null
+                        }
                         if (snap != null && snap.exists() && snap.data != null) {
                             matchedDocs[candUid] = snap.data!!
                         } else if (fallbackMap.isNotEmpty()) {
@@ -1621,26 +1676,35 @@ class FirestoreRepository(private val context: Context) {
                     val nonNullMap = mergedMap.mapNotNull { (k, v) -> if (v != null) k to v else null }.toMap()
                     profile = parseUserProfileFromData(uid, nonNullMap)
                 } else {
+                    if (queryQuotaErr != null) {
+                        throw queryQuotaErr!!
+                    }
                     val syntheticUid = "user_${cleanEmail.replace(Regex("[^a-zA-Z0-9]"), "_")}"
-                    val (synthSnap, synthConfirmedServer) = fetchUserDocPreferServer(syntheticUid)
+                    val synthRes = fetchUserDocPreferServerWithError(syntheticUid)
+                    val synthSnap = synthRes.snapshot
+                    val synthConfirmedServer = synthRes.confirmedFromServer
                     if (synthSnap != null && synthSnap.exists() && synthSnap.data != null) {
                         uid = syntheticUid
                         profile = parseUserProfileFromData(syntheticUid, synthSnap.data!!)
+                    } else if (!synthConfirmedServer && isQuotaExceededException(synthRes.serverError)) {
+                        throw synthRes.serverError!!
                     } else {
-                        val isOwner = UsersUtils.OWNER_EMAILS.contains(cleanEmail)
-                        val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(cleanEmail)
-                        val role = when {
-                            isOwner -> "owner"
-                            isAdmin -> "admin"
-                            else -> "user"
-                        }
-                        val status = if (isOwner || isAdmin) "active" else "pending"
-                        val expiry = if (isOwner || isAdmin) "Lifetime" else null
                         val cached = safeStorage.getCachedProfile()
                         if (cached != null && cached.email.trim().lowercase() == cleanEmail && !synthConfirmedServer) {
                             uid = cached.uid
                             profile = cached
+                        } else if (!synthConfirmedServer) {
+                            throw synthRes.serverError ?: IllegalStateException("Unable to verify account with database. Please try again.")
                         } else {
+                            val isOwner = UsersUtils.OWNER_EMAILS.contains(cleanEmail)
+                            val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(cleanEmail)
+                            val role = when {
+                                isOwner -> "owner"
+                                isAdmin -> "admin"
+                                else -> "user"
+                            }
+                            val status = if (isOwner || isAdmin) "active" else "pending"
+                            val expiry = if (isOwner || isAdmin) "Lifetime" else null
                             uid = syntheticUid
                             profile = UserProfile(
                                 uid = syntheticUid,
@@ -1650,28 +1714,26 @@ class FirestoreRepository(private val context: Context) {
                                 status = status,
                                 expiryDate = expiry
                             )
-                            if (synthConfirmedServer) {
-                                val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
-                                val synthAndroidDev = DeviceInfoUtils.getAndroidDeviceInfo(context)
-                                firestore.collection("users").document(syntheticUid).set(
-                                    mapOf<String, Any?>(
-                                        "uid" to syntheticUid,
-                                        "email" to cleanEmail,
-                                        "displayName" to "",
-                                        "role" to role,
-                                        "status" to status,
-                                        "expiryDate" to expiry,
-                                        "conshare" to false,
-                                        "android" to true,
-                                        "device" to mapOf("android" to DeviceInfoUtils.toAndroidMap(synthAndroidDev)),
-                                        "createdAt" to nowUtc,
-                                        "updatedAt" to nowUtc,
-                                        "lastActive" to nowUtc
-                                    ),
-                                    com.google.firebase.firestore.SetOptions.merge()
-                                ).await()
-                                safeStorage.setItem("android_flag_synced_$syntheticUid", "true")
-                            }
+                            val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+                            val synthAndroidDev = DeviceInfoUtils.getAndroidDeviceInfo(context)
+                            firestore.collection("users").document(syntheticUid).set(
+                                mapOf<String, Any?>(
+                                    "uid" to syntheticUid,
+                                    "email" to cleanEmail,
+                                    "displayName" to "",
+                                    "role" to role,
+                                    "status" to status,
+                                    "expiryDate" to expiry,
+                                    "conshare" to false,
+                                    "android" to true,
+                                    "device" to mapOf("android" to DeviceInfoUtils.toAndroidMap(synthAndroidDev)),
+                                    "createdAt" to nowUtc,
+                                    "updatedAt" to nowUtc,
+                                    "lastActive" to nowUtc
+                                ),
+                                com.google.firebase.firestore.SetOptions.merge()
+                            ).await()
+                            safeStorage.setItem("android_flag_synced_$syntheticUid", "true")
                         }
                     }
                 }
@@ -1680,6 +1742,7 @@ class FirestoreRepository(private val context: Context) {
                     safeStorage.setPendingUserUpdate(uid, mapOf("android" to true))
                 }
 
+                _authErrorMessage.value = null
                 val normalized = UsersUtils.normalizeUserStatusAndExpiry(profile)
                 _currentUserProfile.value = normalized
                 safeStorage.setCachedProfile(normalized)
@@ -1697,37 +1760,24 @@ class FirestoreRepository(private val context: Context) {
                     onResult(true, null)
                 }
             } catch (e: Exception) {
-                // Offline fallback — preserve matching cached profile if present instead of resetting to pending
                 val cached = safeStorage.getCachedProfile()
-                val fallbackProfile = if (cached != null && cached.email.trim().lowercase() == cleanEmail) {
-                    cached
-                } else {
-                    val syntheticUid = "user_${cleanEmail.replace(Regex("[^a-zA-Z0-9]"), "_")}"
-                    val isOwner = UsersUtils.OWNER_EMAILS.contains(cleanEmail)
-                    val isAdmin = com.moviznow.app.data.util.RoleUtils.isWhitelistedAdminEmail(cleanEmail)
-                    val role = when {
-                        isOwner -> "owner"
-                        isAdmin -> "admin"
-                        else -> "user"
+                if (cached != null && cached.email.trim().lowercase() == cleanEmail) {
+                    val normalized = UsersUtils.normalizeUserStatusAndExpiry(cached)
+                    _currentUserProfile.value = normalized
+                    safeStorage.setCachedProfile(normalized)
+                    applyProfileToLocalState(normalized)
+                    withContext(Dispatchers.Main) {
+                        onResult(true, null)
                     }
-                    val status = if (isOwner || isAdmin) "active" else "pending"
-                    val expiry = if (isOwner || isAdmin) "Lifetime" else null
-                    UserProfile(
-                        uid = syntheticUid,
-                        email = cleanEmail,
-                        displayName = "",
-                        role = role,
-                        status = status,
-                        expiryDate = expiry
-                    )
-                }
-                val normalized = UsersUtils.normalizeUserStatusAndExpiry(fallbackProfile)
-                _currentUserProfile.value = normalized
-                safeStorage.setCachedProfile(normalized)
-                applyProfileToLocalState(normalized)
-
-                withContext(Dispatchers.Main) {
-                    onResult(true, null)
+                } else if (isQuotaExceededException(e)) {
+                    _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                    withContext(Dispatchers.Main) {
+                        onResult(false, QUOTA_EXCEEDED_ERROR_MESSAGE)
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        onResult(false, e.localizedMessage ?: "Failed to sign in")
+                    }
                 }
             }
         }
@@ -1981,26 +2031,63 @@ class FirestoreRepository(private val context: Context) {
         photoUrl: String? = null,
         dateOfBirth: String? = null,
         gender: String? = null
-    ) = withContext(Dispatchers.IO) {
-        if (uid.isBlank()) return@withContext
+    ): String? = withContext(Dispatchers.IO) {
+        if (uid.isBlank()) return@withContext null
+        _authErrorMessage.value = null
         val cleanPhoto = com.moviznow.app.data.util.GoogleProfileFetcher.upgradeGooglePhotoUrl(photoUrl)
         val cleanDob = dateOfBirth?.trim().orEmpty()
         val cleanGender = gender?.trim().orEmpty()
         val cleanName = displayName?.trim()?.takeIf { !isGenericPlaceholderName(it) }.orEmpty()
         val cleanEmail = email?.trim().orEmpty()
+        val hasMatchingCache = safeStorage.getCachedProfile()?.uid == uid
 
         // Ensure canonical document creation & same-email merge completes first under mutex
-        fetchUserProfileDirect(uid)
+        val fetchedOk = fetchUserProfileDirect(uid)
+        if (!fetchedOk && !hasMatchingCache) {
+            val fetchErr = lastProfileFetchException
+            if (isQuotaExceededException(fetchErr)) {
+                _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                safeStorage.clearCachedProfile()
+                _currentUserProfile.value = null
+                auth.signOut()
+                return@withContext QUOTA_EXCEEDED_ERROR_MESSAGE
+            }
+            if (lastProfileDeletedOrMissing) {
+                val deletedMsg = "Your account has been deleted or deactivated. Please contact admin."
+                _authErrorMessage.value = deletedMsg
+                safeStorage.clearCachedProfile()
+                _currentUserProfile.value = null
+                auth.signOut()
+                return@withContext deletedMsg
+            }
+        }
 
         profileSyncMutex.withLock {
             try {
                 val docRef = firestore.collection("users").document(uid)
-                val (existingSnap, confirmedFromServer) = fetchUserDocPreferServer(uid)
+                val existingRes = fetchUserDocPreferServerWithError(uid)
+                val existingSnap = existingRes.snapshot
+                val confirmedFromServer = existingRes.confirmedFromServer
                 val docExists = existingSnap != null && existingSnap.exists()
                 val existingData = if (docExists) existingSnap?.data ?: emptyMap() else emptyMap()
                 if ((existingData["status"] as? String)?.trim()?.lowercase() == "deleted") {
                     lastProfileDeletedOrMissing = true
-                    return@withLock
+                    val deletedMsg = "Your account has been deleted or deactivated. Please contact admin."
+                    _authErrorMessage.value = deletedMsg
+                    safeStorage.clearCachedProfile()
+                    _currentUserProfile.value = null
+                    auth.signOut()
+                    return@withLock deletedMsg
+                }
+                if (!docExists && !confirmedFromServer) {
+                    if (isQuotaExceededException(existingRes.serverError) && !hasMatchingCache) {
+                        _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                        safeStorage.clearCachedProfile()
+                        _currentUserProfile.value = null
+                        auth.signOut()
+                        return@withLock QUOTA_EXCEEDED_ERROR_MESSAGE
+                    }
+                    return@withLock null
                 }
                 val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
 
@@ -2036,8 +2123,6 @@ class FirestoreRepository(private val context: Context) {
                     updates["expiryDate"] = if (isOwner || isAdmin) "Lifetime" else null
                     updates["conshare"] = false
                     updates["createdAt"] = nowUtc
-                } else if (!docExists) {
-                    return@withLock
                 }
 
                 if (cleanPhoto.isNotBlank()) {
@@ -2083,10 +2168,21 @@ class FirestoreRepository(private val context: Context) {
                 val refreshed = UsersUtils.normalizeUserStatusAndExpiry(parseUserProfileFromData(uid, combined))
                 _currentUserProfile.value = refreshed
                 safeStorage.setCachedProfile(refreshed)
+                _authErrorMessage.value = null
 
                 safeStorage.setItem("android_flag_synced_$uid", "true")
+                null
             } catch (e: Exception) {
                 e.printStackTrace()
+                if (isQuotaExceededException(e) && !hasMatchingCache) {
+                    _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                    safeStorage.clearCachedProfile()
+                    _currentUserProfile.value = null
+                    auth.signOut()
+                    QUOTA_EXCEEDED_ERROR_MESSAGE
+                } else {
+                    null
+                }
             }
         }
     }
@@ -2375,8 +2471,18 @@ class FirestoreRepository(private val context: Context) {
         }
 
         try {
-            val snap = firestore.collection("settings").document("whitelisted_phones").get().await()
-            if (!snap.exists()) {
+            val wlRef = firestore.collection("settings").document("whitelisted_phones")
+            var wlServerErr: Exception? = null
+            val snap = try {
+                wlRef.get(Source.SERVER).await()
+            } catch (sErr: Exception) {
+                wlServerErr = sErr
+                runCatching { wlRef.get(Source.CACHE).await() }.getOrNull()
+            }
+            if (snap == null || !snap.exists()) {
+                if (isQuotaExceededException(wlServerErr)) {
+                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE, wlServerErr)
+                }
                 return WhitelistedPhoneRecord(false, standardized.ifBlank { cleanInput })
             }
             val data = snap.data ?: emptyMap<String, Any>()
@@ -2412,6 +2518,9 @@ class FirestoreRepository(private val context: Context) {
             }
 
             if (!isMatched) {
+                if (isQuotaExceededException(wlServerErr)) {
+                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE, wlServerErr)
+                }
                 return WhitelistedPhoneRecord(false, standardized.ifBlank { cleanInput })
             }
 
@@ -2442,6 +2551,17 @@ class FirestoreRepository(private val context: Context) {
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()
+                    if (isQuotaExceededException(e)) {
+                        val cachedForUid = safeStorage.getCachedProfile()?.takeIf { it.uid == finalUid }
+                        if (cachedForUid != null) {
+                            phoneUser = cachedForUid
+                            if (cachedForUid.email.isNotBlank() && !cachedForUid.email.endsWith("@moviznow.com")) {
+                                authEmail = cachedForUid.email
+                            }
+                        } else {
+                            throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE, e)
+                        }
+                    }
                 }
             }
 
@@ -2467,6 +2587,9 @@ class FirestoreRepository(private val context: Context) {
             )
         } catch (e: Exception) {
             e.printStackTrace()
+            if (isQuotaExceededException(e)) {
+                throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE, e)
+            }
             return WhitelistedPhoneRecord(false, standardized.ifBlank { cleanInput })
         }
     }
@@ -2593,6 +2716,7 @@ class FirestoreRepository(private val context: Context) {
         }
 
         CoroutineScope(Dispatchers.IO).launch {
+            _authErrorMessage.value = null
             try {
                 val isMoviznow = trimmed.lowercase().endsWith("@moviznow.com")
                 val isEmail = trimmed.contains("@") && !isMoviznow
@@ -2635,18 +2759,33 @@ class FirestoreRepository(private val context: Context) {
                     try {
                         val authResult = auth.signInWithEmailAndPassword(candidate, password).await()
                         if (authResult.user != null) {
-                            loginSuccess = true
                             val loggedInUser = authResult.user!!
+                            val hasMatchingCache = safeStorage.getCachedProfile()?.uid == loggedInUser.uid
                             _isProfileSyncing.value = true
                             safeStorage.setPendingUserUpdate(loggedInUser.uid, mapOf("android" to true))
                             if (!isEmail) {
                                 linkPhoneToUid(phonePart, loggedInUser.uid)
                             }
-                            try {
+                            val profileOk = try {
                                 fetchUserProfileDirect(loggedInUser.uid)
                             } finally {
                                 _isProfileSyncing.value = false
                             }
+                            if (!profileOk && !hasMatchingCache) {
+                                if (isQuotaExceededException(lastProfileFetchException)) {
+                                    safeStorage.clearCachedProfile()
+                                    _currentUserProfile.value = null
+                                    auth.signOut()
+                                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+                                }
+                                if (lastProfileDeletedOrMissing) {
+                                    safeStorage.clearCachedProfile()
+                                    _currentUserProfile.value = null
+                                    auth.signOut()
+                                    throw IllegalStateException("Your account has been deleted or deactivated. Please contact admin.")
+                                }
+                            }
+                            loginSuccess = true
                             val syncedProfile = _currentUserProfile.value
                             com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
                                 context = context,
@@ -2658,6 +2797,9 @@ class FirestoreRepository(private val context: Context) {
                             break
                         }
                     } catch (e: Exception) {
+                        if (isQuotaExceededException(e) || e.message?.contains("deleted or deactivated") == true) {
+                            throw e
+                        }
                         // Continue to next candidate
                     }
                 }
@@ -2671,8 +2813,14 @@ class FirestoreRepository(private val context: Context) {
                     }
                 }
             } catch (e: Exception) {
+                val msg = if (isQuotaExceededException(e)) {
+                    _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                    QUOTA_EXCEEDED_ERROR_MESSAGE
+                } else {
+                    e.localizedMessage ?: "Failed to log in"
+                }
                 withContext(Dispatchers.Main) {
-                    onResult(false, e.localizedMessage ?: "Failed to log in")
+                    onResult(false, msg)
                 }
             }
         }
@@ -2790,13 +2938,22 @@ class FirestoreRepository(private val context: Context) {
                 }
 
                 val targetUid = record.uid ?: firebaseUser.uid
+                val hasMatchingCache = safeStorage.getCachedProfile()?.uid == targetUid
                 val isoNow = ChunkMetaUtils.getIsoUtcTimestamp()
 
-                val (existingSnap, existingConfirmedFromServer) = fetchUserDocPreferServer(targetUid)
+                val existingRes = fetchUserDocPreferServerWithError(targetUid)
+                val existingSnap = existingRes.snapshot
+                val existingConfirmedFromServer = existingRes.confirmedFromServer
                 val docExists = existingSnap != null && existingSnap.exists()
                 val existingData = if (docExists) existingSnap?.data else null
                 if ((existingData?.get("status") as? String)?.trim()?.lowercase() == "deleted") {
                     throw IllegalStateException("This account has been deleted or deactivated.")
+                }
+                if (!docExists && !existingConfirmedFromServer && isQuotaExceededException(existingRes.serverError) && !hasMatchingCache) {
+                    safeStorage.clearCachedProfile()
+                    _currentUserProfile.value = null
+                    auth.signOut()
+                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
                 }
                 val existingExpiry = (existingData?.get("expiryDate") as? String ?: record.phoneUser?.expiryDate)
                     ?.trim()
@@ -2861,9 +3018,13 @@ class FirestoreRepository(private val context: Context) {
                     .await()
 
                 linkPhoneToUid(stdPhone, targetUid)
-                try {
-                    fetchUserProfileDirect(targetUid)
-                } catch (_: Exception) {}
+                val profileOk = fetchUserProfileDirect(targetUid)
+                if (!profileOk && !hasMatchingCache && isQuotaExceededException(lastProfileFetchException)) {
+                    safeStorage.clearCachedProfile()
+                    _currentUserProfile.value = null
+                    auth.signOut()
+                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+                }
 
                 val syncedProfile = _currentUserProfile.value
                 com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
@@ -2877,12 +3038,23 @@ class FirestoreRepository(private val context: Context) {
                 // Send welcome email upon explicit user sign-up
                 sendLoginWelcomeEmailForUser(firebaseUser)
 
+                _authErrorMessage.value = null
                 withContext(Dispatchers.Main) {
                     onResult(true, null)
                 }
             } catch (e: Exception) {
+                val msg = if (isQuotaExceededException(e)) {
+                    if (safeStorage.getCachedProfile()?.uid != auth.currentUser?.uid) {
+                        _currentUserProfile.value = null
+                        runCatching { auth.signOut() }
+                    }
+                    _authErrorMessage.value = QUOTA_EXCEEDED_ERROR_MESSAGE
+                    QUOTA_EXCEEDED_ERROR_MESSAGE
+                } else {
+                    e.localizedMessage ?: "Failed to set password"
+                }
                 withContext(Dispatchers.Main) {
-                    onResult(false, e.localizedMessage ?: "Failed to set password")
+                    onResult(false, msg)
                 }
             }
         }
@@ -2916,12 +3088,22 @@ class FirestoreRepository(private val context: Context) {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             conn.disconnect()
+            if (code == 429 || code == 503) {
+                val errJson = runCatching { org.json.JSONObject(body) }.getOrNull()
+                val errCode = errJson?.optString("code", "").orEmpty()
+                if (code == 429 || errCode.equals("resource-exhausted", ignoreCase = true) || isQuotaExceededException(IllegalStateException(body))) {
+                    throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+                }
+            }
             if (code !in 200..299) return Pair(false, null)
             val json = org.json.JSONObject(body)
             val ok = json.optBoolean("success", false) || json.optBoolean("ok", false)
             val customToken = json.optString("customToken", "").takeIf { it.isNotBlank() }
             Pair(ok, customToken)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (isQuotaExceededException(e)) {
+                throw e
+            }
             Pair(false, null)
         }
     }
@@ -3029,6 +3211,33 @@ class FirestoreRepository(private val context: Context) {
     }
 
     companion object {
+        const val QUOTA_EXCEEDED_ERROR_MESSAGE =
+            "Database error: quota limit exceeded. Try again after an hour."
+
+        fun isQuotaExceededException(error: Throwable?): Boolean {
+            var cur: Throwable? = error
+            var depth = 0
+            while (cur != null && depth < 6) {
+                if (cur is FirebaseFirestoreException &&
+                    cur.code == FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+                ) {
+                    return true
+                }
+                val msg = (cur.message ?: cur.localizedMessage).orEmpty().lowercase()
+                if (msg.contains("resource_exhausted") ||
+                    msg.contains("resource-exhausted") ||
+                    msg.contains("quota limit exceeded") ||
+                    msg.contains("quota exceeded") ||
+                    msg.contains("exceeded your quota")
+                ) {
+                    return true
+                }
+                cur = cur.cause
+                depth++
+            }
+            return false
+        }
+
         private val ADMIN_PROTECTED_FIELDS = setOf(
             "role",
             "status",

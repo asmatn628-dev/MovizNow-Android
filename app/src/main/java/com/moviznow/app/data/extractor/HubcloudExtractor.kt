@@ -1,9 +1,13 @@
 package com.moviznow.app.data.extractor
 
+import com.google.firebase.auth.FirebaseAuth
 import com.moviznow.app.data.model.CandidateLink
 import com.moviznow.app.data.model.ExtractionFailureReason
 import com.moviznow.app.data.model.ExtractionResult
+import com.moviznow.app.data.util.CatalogLinkSanitizer
+import com.moviznow.app.data.util.LinkSlotDescriptor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -1372,5 +1376,137 @@ object HubcloudExtractor {
         }
 
         null
+    }
+
+    private suspend fun getFirebaseBearerToken(): String? {
+        val currentUser = FirebaseAuth.getInstance().currentUser ?: return null
+        return runCatching { currentUser.getIdToken(false).await()?.token?.trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: runCatching { currentUser.getIdToken(true).await()?.token?.trim() }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Resolves a sanitized catalog slot via Web's R2 proxy (`POST /api/catalog/extract-link`)
+     * using Firebase Auth Bearer token. Never leaks HubCloud/HubDrive/VCloud URLs to the client.
+     */
+    suspend fun extractCatalogSlot(
+        contentId: String,
+        slot: LinkSlotDescriptor,
+        force: Boolean = false
+    ): ExtractionResult = withContext(Dispatchers.IO) {
+        val cleanId = contentId.trim()
+        val slotKey = slot.cacheKey(cleanId)
+        val fallbackName = slot.linkName?.takeIf { it.isNotBlank() } ?: "Direct Server"
+        if (cleanId.isEmpty()) {
+            return@withContext ExtractionResult(
+                originalUrl = slotKey,
+                isSuccess = false,
+                errorMessage = "Invalid content ID",
+                failureReason = ExtractionFailureReason.BACKEND_ERROR
+            )
+        }
+
+        val idToken = getFirebaseBearerToken()
+            ?: return@withContext ExtractionResult(
+                originalUrl = slotKey,
+                isSuccess = false,
+                errorMessage = "Please sign in again to stream or download.",
+                failureReason = ExtractionFailureReason.BACKEND_ERROR
+            )
+
+        return@withContext try {
+            val bodyJson = JSONObject().apply {
+                put("contentId", cleanId)
+                put("slot", slot.toJson())
+                put("force", force)
+            }
+            val req = Request.Builder()
+                .url("https://moviznow.com/api/catalog/extract-link")
+                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $idToken")
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
+                .build()
+
+            client.newCall(req).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    return@withContext ExtractionResult(
+                        originalUrl = slotKey,
+                        isSuccess = false,
+                        errorMessage = "Session expired. Please sign in again.",
+                        failureReason = ExtractionFailureReason.BACKEND_ERROR
+                    )
+                }
+                val parsedJson = runCatching { JSONObject(rawBody) }.getOrNull()
+                if (parsedJson != null) {
+                    return@withContext CatalogLinkSanitizer.normalizeMinimalExtractLinkResponse(
+                        json = parsedJson,
+                        fallbackLinkName = fallbackName,
+                        slotKey = slotKey
+                    )
+                }
+                ExtractionResult(
+                    originalUrl = slotKey,
+                    isSuccess = false,
+                    errorMessage = if (!response.isSuccessful) "Server error (HTTP ${response.code})" else "Empty server response",
+                    failureReason = ExtractionFailureReason.BACKEND_ERROR
+                )
+            }
+        } catch (_: Exception) {
+            ExtractionResult(
+                originalUrl = slotKey,
+                isSuccess = false,
+                errorMessage = "Unable to connect to cloud server. Please check your internet connection.",
+                failureReason = ExtractionFailureReason.NETWORK_ERROR
+            )
+        }
+    }
+
+    /**
+     * Resolves a Telegram Bot deep link (`tg://...` / `https://t.me/...`) for a sanitized catalog slot
+     * via Web's R2 proxy (`POST /api/catalog/resolve-tg-slot`) using Firebase Auth Bearer token.
+     */
+    suspend fun resolveCatalogTelegramSlot(
+        contentId: String,
+        slot: LinkSlotDescriptor
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanId = contentId.trim()
+        if (cleanId.isEmpty()) return@withContext null
+        val idToken = getFirebaseBearerToken() ?: return@withContext null
+
+        return@withContext try {
+            val bodyJson = JSONObject().apply {
+                put("contentId", cleanId)
+                put("slot", slot.toJson())
+            }
+            val req = Request.Builder()
+                .url("https://moviznow.com/api/catalog/resolve-tg-slot")
+                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $idToken")
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
+                .build()
+
+            client.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val rawBody = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(rawBody) }.getOrNull() ?: return@withContext null
+                if (!json.optBoolean("ok", false)) return@withContext null
+                val resolvedUrl = json.optString("url", "").trim()
+                if (resolvedUrl.isBlank() || CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(resolvedUrl)) {
+                    null
+                } else {
+                    formatTgUrl(resolvedUrl)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 }

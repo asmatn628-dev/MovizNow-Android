@@ -75,6 +75,7 @@ import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.EpisodeItem
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
+import com.moviznow.app.data.util.CatalogLinkSanitizer
 import com.moviznow.app.data.util.ContentFormatters
 import com.moviznow.app.data.util.UpcomingSubscriptionManager
 import com.moviznow.app.ui.components.tvFocusTarget
@@ -227,8 +228,8 @@ fun LazyListScope.seasonProgressItems(
     if (sortedSeasons.isEmpty()) return
     val currentSeason = sortedSeasons.find { it.seasonNumber == selectedSeasonNumber } ?: sortedSeasons.first()
     val seasonAccessible = isSeasonAccessible(currentSeason)
-    val hasSeasonPackLinks = currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
-        currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+    val hasSeasonPackLinks = currentSeason.seasonZipLinks.any { CatalogLinkSanitizer.hasPlayableLink(it) } ||
+        currentSeason.seasonMkvLinks.any { CatalogLinkSanitizer.hasPlayableLink(it) }
     val hasEpisodes = currentSeason.episodes.isNotEmpty()
 
     item(key = "seasons_header_${content.id}", contentType = "seasons_header") {
@@ -386,9 +387,7 @@ fun SeasonProgressCard(
     }
 
     fun seasonHasLinks(s: SeasonItem): Boolean {
-        return s.seasonZipLinks.any { it.url.isNotBlank() } ||
-            s.seasonMkvLinks.any { it.url.isNotBlank() } ||
-            s.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+        return CatalogLinkSanitizer.seasonHasPlayableLinks(s)
     }
 
     var hasUserSelectedSeason by rememberSaveable(content.id) { mutableStateOf(false) }
@@ -425,8 +424,8 @@ fun SeasonProgressCard(
     val currentSeason = sortedSeasons.find { it.seasonNumber == selectedSeasonNumber } ?: sortedSeasons.first()
     val seasonAccessible = isSeasonAccessible(currentSeason)
     val hasSeasonPackLinks = remember(currentSeason.seasonZipLinks, currentSeason.seasonMkvLinks) {
-        currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
-            currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+        currentSeason.seasonZipLinks.any { CatalogLinkSanitizer.hasPlayableLink(it) } ||
+            currentSeason.seasonMkvLinks.any { CatalogLinkSanitizer.hasPlayableLink(it) }
     }
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
@@ -571,12 +570,12 @@ private fun SeasonHeaderAndSummaryCard(
     val percentageInt = (progressFraction * 100).toInt()
 
     val hasSeasonPackLinks = remember(currentSeason.seasonZipLinks, currentSeason.seasonMkvLinks) {
-        currentSeason.seasonZipLinks.any { it.url.isNotBlank() } ||
-            currentSeason.seasonMkvLinks.any { it.url.isNotBlank() }
+        currentSeason.seasonZipLinks.any { CatalogLinkSanitizer.hasPlayableLink(it) } ||
+            currentSeason.seasonMkvLinks.any { CatalogLinkSanitizer.hasPlayableLink(it) }
     }
     val isSeasonUpcoming = remember(currentSeason, hasSeasonPackLinks) {
         val hasSeasonLinks = hasSeasonPackLinks ||
-            currentSeason.episodes.any { ep -> ep.links.any { it.url.isNotBlank() } }
+            currentSeason.episodes.any { ep -> ep.links.any { CatalogLinkSanitizer.hasPlayableLink(it) } }
         if (hasSeasonLinks) {
             false
         } else {
@@ -907,12 +906,12 @@ private fun SeasonHeaderAndSummaryCard(
 
             // 4. Full Season Zip & Full Season MKV Links (Matching web MovieDetails.tsx lines 4369-4572)
             val seasonZipLinks = remember(currentSeason.seasonZipLinks) {
-                sortStreamLinksBySize(currentSeason.seasonZipLinks.filter { it.url.isNotBlank() }).map {
+                sortStreamLinksBySize(currentSeason.seasonZipLinks.filter { CatalogLinkSanitizer.hasPlayableLink(it) }).map {
                     if (it.name.isBlank() || it.name == "Standard") it.copy(name = "Full Season Zip") else it
                 }
             }
             val seasonMkvLinks = remember(currentSeason.seasonMkvLinks) {
-                sortStreamLinksBySize(currentSeason.seasonMkvLinks.filter { it.url.isNotBlank() }).map {
+                sortStreamLinksBySize(currentSeason.seasonMkvLinks.filter { CatalogLinkSanitizer.hasPlayableLink(it) }).map {
                     if (it.name.isBlank() || it.name == "Standard") it.copy(name = "Full Season MKV") else it
                 }
             }
@@ -942,7 +941,7 @@ private fun SeasonHeaderAndSummaryCard(
                             letterSpacing = 0.8.sp
                         )
                         seasonZipLinks.forEach { packLink ->
-                            val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                            val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.name }}"
                             StreamLinkActionCard(
                                 link = packLink,
                                 isLocked = !seasonAccessible,
@@ -967,7 +966,7 @@ private fun SeasonHeaderAndSummaryCard(
                             letterSpacing = 0.8.sp
                         )
                         seasonMkvLinks.forEach { packLink ->
-                            val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                            val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.name }}"
                             StreamLinkActionCard(
                                 link = packLink,
                                 isLocked = !seasonAccessible,
@@ -1001,7 +1000,7 @@ private fun SeasonHeaderAndSummaryCard(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 rowLinks.forEach { packLink ->
-                                    val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                                    val linkKey = "season_zip_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.name }}"
                                     StreamLinkActionCard(
                                         link = packLink,
                                         isLocked = !seasonAccessible,
@@ -1038,7 +1037,7 @@ private fun SeasonHeaderAndSummaryCard(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 rowLinks.forEach { packLink ->
-                                    val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.url }}"
+                                    val linkKey = "season_mkv_${currentSeason.seasonNumber}_${packLink.id.ifBlank { packLink.name }}"
                                     StreamLinkActionCard(
                                         link = packLink,
                                         isLocked = !seasonAccessible,
@@ -1338,7 +1337,7 @@ fun EpisodeItemRow(
     }
 
     val validSortedLinks = remember(episode.links) {
-        sortStreamLinksBySize(episode.links.filter { it.url.isNotBlank() })
+        sortStreamLinksBySize(episode.links.filter { CatalogLinkSanitizer.hasPlayableLink(it) })
     }
 
     val isEpisodeFuture = remember(episode.airDate) { ContentFormatters.isFutureAirDate(episode.airDate) }
@@ -1683,11 +1682,11 @@ fun StreamLinkActionCard(
     val redAccent = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
     val amberAccent = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
 
-    val isHubcloud = remember(link.url) {
-        val u = link.url.lowercase()
-        u.contains("hubcloud") || u.contains("hubcould") ||
-            u.contains("hubdrive") || u.contains("vcloud") ||
-            u.contains("pixeldrain") || u.contains("tg://") || u.contains("t.me")
+    val isHubcloud = remember(link.url, link.hasTelegram) {
+        CatalogLinkSanitizer.hasTelegramLinkOption(link) ||
+            link.url.lowercase().let {
+                it.contains("pixeldrain") || it.contains("tg://") || it.contains("t.me")
+            }
     }
 
     val cardBrush = remember(isDark) {
