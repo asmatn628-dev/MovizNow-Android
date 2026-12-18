@@ -2187,6 +2187,94 @@ class FirestoreRepository(private val context: Context) {
         }
     }
 
+    private fun checkPhoneExistsBeforeSave(cleanPhone: String, excludeUid: String): Boolean {
+        if (cleanPhone.isBlank()) return false
+        val currentUser = auth.currentUser
+        if (currentUser != null) {
+            fun invokeEndpoint(forceRefresh: Boolean): Pair<Int, String>? {
+                val token = runCatching {
+                    com.google.android.gms.tasks.Tasks.await(currentUser.getIdToken(forceRefresh)).token
+                }.getOrNull()
+                if (token.isNullOrBlank()) return null
+                val url = java.net.URL("https://moviznow.com/api/email/check-phone-exists")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 10_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                try {
+                    val payload = org.json.JSONObject().apply {
+                        put("phone", cleanPhone)
+                        put("excludeUid", excludeUid)
+                    }
+                    conn.outputStream.use { os ->
+                        os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                    }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    return code to body
+                } finally {
+                    conn.disconnect()
+                }
+            }
+
+            try {
+                var result = invokeEndpoint(forceRefresh = false)
+                if (result?.first == 401) {
+                    result = invokeEndpoint(forceRefresh = true)
+                }
+                if (result != null) {
+                    val (code, body) = result
+                    if (code == 429 || code == 503) {
+                        val errJson = runCatching { org.json.JSONObject(body) }.getOrNull()
+                        val errCode = errJson?.optString("code", "").orEmpty()
+                        if (code == 429 || errCode.equals("resource-exhausted", ignoreCase = true) || isQuotaExceededException(IllegalStateException(body))) {
+                            throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+                        }
+                    }
+                    if (code in 200..299 && body.isNotBlank()) {
+                        val json = org.json.JSONObject(body)
+                        if (json.optString("code", "").equals("resource-exhausted", ignoreCase = true)) {
+                            throw IllegalStateException(QUOTA_EXCEEDED_ERROR_MESSAGE)
+                        }
+                        if (json.optBoolean("exists", false)) {
+                            val conflictUid = json.optString("conflictUid", "").trim()
+                            if (conflictUid.isBlank() || conflictUid != excludeUid) {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                }
+            } catch (e: Exception) {
+                if (isQuotaExceededException(e)) {
+                    throw e
+                }
+            }
+        }
+
+        // Fallback when endpoint unavailable or token missing/rejected
+        return try {
+            val candidates = lookupCandidateUsersViaBackend(cleanPhone)
+            candidates.any { (candUid, candData) ->
+                if (candUid == excludeUid) return@any false
+                val st = candData["status"]?.toString()?.trim()?.lowercase().orEmpty()
+                if (st == "deleted") return@any false
+                val candPhone = standardizePhone(candData["phone"]?.toString().orEmpty())
+                candPhone.isNotBlank() && candPhone == cleanPhone
+            }
+        } catch (e: Exception) {
+            if (isQuotaExceededException(e)) {
+                throw e
+            }
+            false
+        }
+    }
+
     fun updateUserProfile(
         displayName: String,
         phone: String,
@@ -2198,15 +2286,19 @@ class FirestoreRepository(private val context: Context) {
         onResult: (Boolean, String?) -> Unit
     ) {
         val uid = auth.currentUser?.uid ?: return onResult(false, "No active user session")
-        val previousPhone = _currentUserProfile.value?.phone.orEmpty()
-        val hadPassword = _currentUserProfile.value?.hasPassword == true
-        val cleanPhone = standardizePhone(phone).ifBlank { phone.trim() }
+        val previousProfileSnapshot = _currentUserProfile.value
+        val previousPhone = previousProfileSnapshot?.phone.orEmpty()
+        val hadPassword = previousProfileSnapshot?.hasPassword == true
+        val stdPhone = standardizePhone(phone)
+        val cleanPhone = if (phone.isBlank()) "" else stdPhone.ifBlank { phone.trim() }
+        val isPhoneAddingOrChanging = cleanPhone.isNotBlank() &&
+            (standardizePhone(previousPhone) != cleanPhone || previousPhone.trim() != cleanPhone)
 
         // Optimistic local update
         (notificationPreferences?.get("androidChannels") as? Map<*, *>)?.let { acMap ->
             safeStorage.syncAndroidChannelPrefsFromMap(acMap)
         }
-        _currentUserProfile.value?.let { current ->
+        previousProfileSnapshot?.let { current ->
             val updated = current.copy(
                 displayName = displayName,
                 phone = cleanPhone,
@@ -2220,13 +2312,27 @@ class FirestoreRepository(private val context: Context) {
             safeStorage.setCachedProfile(updated)
         }
 
+        fun revertOptimisticProfile() {
+            if (previousProfileSnapshot != null) {
+                _currentUserProfile.value = previousProfileSnapshot
+                safeStorage.setCachedProfile(previousProfileSnapshot)
+            }
+        }
+
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 // Always refresh authoritative server profile BEFORE pushing updates
                 val (freshSnap, _) = fetchUserDocPreferServer(uid)
                 val freshData = if (freshSnap != null && freshSnap.exists()) freshSnap.data else null
                 if (freshData != null && (freshData["status"] as? String)?.trim()?.lowercase() == "deleted") {
+                    revertOptimisticProfile()
                     launch(Dispatchers.Main) { onResult(false, "Your account has been deleted or deactivated.") }
+                    return@launch
+                }
+
+                if (isPhoneAddingOrChanging && checkPhoneExistsBeforeSave(cleanPhone, uid)) {
+                    revertOptimisticProfile()
+                    launch(Dispatchers.Main) { onResult(false, "This WhatsApp number is already in use by another account.") }
                     return@launch
                 }
 
@@ -2343,6 +2449,7 @@ class FirestoreRepository(private val context: Context) {
 
                 launch(Dispatchers.Main) { onResult(true, null) }
             } catch (e: Exception) {
+                revertOptimisticProfile()
                 launch(Dispatchers.Main) { onResult(false, e.localizedMessage) }
             }
         }
@@ -3622,7 +3729,23 @@ class FirestoreRepository(private val context: Context) {
                 cleaned = cleaned.substringBefore("|").trim()
             }
 
-            val digits = cleaned.replace(Regex("\\D"), "")
+            // Convert Eastern Arabic/Urdu numerals to ASCII
+            val ascii = cleaned
+                .replace('٠', '0').replace('۰', '0')
+                .replace('١', '1').replace('۱', '1')
+                .replace('٢', '2').replace('۲', '2')
+                .replace('٣', '3').replace('۳', '3')
+                .replace('٤', '4').replace('۴', '4')
+                .replace('٥', '5').replace('۵', '5')
+                .replace('٦', '6').replace('۶', '6')
+                .replace('٧', '7').replace('۷', '7')
+                .replace('٨', '8').replace('۸', '8')
+                .replace('٩', '9').replace('۹', '9')
+
+            var digits = ascii.replace(Regex("\\D"), "")
+            if (digits.startsWith("00") && digits.length > 10) {
+                digits = digits.substring(2)
+            }
             if (digits.isEmpty()) return ""
 
             var base = digits
@@ -3635,13 +3758,13 @@ class FirestoreRepository(private val context: Context) {
             if (base.length == 10 && base.startsWith("3")) {
                 return "+92$base"
             }
-            if (cleaned.startsWith("+")) {
+            if (ascii.startsWith("+")) {
                 return "+$digits"
             }
             if (digits.length == 12 && digits.startsWith("923")) {
                 return "+$digits"
             }
-            return digits
+            return if (digits.length >= 10) "+$digits" else digits
         }
 
         fun parseWhitelistedEntry(entry: Any?): Pair<String, String?> {
