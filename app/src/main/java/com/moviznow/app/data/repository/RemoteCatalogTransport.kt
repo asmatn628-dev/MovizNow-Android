@@ -26,10 +26,10 @@ class RemoteCatalogTransport(context: Context) {
 
     companion object {
         private const val TAG = "RemoteCatalogTransport"
-        const val BASE_API_URL = "https://moviznow.com"
-        const val CHECK_VERSION_API_URL = "$BASE_API_URL/api/github/check-version"
-        const val CATALOG_ITEM_API_URL = "$BASE_API_URL/api/catalog/item"
-        const val APK_INFO_API_URL = "$BASE_API_URL/api/github/apk-info"
+        val BASE_API_URL: String get() = com.moviznow.app.util.MovizNowDomains.baseUrl
+        val CHECK_VERSION_API_URL: String get() = "$BASE_API_URL/api/github/check-version"
+        val CATALOG_ITEM_API_URL: String get() = "$BASE_API_URL/api/catalog/item"
+        val APK_INFO_API_URL: String get() = "$BASE_API_URL/api/github/apk-info"
 
         private const val KEY_PRODUCTION_BUILD_DATETIME = "production_build_datetime"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

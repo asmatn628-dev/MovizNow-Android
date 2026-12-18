@@ -29,6 +29,9 @@ android {
         versionName = "1.0.14"
 
         buildConfigField("boolean", "IS_TEST_BUILD", fastTest.toString())
+        buildConfigField("String", "MOVIZNOW_HOST", if (fastTest) "\"test.moviznow.com\"" else "\"moviznow.com\"")
+        buildConfigField("String", "MOVIZNOW_DISPLAY_HOST", if (fastTest) "\"test.moviznow.com\"" else "\"MovizNow.com\"")
+        manifestPlaceholders["appLinkHost"] = if (fastTest) "test.moviznow.com" else "moviznow.com"
 
         val productionBuildTimePkt: String = providers.gradleProperty("productionBuildTimePkt")
             .getOrElse(
@@ -56,6 +59,9 @@ android {
     buildTypes {
         debug {
             buildConfigField("boolean", "IS_TEST_BUILD", "true")
+            buildConfigField("String", "MOVIZNOW_HOST", "\"test.moviznow.com\"")
+            buildConfigField("String", "MOVIZNOW_DISPLAY_HOST", "\"test.moviznow.com\"")
+            manifestPlaceholders["appLinkHost"] = "test.moviznow.com"
             if (fastTest) {
                 applicationIdSuffix = "test"
                 isMinifyEnabled = true
@@ -68,7 +74,15 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            buildConfigField("boolean", "IS_TEST_BUILD", fastTest.toString())
+            val versionNameStr = defaultConfig.versionName ?: ""
+            val isTestVersionName = versionNameStr.contains("test", ignoreCase = true) ||
+                versionNameStr.contains("debug", ignoreCase = true) ||
+                versionNameStr.contains("dev", ignoreCase = true)
+            val isTestRelease = fastTest || isTestVersionName
+            buildConfigField("boolean", "IS_TEST_BUILD", isTestRelease.toString())
+            buildConfigField("String", "MOVIZNOW_HOST", if (isTestRelease) "\"test.moviznow.com\"" else "\"moviznow.com\"")
+            buildConfigField("String", "MOVIZNOW_DISPLAY_HOST", if (isTestRelease) "\"test.moviznow.com\"" else "\"MovizNow.com\"")
+            manifestPlaceholders["appLinkHost"] = if (isTestRelease) "test.moviznow.com" else "moviznow.com"
             if (fastTest) {
                 applicationIdSuffix = "test"
             }

@@ -158,7 +158,7 @@ object HubcloudExtractor {
         // 2. Fallback to backend auto-resolver only if direct probing failed (e.g., ISP-blocked seeds)
         try {
             val apiReq = Request.Builder()
-                .url("https://moviznow.com/api/domains/hubcloud" + if (force) "?force=1" else "")
+                .url(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/domains/hubcloud" + if (force) "?force=1" else ""))
                 .header("Accept", "application/json")
                 .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
                 .build()
@@ -652,7 +652,7 @@ object HubcloudExtractor {
                 put("force", force)
             }
             val req = Request.Builder()
-                .url("https://moviznow.com/api/hubcloud/direct-link")
+                .url(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/hubcloud/direct-link"))
                 .header("Accept", "application/json")
                 .header("User-Agent", BROWSER_HEADERS["User-Agent"]!!)
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1279,7 +1279,7 @@ object HubcloudExtractor {
     private fun resolveTelegramViaBackendApi(rawUrl: String): String? {
         return try {
             val encoded = java.net.URLEncoder.encode(rawUrl, "UTF-8")
-            val apiUrl = "https://moviznow.com/api/resolve-tg?url=$encoded"
+            val apiUrl = com.moviznow.app.util.MovizNowDomains.apiUrl("/api/resolve-tg?url=$encoded")
             val req = Request.Builder()
                 .url(apiUrl)
                 .header("Accept", "application/json")
@@ -1424,7 +1424,7 @@ object HubcloudExtractor {
                 put("force", force)
             }
             val req = Request.Builder()
-                .url("https://moviznow.com/api/catalog/extract-link")
+                .url(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/catalog/extract-link"))
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .header("Accept", "application/json")
                 .header("Authorization", "Bearer $idToken")
@@ -1485,7 +1485,7 @@ object HubcloudExtractor {
                 put("slot", slot.toJson())
             }
             val req = Request.Builder()
-                .url("https://moviznow.com/api/catalog/resolve-tg-slot")
+                .url(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/catalog/resolve-tg-slot"))
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .header("Accept", "application/json")
                 .header("Authorization", "Bearer $idToken")

@@ -470,7 +470,7 @@ private fun openWhatsAppSupport(context: Context, content: ContentItem?, user: U
         append("Email: ${user?.email?.takeIf { it.isNotBlank() } ?: "N/A"}\n")
         append("Role: ${user?.role ?: "guest"}, Status: ${user?.status?.ifBlank { "pending" } ?: "guest"}\n\n")
         if (content != null) {
-            append("Content Issue:\nID: MovizNow.com/${content.id}\nTitle: ${content.title}${if (content.year > 0) " (${content.year})" else ""}\n\n")
+            append("Content Issue:\nID: ${com.moviznow.app.util.MovizNowDomains.displayHost}/${content.id}\nTitle: ${content.title}${if (content.year > 0) " (${content.year})" else ""}\n\n")
             append("Message:\nI need help with this content.")
         } else {
             append("Message:\nI need assistance.")

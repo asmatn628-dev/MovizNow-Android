@@ -97,12 +97,13 @@ fun CollectionModal(
     }
 
     val shareUrl = remember(displayCollection.id, displayCollection.title) {
+        val base = com.moviznow.app.util.MovizNowDomains.displayBaseUrl
         val id = displayCollection.id.lowercase()
         val t = displayCollection.title.lowercase()
         when {
-            id == "trending" || id == "scroll_trending" || t == "trending" || t == "trending now" -> "https://MovizNow.com?v=tr"
-            id == "newly_added" || id == "scroll_newly_added" || t == "newly added" -> "https://MovizNow.com?v=na"
-            else -> "https://MovizNow.com?c=${displayCollection.id}"
+            id == "trending" || id == "scroll_trending" || t == "trending" || t == "trending now" -> "$base?v=tr"
+            id == "newly_added" || id == "scroll_newly_added" || t == "newly added" -> "$base?v=na"
+            else -> "$base?c=${displayCollection.id}"
         }
     }
 

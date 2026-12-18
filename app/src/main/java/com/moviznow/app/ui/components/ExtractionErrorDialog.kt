@@ -201,7 +201,7 @@ fun ExtractionErrorDialog(
                     appendLine("Quality: ${targetContent?.quality}")
                 }
                 if (!targetContent?.id.isNullOrBlank()) {
-                    appendLine("Content Link: https://MovizNow.com/${targetContent?.id}")
+                    appendLine("Content Link: ${com.moviznow.app.util.MovizNowDomains.displayBaseUrl}/${targetContent?.id}")
                 }
                 if (userProfile != null && !userProfile.isGuest) {
                     val userContact = userProfile.phone.ifBlank { userProfile.email.ifBlank { userProfile.uid } }

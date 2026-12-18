@@ -34,7 +34,7 @@ object DeepLinkManager {
 
     private fun isMovizNowHost(host: String): Boolean {
         val h = host.lowercase().trim()
-        return h == "moviznow.com" || h == "www.moviznow.com" || h == "app.moviznow.com"
+        return h == "moviznow.com" || h == "www.moviznow.com" || h == "app.moviznow.com" || h == MovizNowDomains.host
     }
 
     /**
@@ -52,12 +52,13 @@ object DeepLinkManager {
 
             trimmed.startsWith("moviznow.com", ignoreCase = true) ||
             trimmed.startsWith("www.moviznow.com", ignoreCase = true) ||
-            trimmed.startsWith("app.moviznow.com", ignoreCase = true) -> "https://$trimmed"
+            trimmed.startsWith("app.moviznow.com", ignoreCase = true) ||
+            trimmed.startsWith(MovizNowDomains.host, ignoreCase = true) -> "https://$trimmed"
 
-            trimmed.startsWith("?") -> "https://moviznow.com/$trimmed"
-            trimmed.startsWith("/") -> "https://moviznow.com$trimmed"
+            trimmed.startsWith("?") -> "${MovizNowDomains.baseUrl}/$trimmed"
+            trimmed.startsWith("/") -> "${MovizNowDomains.baseUrl}$trimmed"
             trimmed.contains("://") -> trimmed // other external custom scheme
-            else -> "https://moviznow.com/$trimmed"
+            else -> "${MovizNowDomains.baseUrl}/$trimmed"
         }
 
         val uri = try {
@@ -403,6 +404,7 @@ object DeepLinkManager {
      * Converts any resolved DeepLinkDestination back into a canonical MovizNow URI for Intent.data.
      */
     fun toCanonicalUri(destination: DeepLinkDestination): Uri? {
+        val base = MovizNowDomains.baseUrl
         return when (destination) {
             is DeepLinkDestination.Content -> {
                 val prefix = when (destination.contentType?.lowercase()) {
@@ -410,35 +412,35 @@ object DeepLinkManager {
                     "movie" -> "movie/"
                     else -> ""
                 }
-                Uri.parse("https://moviznow.com/$prefix${Uri.encode(destination.id)}")
+                Uri.parse("$base/$prefix${Uri.encode(destination.id)}")
             }
             is DeepLinkDestination.Collection -> {
-                Uri.parse("https://moviznow.com/?c=${Uri.encode(destination.collectionId)}")
+                Uri.parse("$base/?c=${Uri.encode(destination.collectionId)}")
             }
             is DeepLinkDestination.HomeView -> {
                 when (destination.view) {
-                    "trending" -> Uri.parse("https://moviznow.com/?v=tr")
-                    "newly_added" -> Uri.parse("https://moviznow.com/?v=na")
-                    "coming_soon" -> Uri.parse("https://moviznow.com/?v=cs")
-                    "all_collections" -> Uri.parse("https://moviznow.com/collections")
-                    "movies" -> Uri.parse("https://moviznow.com/movies")
-                    "series" -> Uri.parse("https://moviznow.com/series")
-                    "search" -> Uri.parse("https://moviznow.com/?search=${Uri.encode(destination.query.orEmpty())}")
-                    "notifications" -> Uri.parse("https://moviznow.com/notifications")
-                    else -> Uri.parse("https://moviznow.com/")
+                    "trending" -> Uri.parse("$base/?v=tr")
+                    "newly_added" -> Uri.parse("$base/?v=na")
+                    "coming_soon" -> Uri.parse("$base/?v=cs")
+                    "all_collections" -> Uri.parse("$base/collections")
+                    "movies" -> Uri.parse("$base/movies")
+                    "series" -> Uri.parse("$base/series")
+                    "search" -> Uri.parse("$base/?search=${Uri.encode(destination.query.orEmpty())}")
+                    "notifications" -> Uri.parse("$base/notifications")
+                    else -> Uri.parse("$base/")
                 }
             }
             is DeepLinkDestination.Screen -> {
                 when (destination.route) {
                     "top_up" -> {
                         val suffix = if (!destination.planId.isNullOrBlank()) "?plan=${Uri.encode(destination.planId)}" else ""
-                        Uri.parse("https://moviznow.com/top-up$suffix")
+                        Uri.parse("$base/top-up$suffix")
                     }
-                    "membership" -> Uri.parse("https://moviznow.com/plans")
-                    "watch_later" -> Uri.parse("https://moviznow.com/watch-later")
-                    "account_settings" -> Uri.parse("https://moviznow.com/settings")
-                    "free" -> Uri.parse("https://moviznow.com/free")
-                    else -> Uri.parse("https://moviznow.com/${Uri.encode(destination.route)}")
+                    "membership" -> Uri.parse("$base/plans")
+                    "watch_later" -> Uri.parse("$base/watch-later")
+                    "account_settings" -> Uri.parse("$base/settings")
+                    "free" -> Uri.parse("$base/free")
+                    else -> Uri.parse("$base/${Uri.encode(destination.route)}")
                 }
             }
             is DeepLinkDestination.ExternalUrl -> Uri.parse(destination.url)

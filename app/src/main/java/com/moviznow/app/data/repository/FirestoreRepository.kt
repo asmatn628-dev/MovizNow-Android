@@ -387,7 +387,7 @@ class FirestoreRepository(private val context: Context) {
         val clean = identifier.trim()
         if (clean.isBlank()) return emptyList()
         return try {
-            val url = java.net.URL("https://moviznow.com/api/email/account-lookup")
+            val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/email/account-lookup"))
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8_000
@@ -502,7 +502,7 @@ class FirestoreRepository(private val context: Context) {
         try {
             val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
             if (!idToken.isNullOrBlank()) {
-                val url = java.net.URL("https://moviznow.com/api/email/merge-duplicate-users")
+                val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/email/merge-duplicate-users"))
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 8_000
@@ -2196,7 +2196,7 @@ class FirestoreRepository(private val context: Context) {
                     com.google.android.gms.tasks.Tasks.await(currentUser.getIdToken(forceRefresh)).token
                 }.getOrNull()
                 if (token.isNullOrBlank()) return null
-                val url = java.net.URL("https://moviznow.com/api/email/check-phone-exists")
+                val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/email/check-phone-exists"))
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 8_000
@@ -3174,7 +3174,7 @@ class FirestoreRepository(private val context: Context) {
         password: String
     ): Pair<Boolean, String?> {
         return try {
-            val url = java.net.URL("https://moviznow.com/api/email/set-account-password")
+            val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/email/set-account-password"))
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
@@ -3811,7 +3811,7 @@ class FirestoreRepository(private val context: Context) {
                 if (idToken.isNullOrBlank()) {
                     return@withContext false to "Sign in required to upload screenshot."
                 }
-                val url = java.net.URL("https://moviznow.com/api/orders/upload-screenshot")
+                val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/upload-screenshot"))
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15_000
@@ -3846,7 +3846,7 @@ class FirestoreRepository(private val context: Context) {
         suspend fun deleteOrderScreenshotFromBackend(orderId: String): Boolean = withContext(Dispatchers.IO) {
             try {
                 val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token ?: return@withContext false
-                val url = java.net.URL("https://moviznow.com/api/orders/screenshot/${java.net.URLEncoder.encode(orderId, "UTF-8")}")
+                val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/screenshot/${java.net.URLEncoder.encode(orderId, "UTF-8")}"))
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "DELETE"
                     connectTimeout = 10_000
@@ -3935,7 +3935,7 @@ class FirestoreRepository(private val context: Context) {
 
         fun notifyOwnerNewOrder(order: OrderRecord) {
             try {
-                val url = java.net.URL("https://moviznow.com/api/orders/notify-new-order")
+                val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/notify-new-order"))
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 10_000

@@ -83,11 +83,12 @@ fun CollectionRow(
     }
 
     val shareUrl = remember(scrollKey, title) {
+        val base = com.moviznow.app.util.MovizNowDomains.displayBaseUrl
         when {
-            scrollKey.contains("trending", ignoreCase = true) || title.contains("trending", ignoreCase = true) -> "https://MovizNow.com?v=tr"
-            scrollKey.contains("newly", ignoreCase = true) || title.contains("newly", ignoreCase = true) -> "https://MovizNow.com?v=na"
-            scrollKey.isNotBlank() -> "https://MovizNow.com?c=$scrollKey"
-            else -> "https://MovizNow.com"
+            scrollKey.contains("trending", ignoreCase = true) || title.contains("trending", ignoreCase = true) -> "$base?v=tr"
+            scrollKey.contains("newly", ignoreCase = true) || title.contains("newly", ignoreCase = true) -> "$base?v=na"
+            scrollKey.isNotBlank() -> "$base?c=$scrollKey"
+            else -> base
         }
     }
 

@@ -47,7 +47,8 @@ class UserNotificationActionReceiver : BroadcastReceiver() {
         const val EXTRA_ADMIN_APP_REVIEW_URL = "extra_admin_app_review_url"
         const val EXTRA_WEB_REVIEW_URL = "extra_web_review_url"
 
-        private const val API_QUICK_ORDER_URL = "https://moviznow.com/api/orders/quick-action"
+        private val API_QUICK_ORDER_URL: String
+            get() = com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/quick-action")
         private const val MOVIZNOW_PREFS_NAME = "moviznow_prefs"
 
         private val httpClient: OkHttpClient by lazy {
@@ -354,17 +355,18 @@ class UserNotificationActionReceiver : BroadcastReceiver() {
                 .apply { if (userId.isNotBlank()) appendQueryParameter("userId", userId) }
                 .build().toString()
 
-        val webUrl = (sourceIntent.getStringExtra(EXTRA_WEB_REVIEW_URL)?.takeIf { it.isNotBlank() }
-            ?: Uri.Builder()
-                .scheme("https")
-                .authority("moviznow.com")
-                .appendPath("admin")
-                .appendPath("orders")
-                .appendQueryParameter("action", "review")
-                .appendQueryParameter("orderId", orderId)
-                .apply { if (userId.isNotBlank()) appendQueryParameter("userId", userId) }
-                .build().toString())
-            .replace("https://MovizNow.com", "https://moviznow.com", ignoreCase = true)
+        val webUrl = com.moviznow.app.util.MovizNowDomains.normalizeReviewWebUrl(
+            sourceIntent.getStringExtra(EXTRA_WEB_REVIEW_URL)?.takeIf { it.isNotBlank() }
+                ?: Uri.Builder()
+                    .scheme("https")
+                    .authority(com.moviznow.app.util.MovizNowDomains.host)
+                    .appendPath("admin")
+                    .appendPath("orders")
+                    .appendQueryParameter("action", "review")
+                    .appendQueryParameter("orderId", orderId)
+                    .apply { if (userId.isNotBlank()) appendQueryParameter("userId", userId) }
+                    .build().toString()
+        )
 
         val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(adminUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

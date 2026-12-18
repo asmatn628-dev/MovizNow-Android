@@ -182,34 +182,40 @@ fun SharePreviewModal(
                 "🗣️ Language: $contentLangs\n" +
                 "🎭 Genre: $contentGenres\n" +
                 "🖨️ Print Quality: $contentQuality\n\n" +
-                "🔗 Watch here: MovizNow.com/${content.id}\n" +
+                "🔗 Watch here: ${com.moviznow.app.util.MovizNowDomains.displayHost}/${content.id}\n" +
                 "📞 WhatsApp: 03416286423"
         }
 
+        val displayHost = com.moviznow.app.util.MovizNowDomains.displayHost
+        val displayBase = com.moviznow.app.util.MovizNowDomains.displayBaseUrl
+        val escapedHost = Regex.escape(com.moviznow.app.util.MovizNowDomains.host)
         raw.replace(
-            Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE),
-            "MovizNow.com/$1"
+            Regex("https?://(?:(?:www\\.)?moviznow\\.com|$escapedHost)/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE),
+            "$displayHost/$1"
         ).trim()
     }
 
     val textOnlyShareText = remember(cleanShareText) {
+        val displayBase = com.moviznow.app.util.MovizNowDomains.displayBaseUrl
+        val escapedHost = Regex.escape(com.moviznow.app.util.MovizNowDomains.host)
         cleanShareText
             .replace(
-                Regex("(^|[^a-zA-Z0-9.@/:-])(?:www\\.)?moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE),
-                "$1https://MovizNow.com/$2"
+                Regex("(^|[^a-zA-Z0-9.@/:-])(?:(?:www\\.)?moviznow\\.com|$escapedHost)/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE),
+                "$1$displayBase/$2"
             )
             .trim()
     }
 
     val extractedId = remember(cleanShareText) {
-        Regex("moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE)
+        val escapedHost = Regex.escape(com.moviznow.app.util.MovizNowDomains.host)
+        Regex("(?:moviznow\\.com|$escapedHost)/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE)
             .find(cleanShareText)
             ?.groupValues
             ?.getOrNull(1)
             ?.takeIf { it.isNotBlank() }
     }
     val extractedShortLink = remember(extractedId) {
-        extractedId?.let { "https://MovizNow.com/$it" }
+        extractedId?.let { "${com.moviznow.app.util.MovizNowDomains.displayBaseUrl}/$it" }
     }
 
     // Reset cached posters when switching content item
@@ -229,7 +235,7 @@ fun SharePreviewModal(
             if (!extractedId.isNullOrBlank()) {
                 launch(Dispatchers.IO) {
                     runCatching {
-                        val ogUrl = URL("https://moviznow.com/api/og-image/${URLEncoder.encode(extractedId, "UTF-8")}.jpg")
+                        val ogUrl = URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/og-image/${URLEncoder.encode(extractedId, "UTF-8")}.jpg"))
                         val conn = (ogUrl.openConnection() as HttpURLConnection).apply {
                             requestMethod = "GET"
                             connectTimeout = 5000

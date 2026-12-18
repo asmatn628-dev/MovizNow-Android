@@ -486,7 +486,7 @@ fun ComingSoonSection(
                     onClick = {
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "Check out the upcoming Movies & Series on MovizNow: https://moviznow.com/?collection=coming-soon")
+                            putExtra(Intent.EXTRA_TEXT, "Check out the upcoming Movies & Series on MovizNow: ${com.moviznow.app.util.MovizNowDomains.baseUrl}/?collection=coming-soon")
                         }
                         context.startActivity(Intent.createChooser(shareIntent, "Share Coming Soon"))
                     },

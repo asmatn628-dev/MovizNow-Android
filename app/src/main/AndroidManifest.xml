@@ -91,6 +91,7 @@
                 <data android:scheme="https" />
                 <data android:host="moviznow.com" />
                 <data android:host="www.moviznow.com" />
+                <data android:host="${appLinkHost}" />
             </intent-filter>
 
             <!-- Custom Scheme Deep Linking: moviznow:// -->

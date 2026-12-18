@@ -347,7 +347,7 @@ fun ContentShareModal(
         }
 
         sb.append("\n🍿 Enjoy watching on $headerText!\n")
-        sb.append("🔗 Watch here: MovizNow.com/${content.id}\n")
+        sb.append("🔗 Watch here: ${com.moviznow.app.util.MovizNowDomains.displayHost}/${content.id}\n")
         sb.append("📞 WhatsApp: ${getFormattedWhatsAppNumber()}")
 
         sb.toString().trim()

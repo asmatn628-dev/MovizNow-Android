@@ -21,7 +21,8 @@ class EmailNotificationService(private val context: Context) {
 
     companion object {
         private const val TAG = "EmailNotificationService"
-        private const val SEND_WELCOME_URL = "https://moviznow.com/api/email/send-welcome"
+        private val SEND_WELCOME_URL: String
+            get() = com.moviznow.app.util.MovizNowDomains.apiUrl("/api/email/send-welcome")
 
         // In-memory deduplication: track recent email sends within 15 minutes to avoid spamming
         private val recentDispatches = ConcurrentHashMap<String, Long>()
@@ -76,7 +77,7 @@ class EmailNotificationService(private val context: Context) {
                 put("displayName", displayName ?: cleanEmail.substringBefore("@"))
                 put("isNewUser", true) // Ensures server delivers the welcome/login notification
                 put("timeZone", userTimeZone)
-                put("appUrl", "https://MovizNow.com")
+                put("appUrl", com.moviznow.app.util.MovizNowDomains.displayBaseUrl)
             }
 
             val requestBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())

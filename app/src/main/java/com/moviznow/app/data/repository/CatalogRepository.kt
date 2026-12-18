@@ -103,14 +103,7 @@ class CatalogRepository(private val context: Context) {
         val qualityColorMap: Map<String, String> = emptyMap()
     )
 
-    fun isTestBuild(): Boolean {
-        return com.moviznow.app.BuildConfig.IS_TEST_BUILD ||
-            com.moviznow.app.BuildConfig.DEBUG ||
-            !com.moviznow.app.BuildConfig.APPLICATION_ID.equals("com.moviznow.app", ignoreCase = true) ||
-            com.moviznow.app.BuildConfig.VERSION_NAME.contains("test", ignoreCase = true) ||
-            com.moviznow.app.BuildConfig.VERSION_NAME.contains("debug", ignoreCase = true) ||
-            com.moviznow.app.BuildConfig.VERSION_NAME.contains("dev", ignoreCase = true)
-    }
+    fun isTestBuild(): Boolean = com.moviznow.app.util.MovizNowDomains.isTestVersion
 
     private fun compareSemver(remoteRaw: String, localRaw: String): Int {
         val cleanRemote = remoteRaw.trim().removePrefix("v").removePrefix("V")

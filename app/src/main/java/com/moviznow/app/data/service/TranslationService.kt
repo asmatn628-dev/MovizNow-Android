@@ -32,7 +32,8 @@ class TranslationService(private val context: Context) {
     companion object {
         private const val TAG = "TranslationService"
         private const val PREFS_NAME = "moviz_translations_cache"
-        private const val TRANSLATE_URL = "https://moviznow.com/api/translate"
+        private val TRANSLATE_URL: String
+            get() = com.moviznow.app.util.MovizNowDomains.apiUrl("/api/translate")
 
         // In-memory cache: cacheKey -> translated text
         private val memoryCache = ConcurrentHashMap<String, String>()

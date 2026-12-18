@@ -72,8 +72,10 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         const val CHANNEL_MEMBERSHIP = "moviznow_channel_membership"
         const val CHANNEL_ORDERS = "moviznow_channel_orders"
         private const val CHANNEL_NAME = "General Alerts & Updates"
-        private const val SUBSCRIBE_API_URL = "https://moviznow.com/api/notifications/subscribe"
-        private const val TRANSITION_GUEST_API_URL = "https://moviznow.com/api/notifications/transition-to-guest"
+        private val SUBSCRIBE_API_URL: String
+            get() = com.moviznow.app.util.MovizNowDomains.apiUrl("/api/notifications/subscribe")
+        private val TRANSITION_GUEST_API_URL: String
+            get() = com.moviznow.app.util.MovizNowDomains.apiUrl("/api/notifications/transition-to-guest")
         private const val COLLECTION_FCM_TOKENS = "fcm_tokens"
         private const val DOCUMENT_REGISTRY = "registry"
         private const val KEY_SYNCED_SIG = "fcm_registry_synced_sig_v3"
@@ -1642,21 +1644,23 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 b.build().toString()
             }
 
-            val webUrl = (when (action) {
-                "approve" -> dataMap["approveUrl"]
-                "decline" -> dataMap["declineUrl"]
-                else -> dataMap["reviewUrl"]
-            }?.takeIf { it.isNotBlank() } ?: run {
-                val b = android.net.Uri.Builder()
-                    .scheme("https")
-                    .authority("moviznow.com")
-                    .appendPath("admin")
-                    .appendPath("orders")
-                    .appendQueryParameter("action", action)
-                    .appendQueryParameter("orderId", orderId)
-                if (userId.isNotBlank()) b.appendQueryParameter("userId", userId)
-                b.build().toString()
-            }).replace("https://MovizNow.com", "https://moviznow.com", ignoreCase = true)
+            val webUrl = com.moviznow.app.util.MovizNowDomains.normalizeReviewWebUrl(
+                when (action) {
+                    "approve" -> dataMap["approveUrl"]
+                    "decline" -> dataMap["declineUrl"]
+                    else -> dataMap["reviewUrl"]
+                }?.takeIf { it.isNotBlank() } ?: run {
+                    val b = android.net.Uri.Builder()
+                        .scheme("https")
+                        .authority(com.moviznow.app.util.MovizNowDomains.host)
+                        .appendPath("admin")
+                        .appendPath("orders")
+                        .appendQueryParameter("action", action)
+                        .appendQueryParameter("orderId", orderId)
+                    if (userId.isNotBlank()) b.appendQueryParameter("userId", userId)
+                    b.build().toString()
+                }
+            )
 
             val appIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(appUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

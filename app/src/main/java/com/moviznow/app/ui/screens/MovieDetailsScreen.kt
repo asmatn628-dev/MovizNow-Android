@@ -1401,15 +1401,17 @@ fun MovieDetailsScreen(
             sn
         }
 
+        val displayHost = com.moviznow.app.util.MovizNowDomains.displayHost
+        val escapedHost = Regex.escape(com.moviznow.app.util.MovizNowDomains.host)
         val baseText = "🎬 $contentTitle\n\n" +
                 "🗣️ Language: $contentLangs\n" +
                 "🎭 Genre: $contentGenres\n" +
                 "🖨️ Print Quality: $contentQuality\n\n" +
-                "🔗 Watch here: MovizNow.com/${currentContent.id}\n" +
+                "🔗 Watch here: $displayHost/${currentContent.id}\n" +
                 "📞 WhatsApp: $snFormatted"
 
         val sanitizedText = baseText
-            .replace(Regex("https?://(?:www\\.)?moviznow\\.com/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE), "MovizNow.com/$1")
+            .replace(Regex("https?://(?:(?:www\\.)?moviznow\\.com|$escapedHost)/([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE), "$displayHost/$1")
             .trim()
 
         sharePreviewConfig = SharePreviewConfig(
