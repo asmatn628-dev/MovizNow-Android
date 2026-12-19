@@ -2167,7 +2167,9 @@ class MainActivity : AppCompatActivity() {
                                                 catalogRepo.removeReview(rev.id)
                                             }
                                         },
-                                        onBackClick = { navigateBack() }
+                                        onBackClick = { navigateBack() },
+                                        appName = appSettings.headerText.ifEmpty { "MovizNow" },
+                                        onLoginClick = { navigateTo("login") }
                                     )
                                 }
                                 "cart" -> {

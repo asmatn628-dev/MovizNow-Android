@@ -1,9 +1,27 @@
 package com.moviznow.app.ui.screens
 
-import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -14,35 +32,105 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.model.ReviewItem
 import com.moviznow.app.data.model.UserProfile
-import com.moviznow.app.ui.components.AnimatedModalDialog
-import com.moviznow.app.ui.components.ModalAnimationStyle
+import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.ReviewFilterOption
+import com.moviznow.app.data.util.ReviewSortMode
+import com.moviznow.app.data.util.ReviewSummaryStats
+import com.moviznow.app.data.util.ReviewsViewUtils
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
-import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.VipGold
+import com.moviznow.app.ui.theme.VipGoldLight
 import kotlinx.coroutines.delay
-import java.util.*
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class AvatarTone(
+    val bg: Color,
+    val fg: Color,
+    val border: Color
+)
+
+@Composable
+private fun avatarTones(isDark: Boolean): List<AvatarTone> = remember(isDark) {
+    if (isDark) {
+        listOf(
+            AvatarTone(Color(0xFF10B981).copy(alpha = 0.14f), Color(0xFF6EE7B7), Color(0xFF10B981).copy(alpha = 0.30f)),
+            AvatarTone(Color(0xFF14B8A6).copy(alpha = 0.14f), Color(0xFF5EEAD4), Color(0xFF14B8A6).copy(alpha = 0.30f)),
+            AvatarTone(Color(0xFF0EA5E9).copy(alpha = 0.14f), Color(0xFF7DD3FC), Color(0xFF0EA5E9).copy(alpha = 0.30f)),
+            AvatarTone(Color(0xFFF59E0B).copy(alpha = 0.14f), Color(0xFFFCD34D), Color(0xFFF59E0B).copy(alpha = 0.30f)),
+            AvatarTone(Color(0xFF71717A).copy(alpha = 0.18f), Color(0xFFD4D4D8), Color(0xFF71717A).copy(alpha = 0.32f))
+        )
+    } else {
+        listOf(
+            AvatarTone(Color(0xFF10B981).copy(alpha = 0.12f), Color(0xFF047857), Color(0xFF10B981).copy(alpha = 0.25f)),
+            AvatarTone(Color(0xFF14B8A6).copy(alpha = 0.12f), Color(0xFF0F766E), Color(0xFF14B8A6).copy(alpha = 0.25f)),
+            AvatarTone(Color(0xFF0EA5E9).copy(alpha = 0.12f), Color(0xFF0369A1), Color(0xFF0EA5E9).copy(alpha = 0.25f)),
+            AvatarTone(Color(0xFFF59E0B).copy(alpha = 0.12f), Color(0xFFB45309), Color(0xFFF59E0B).copy(alpha = 0.25f)),
+            AvatarTone(Color(0xFF71717A).copy(alpha = 0.12f), Color(0xFF3F3F46), Color(0xFF71717A).copy(alpha = 0.25f))
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReviewsScreen(
     reviews: List<ReviewItem>,
@@ -50,122 +138,315 @@ fun ReviewsScreen(
     onAddReview: (ReviewItem) -> Unit,
     onDeleteReview: ((ReviewItem) -> Unit)? = null,
     onBackClick: () -> Unit = {},
+    appName: String = "MovizNow",
+    onLoginClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldText = if (isDark) Emerald400 else Emerald600
+    val cardBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.28f else 0.18f)
+    val cardSurface = MaterialTheme.colorScheme.surface
     val listState = rememberLazyListState()
-    var selectedFilter by remember { mutableStateOf<String>("all") } // "all", "5", "4", "3", "mine"
-    var showWriteDialog by remember { mutableStateOf(false) }
-    var editingReview by remember { mutableStateOf<ReviewItem?>(null) }
+    val railScrollState = rememberScrollState()
 
-    val myReviewIds = remember(userProfile?.reviews) {
-        userProfile?.reviews?.keys?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+    val isSignedIn = userProfile != null && userProfile.uid.isNotBlank() && !userProfile.isGuest
+    val isAdminOrOwner = isSignedIn && (
+        userProfile?.role.equals("admin", ignoreCase = true) ||
+            userProfile?.role.equals("owner", ignoreCase = true)
+        )
+
+    // Filter, search, sort & pagination state
+    var filterOption by remember { mutableStateOf(ReviewFilterOption.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(ReviewSortMode.NEWEST) }
+    var visibleLimit by remember { mutableIntStateOf(ReviewsViewUtils.INITIAL_VISIBLE_COUNT) }
+
+    // Composer state
+    var composerRating by remember { mutableIntStateOf(5) }
+    var composerText by remember { mutableStateOf("") }
+    var composerCity by remember { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    var submitError by remember { mutableStateOf<String?>(null) }
+    var submitSuccess by remember { mutableStateOf<String?>(null) }
+
+    // Inline edit state
+    var editingReviewId by remember { mutableStateOf<String?>(null) }
+    var editingReviewText by remember { mutableStateOf("") }
+    var editingReviewRating by remember { mutableIntStateOf(5) }
+
+    // Delete confirmation dialog state
+    var reviewToDelete by remember { mutableStateOf<ReviewItem?>(null) }
+
+    // Reset visible limit when filter/search/sort changes
+    LaunchedEffect(filterOption, searchQuery, sortMode) {
+        visibleLimit = ReviewsViewUtils.INITIAL_VISIBLE_COUNT
+    }
+
+    // Auto-clear success notice after 5 seconds (matching Web)
+    LaunchedEffect(submitSuccess) {
+        if (submitSuccess != null) {
+            delay(5000L)
+            submitSuccess = null
+        }
     }
 
     val mergedReviews = remember(reviews, userProfile) {
-        val byId = linkedMapOf<String, ReviewItem>()
-        for (rev in reviews) {
-            if (rev.id.isNotBlank()) byId[rev.id] = rev
+        ReviewsViewUtils.mergeReviewsWithUserProfile(reviews, userProfile)
+    }
+
+    val summary = remember(mergedReviews) {
+        ReviewsViewUtils.computeReviewSummaryStats(mergedReviews)
+    }
+
+    val myReviewsCount = remember(mergedReviews, userProfile) {
+        ReviewsViewUtils.countUserReviews(mergedReviews, userProfile)
+    }
+
+    val reachedMaxReviews = isSignedIn && myReviewsCount >= ReviewsViewUtils.MAX_REVIEWS_PER_USER
+
+    val filteredReviews = remember(mergedReviews, filterOption, searchQuery, sortMode, userProfile) {
+        ReviewsViewUtils.filterAndSortReviews(
+            reviews = mergedReviews,
+            filter = filterOption,
+            searchQuery = searchQuery,
+            sortMode = sortMode,
+            userProfile = userProfile
+        )
+    }
+
+    val visibleReviews = remember(filteredReviews, visibleLimit) {
+        filteredReviews.take(visibleLimit)
+    }
+    val hasMoreReviews = filteredReviews.size > visibleLimit
+    val hasActiveFilter = filterOption != ReviewFilterOption.ALL || searchQuery.trim().isNotEmpty()
+    val resolvedAppName = appName.ifBlank { "MovizNow" }
+    val tones = avatarTones(isDark)
+
+    fun submitComposerReview() {
+        submitError = null
+        submitSuccess = null
+        val profile = userProfile
+        if (profile == null || profile.uid.isBlank() || profile.isGuest) {
+            onLoginClick?.invoke()
+            return
         }
-        if (userProfile != null && userProfile.uid.isNotBlank() && !userProfile.isGuest) {
-            val ownerName = userProfile.displayName.ifBlank {
-                userProfile.phone.ifBlank { userProfile.email.substringBefore('@').ifBlank { "MovizNow Member" } }
+        val cleanText = composerText.trim()
+        if (cleanText.isEmpty() || submitting) return
+
+        if (myReviewsCount >= ReviewsViewUtils.MAX_REVIEWS_PER_USER) {
+            submitError = "You have submitted the maximum allowed 3 reviews per account. Thank you for your feedback!"
+            return
+        }
+
+        submitting = true
+        val existingIds = (profile.reviews.keys + mergedReviews.map { it.id }).toSet()
+        val reviewId = ReviewsViewUtils.generateAlphanumericReviewId(existingIds)
+        val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
+        val resolvedCity = profile.city.ifBlank { composerCity.trim() }.ifBlank { null }
+        val newReview = ReviewItem(
+            id = reviewId,
+            userId = profile.uid,
+            userName = profile.displayName.ifBlank {
+                profile.phone.ifBlank {
+                    profile.email.substringBefore('@').ifBlank { "User" }
+                }
+            },
+            userEmail = profile.email,
+            rating = composerRating.coerceIn(1, 5),
+            comment = cleanText,
+            date = nowIso,
+            city = resolvedCity
+        )
+
+        onAddReview(newReview)
+        composerText = ""
+        composerRating = 5
+        composerCity = ""
+        submitting = false
+        submitSuccess = "Your review has been submitted!"
+    }
+
+    fun saveInlineEdit(review: ReviewItem) {
+        val profile = userProfile ?: return
+        val trimmed = editingReviewText.trim()
+        if (trimmed.isEmpty() || profile.uid.isBlank() || profile.isGuest) return
+
+        submitError = null
+        val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
+        val updated = review.copy(
+            userId = review.userId.ifBlank { profile.uid },
+            userName = profile.displayName.ifBlank { review.userName.ifBlank { "User" } },
+            userEmail = review.userEmail.ifBlank { profile.email },
+            city = profile.city.ifBlank { review.city },
+            rating = editingReviewRating.coerceIn(1, 5),
+            comment = trimmed,
+            date = nowIso
+        )
+        onAddReview(updated)
+        editingReviewId = null
+        editingReviewText = ""
+        editingReviewRating = 5
+        submitSuccess = "Your review has been updated!"
+    }
+
+    val summarySection: @Composable () -> Unit = {
+        ReviewsSummaryCard(
+            appName = resolvedAppName,
+            summary = summary,
+            filterOption = filterOption,
+            onToggleStarFilter = { star ->
+                val target = ReviewsViewUtils.exactStarFilter(star)
+                filterOption = if (filterOption == target) ReviewFilterOption.ALL else target
+            },
+            emeraldText = emeraldText,
+            cardSurface = cardSurface,
+            cardBorderColor = cardBorderColor,
+            isDark = isDark
+        )
+    }
+
+    val composerSection: @Composable () -> Unit = {
+        when {
+            !isSignedIn -> {
+                GuestReviewPromptCard(
+                    onLoginClick = onLoginClick,
+                    cardSurface = cardSurface,
+                    cardBorderColor = cardBorderColor
+                )
             }
-            for ((revId, entry) in userProfile.reviews) {
-                if (revId.isBlank() || entry.t.isBlank()) continue
-                val existing = byId[revId]
-                val existingTs = existing?.date ?: ""
-                if (existing == null || entry.u >= existingTs) {
-                    byId[revId] = ReviewItem(
-                        id = revId,
-                        userId = userProfile.uid,
-                        userName = ownerName,
-                        userEmail = userProfile.email,
-                        rating = entry.r.coerceIn(1, 5),
-                        comment = entry.t,
-                        date = entry.u.ifBlank { existingTs },
-                        city = userProfile.city.ifBlank { existing?.city }
+
+            reachedMaxReviews -> {
+                MaxReviewsBanner(emeraldText = emeraldText, isDark = isDark)
+            }
+
+            else -> {
+                ReviewComposerCard(
+                    myReviewsCount = myReviewsCount,
+                    rating = composerRating,
+                    onRatingChange = { composerRating = it },
+                    showCityInput = userProfile?.city.isNullOrBlank(),
+                    city = composerCity,
+                    onCityChange = { composerCity = it },
+                    text = composerText,
+                    onTextChange = { if (it.length <= ReviewsViewUtils.MAX_REVIEW_LENGTH) composerText = it },
+                    submitting = submitting,
+                    submitError = submitError,
+                    submitSuccess = submitSuccess,
+                    onDismissError = { submitError = null },
+                    onDismissSuccess = { submitSuccess = null },
+                    onSubmit = ::submitComposerReview,
+                    emeraldText = emeraldText,
+                    cardSurface = cardSurface,
+                    cardBorderColor = cardBorderColor,
+                    isDark = isDark
+                )
+            }
+        }
+    }
+
+    val topLevelFeedback: @Composable () -> Unit = {
+        if ((!isSignedIn || reachedMaxReviews) && (submitError != null || submitSuccess != null)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                submitError?.let { err ->
+                    FeedbackBanner(
+                        message = err,
+                        isError = true,
+                        onDismiss = { submitError = null },
+                        isDark = isDark
                     )
-                } else {
-                    // Preserve ownership metadata when ID matches R2/GitHub no-uid JSON
-                    byId[revId] = existing.copy(
-                        userId = existing.userId.ifBlank { userProfile.uid },
-                        userEmail = existing.userEmail.ifBlank { userProfile.email }
+                }
+                submitSuccess?.let { msg ->
+                    FeedbackBanner(
+                        message = msg,
+                        isError = false,
+                        onDismiss = { submitSuccess = null },
+                        isDark = isDark
                     )
                 }
             }
         }
-        val uid = userProfile?.uid.orEmpty()
-        byId.values.sortedWith(
-            compareByDescending<ReviewItem> { rev ->
-                uid.isNotBlank() && (myReviewIds.contains(rev.id) || rev.userId == uid)
-            }.thenByDescending { it.date }
-                .thenBy { it.id }
+    }
+
+    val toolbarSection: @Composable () -> Unit = {
+        ReviewsToolbar(
+            summary = summary,
+            myReviewsCount = myReviewsCount,
+            isSignedIn = isSignedIn,
+            filterOption = filterOption,
+            onFilterChange = { filterOption = it },
+            searchQuery = searchQuery,
+            onSearchChange = { searchQuery = it },
+            sortMode = sortMode,
+            onCycleSort = {
+                sortMode = when (sortMode) {
+                    ReviewSortMode.NEWEST -> ReviewSortMode.HIGHEST
+                    ReviewSortMode.HIGHEST -> ReviewSortMode.LOWEST
+                    ReviewSortMode.LOWEST -> ReviewSortMode.NEWEST
+                }
+            },
+            visibleCount = visibleReviews.size,
+            totalFilteredCount = filteredReviews.size,
+            hasActiveFilter = hasActiveFilter,
+            onClearFilters = {
+                filterOption = ReviewFilterOption.ALL
+                searchQuery = ""
+            },
+            emeraldText = emeraldText,
+            cardSurface = cardSurface,
+            cardBorderColor = cardBorderColor
         )
     }
 
-    // Average rating calculations
-    val totalReviews = mergedReviews.size
-    val averageRating = remember(mergedReviews) {
-        if (mergedReviews.isEmpty()) 5.0
-        else mergedReviews.map { it.rating }.average()
-    }
+    val buildCard: @Composable (ReviewItem, Modifier) -> Unit = { review, cardModifier ->
+        val isMyReview = ReviewsViewUtils.isReviewOwnedByUser(review, userProfile)
+        val canEdit = isMyReview && ReviewsViewUtils.isUserDocReviewId(review.id) && editingReviewId != review.id
+        val canDelete = onDeleteReview != null && (isAdminOrOwner || isMyReview)
+        val tone = tones[ReviewsViewUtils.getAvatarToneIndex(review.userName.ifBlank { review.id }, tones.size)]
 
-    val ratingCounts = remember(mergedReviews) {
-        val counts = mutableMapOf(5 to 0, 4 to 0, 3 to 0, 2 to 0, 1 to 0)
-        mergedReviews.forEach { r ->
-            val star = r.rating.coerceIn(1, 5)
-            counts[star] = (counts[star] ?: 0) + 1
-        }
-        counts
+        ReviewCard(
+            review = review,
+            avatarTone = tone,
+            isMyReview = isMyReview,
+            canEdit = canEdit,
+            canDelete = canDelete,
+            isEditing = editingReviewId == review.id,
+            editingText = editingReviewText,
+            editingRating = editingReviewRating,
+            onEditingTextChange = {
+                if (it.length <= ReviewsViewUtils.MAX_REVIEW_LENGTH) editingReviewText = it
+            },
+            onEditingRatingChange = { editingReviewRating = it },
+            onStartEdit = {
+                editingReviewId = review.id
+                editingReviewText = ReviewsViewUtils.getReviewBody(review)
+                editingReviewRating = review.rating.coerceIn(1, 5)
+            },
+            onCancelEdit = {
+                editingReviewId = null
+                editingReviewText = ""
+                editingReviewRating = 5
+            },
+            onSaveEdit = { saveInlineEdit(review) },
+            onDeleteClick = { reviewToDelete = review },
+            emeraldText = emeraldText,
+            cardSurface = cardSurface,
+            cardBorderColor = cardBorderColor,
+            isDark = isDark,
+            modifier = cardModifier
+        )
     }
-
-    val filteredReviews = remember(mergedReviews, selectedFilter, userProfile?.uid, myReviewIds) {
-        val list = when (selectedFilter) {
-            "all" -> mergedReviews
-            "5" -> mergedReviews.filter { it.rating == 5 }
-            "4" -> mergedReviews.filter { it.rating == 4 }
-            "3" -> mergedReviews.filter { it.rating <= 3 }
-            "mine" -> mergedReviews.filter { myReviewIds.contains(it.id) || (userProfile?.uid?.isNotBlank() == true && it.userId == userProfile.uid) }
-            else -> mergedReviews
-        }
-        list.distinctBy { it.id }
-    }
-
-    val amberGold = Color(0xFFF59E0B)
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(amberGold, Color(0xFFD97706))
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Text(
-                            text = "Reviews & Ratings",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 18.sp
-                        )
-                    }
+                    Text(
+                        text = "User Reviews",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 navigationIcon = {
                     IconButton(
@@ -179,27 +460,8 @@ fun ReviewsScreen(
                         )
                     }
                 },
-                actions = {
-                    FilledTonalButton(
-                        onClick = {
-                            editingReview = null
-                            showWriteDialog = true
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Emerald500.copy(alpha = 0.2f),
-                            contentColor = Emerald500
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.tvFocusTarget(label = "Rate Us", shape = RoundedCornerShape(12.dp))
-                    ) {
-                        Icon(Icons.Default.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Rate Us", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                    containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
                 ),
                 windowInsets = WindowInsets(0, 0, 0, 0)
             )
@@ -208,480 +470,1495 @@ fun ReviewsScreen(
         containerColor = MaterialTheme.colorScheme.background,
         modifier = modifier
     ) { padding ->
-        LazyColumn(
-            state = listState,
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Hero Score & Breakdown Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = Brush.horizontalGradient(
-                            listOf(amberGold.copy(alpha = 0.5f), Emerald500.copy(alpha = 0.3f))
-                        )
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+            val isTwoColumnLayout = maxWidth >= 840.dp
+            val useTwoColCards = if (isTwoColumnLayout) {
+                (maxWidth - 360.dp - 64.dp) >= 540.dp
+            } else {
+                maxWidth >= 640.dp
+            }
+
+            if (isTwoColumnLayout) {
+                // Wide / Tablet / TV Two-Column Workspace: Sticky Left Rail | Reviews Feed
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
+                        modifier = Modifier
+                            .width(356.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(railScrollState)
+                            .padding(top = 12.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        summarySection()
+                        composerSection()
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        if ((!isSignedIn || reachedMaxReviews) && (submitError != null || submitSuccess != null)) {
+                            item(key = "top_feedback") { topLevelFeedback() }
+                        }
+
+                        item(key = "toolbar") { toolbarSection() }
+
+                        if (filteredReviews.isEmpty()) {
+                            item(key = "empty_state") {
+                                EmptyReviewsCard(
+                                    hasActiveFilter = hasActiveFilter,
+                                    onClearFilters = {
+                                        filterOption = ReviewFilterOption.ALL
+                                        searchQuery = ""
+                                    },
+                                    cardSurface = cardSurface,
+                                    cardBorderColor = cardBorderColor
+                                )
+                            }
+                        } else if (useTwoColCards) {
+                            val pairs = visibleReviews.chunked(2)
+                            items(
+                                items = pairs,
+                                key = { pair -> pair.joinToString("-") { it.id } }
+                            ) { pair ->
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", averageRating),
-                                        fontSize = 42.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Column {
-                                        Row {
-                                            repeat(5) { i ->
-                                                Icon(
-                                                    imageVector = Icons.Default.Star,
-                                                    contentDescription = null,
-                                                    tint = if (i < averageRating.toInt()) amberGold else MaterialTheme.colorScheme.outlineVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "out of 5 stars",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    buildCard(pair[0], Modifier.weight(1f))
+                                    if (pair.size > 1) {
+                                        buildCard(pair[1], Modifier.weight(1f))
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
-                                Text(
-                                    text = "Based on $totalReviews verified user ratings",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            }
+                        } else {
+                            items(visibleReviews, key = { it.id }) { review ->
+                                buildCard(review, Modifier.fillMaxWidth())
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        if (hasMoreReviews) {
+                            item(key = "show_more") {
+                                ShowAllReviewsButton(
+                                    totalCount = filteredReviews.size,
+                                    onClick = { visibleLimit = filteredReviews.size },
+                                    cardSurface = cardSurface,
+                                    cardBorderColor = cardBorderColor
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Compact / Mobile Single-Column Feed matching Web mobile layout
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .remoteStepScroll(listState = listState, stepDp = 180.dp, isReadingPage = false),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item(key = "summary") { summarySection() }
+                    item(key = "composer") { composerSection() }
 
-                        // Rating Bars Breakdown
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (stars in 5 downTo 1) {
-                                val count = ratingCounts[stars] ?: 0
-                                val progress = if (totalReviews > 0) count.toFloat() / totalReviews else 0f
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "$stars ★",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.width(28.dp)
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = { progress },
-                                        color = if (stars >= 4) amberGold else Emerald500,
-                                        trackColor = MaterialTheme.colorScheme.surface,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(8.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                    )
-                                    Text(
-                                        text = count.toString(),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(32.dp),
-                                        textAlign = TextAlign.End
-                                    )
+                    if ((!isSignedIn || reachedMaxReviews) && (submitError != null || submitSuccess != null)) {
+                        item(key = "top_feedback") { topLevelFeedback() }
+                    }
+
+                    item(key = "toolbar") { toolbarSection() }
+
+                    if (filteredReviews.isEmpty()) {
+                        item(key = "empty_state") {
+                            EmptyReviewsCard(
+                                hasActiveFilter = hasActiveFilter,
+                                onClearFilters = {
+                                    filterOption = ReviewFilterOption.ALL
+                                    searchQuery = ""
+                                },
+                                cardSurface = cardSurface,
+                                cardBorderColor = cardBorderColor
+                            )
+                        }
+                    } else if (useTwoColCards) {
+                        val pairs = visibleReviews.chunked(2)
+                        items(
+                            items = pairs,
+                            key = { pair -> pair.joinToString("-") { it.id } }
+                        ) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                buildCard(pair[0], Modifier.weight(1f))
+                                if (pair.size > 1) {
+                                    buildCard(pair[1], Modifier.weight(1f))
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
+                    } else {
+                        items(visibleReviews, key = { it.id }) { review ->
+                            buildCard(review, Modifier.fillMaxWidth())
+                        }
+                    }
+
+                    if (hasMoreReviews) {
+                        item(key = "show_more") {
+                            ShowAllReviewsButton(
+                                totalCount = filteredReviews.size,
+                                onClick = { visibleLimit = filteredReviews.size },
+                                cardSurface = cardSurface,
+                                cardBorderColor = cardBorderColor
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
 
-            // Filter Chips Row
-            item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+    // Delete Confirmation Dialog (matching Web ConfirmModal)
+    val pendingDelete = reviewToDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { reviewToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = "Delete Review",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete this review? This action cannot be undone.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        reviewToDelete = null
+                        onDeleteReview?.invoke(pendingDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.tvFocusTarget(
+                        label = "Delete",
+                        shape = RoundedCornerShape(10.dp)
+                    )
                 ) {
-                    item {
-                        FilterChip(
-                            selected = selectedFilter == "all",
-                            onClick = { selectedFilter = "all" },
-                            label = { Text("All Reviews ($totalReviews)") },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "All Reviews ($totalReviews)",
-                                category = "FILTER",
-                                actionHint = "OK • Filter",
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedFilter == "5",
-                            onClick = { selectedFilter = "5" },
-                            label = { Text("5 Stars (${ratingCounts[5] ?: 0})") },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "5 Stars",
-                                category = "FILTER",
-                                actionHint = "OK • Filter",
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedFilter == "4",
-                            onClick = { selectedFilter = "4" },
-                            label = { Text("4 Stars (${ratingCounts[4] ?: 0})") },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "4 Stars",
-                                category = "FILTER",
-                                actionHint = "OK • Filter",
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = selectedFilter == "3",
-                            onClick = { selectedFilter = "3" },
-                            label = { Text("3★ & Below") },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "3 Stars & Below",
-                                category = "FILTER",
-                                actionHint = "OK • Filter",
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                        )
-                    }
-                    if (userProfile?.uid?.isNotBlank() == true) {
-                        item {
-                            FilterChip(
-                                selected = selectedFilter == "mine",
-                                onClick = { selectedFilter = "mine" },
-                                label = { Text("My Reviews") },
-                                modifier = Modifier.tvFocusTarget(
-                                    label = "My Reviews",
-                                    category = "FILTER",
-                                    actionHint = "OK • Filter",
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                            )
-                        }
-                    }
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { reviewToDelete = null },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.tvFocusTarget(
+                        label = "Cancel",
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                ) {
+                    Text("Cancel", fontWeight = FontWeight.SemiBold)
                 }
             }
+        )
+    }
+}
 
-            // Reviews List
-            if (filteredReviews.isEmpty()) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.RateReview, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
-                            Text(
-                                text = "No reviews found for this filter",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+@Composable
+private fun ReviewsSummaryCard(
+    appName: String,
+    summary: ReviewSummaryStats,
+    filterOption: ReviewFilterOption,
+    onToggleStarFilter: (Int) -> Unit,
+    emeraldText: Color,
+    cardSurface: Color,
+    cardBorderColor: Color,
+    isDark: Boolean
+) {
+    val activeExactStar = ReviewsViewUtils.filterOptionToExactStar(filterOption)
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardSurface,
+        border = BorderStroke(1.dp, cardBorderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Reviews & Ratings",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = emeraldText
+                )
+                Text(
+                    text = "User Reviews",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    letterSpacing = (-0.5).sp
+                )
+                Text(
+                    text = "See what others are saying about $appName",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            }
+
+            HorizontalDivider(color = cardBorderColor)
+
+            // Big average score + stars
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = summary.averageFormatted,
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    lineHeight = 46.sp
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val filledStars = summary.average.roundToInt()
+                        for (star in 1..5) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = if (star <= filledStars) VipGold else MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
-                }
-            } else {
-                items(filteredReviews, key = { it.id }) { review ->
-                    val canManage = userProfile?.uid?.isNotBlank() == true &&
-                        !userProfile.isGuest &&
-                        (myReviewIds.contains(review.id) ||
-                            review.userId == userProfile.uid ||
-                            userProfile.role.equals("owner", ignoreCase = true) ||
-                            userProfile.role.equals("admin", ignoreCase = true))
-                    ReviewCard(
-                        review = review,
-                        canManage = canManage,
-                        onEditClick = {
-                            editingReview = review
-                            showWriteDialog = true
-                        },
-                        onDeleteClick = if (onDeleteReview != null) {
-                            { onDeleteReview(review) }
-                        } else null
+                    Text(
+                        text = "Based on ${summary.total} ${if (summary.total == 1) "review" else "reviews"}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
             }
-        }
-    }
 
-    // Write / Edit Review Dialog
-    var userRating by remember { mutableStateOf(5) }
-    var reviewText by remember { mutableStateOf("") }
-    var cityInput by remember { mutableStateOf(userProfile?.city.orEmpty()) }
-    var isSubmitting by remember { mutableStateOf(false) }
-
-    LaunchedEffect(showWriteDialog, editingReview) {
-        if (showWriteDialog) {
-            if (editingReview != null) {
-                userRating = editingReview!!.rating.coerceIn(1, 5)
-                reviewText = editingReview!!.comment.ifBlank { editingReview!!.text }
-                cityInput = editingReview!!.city ?: userProfile?.city.orEmpty()
-            } else {
-                userRating = 5
-                reviewText = ""
-                cityInput = userProfile?.city.orEmpty()
-            }
-        }
-    }
-
-    AnimatedModalDialog(
-        visible = showWriteDialog,
-        onDismissRequest = { if (!isSubmitting) showWriteDialog = false },
-        style = ModalAnimationStyle.CONTAINER,
-        dismissOnBackdropClick = !isSubmitting,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = !isSubmitting
-        )
-    ) {
-        val configuration = LocalConfiguration.current
-        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
-            configuration.screenWidthDp > configuration.screenHeightDp
-        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
-        val btnHeight = if (isLandscape) (screenHeightDp * 0.105f).coerceIn(36f, 42f).dp else 44.dp
-        val dialogScrollState = rememberScrollState()
-        val firstStarRequester = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            delay(80)
-            try { firstStarRequester.requestFocus() } catch (_: Exception) {}
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .safeDrawingPadding()
-                .padding(if (isLandscape) 10.dp else 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = if (isLandscape) 560.dp else 460.dp)
-                    .heightIn(max = (screenHeightDp * 0.90f).dp)
-                    .clickable(enabled = false) {}
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(dialogScrollState)
-                        .remoteStepScroll(dialogScrollState, focusRequester = firstStarRequester)
-                        .padding(if (isLandscape) 16.dp else 22.dp)
-                ) {
+            // Interactive Rating Distribution Bars
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (num in 5 downTo 1) {
+                    val count = summary.ratingCounts[num] ?: 0
+                    val fraction = if (summary.total > 0) count.toFloat() / summary.total.toFloat() else 0f
+                    val isActiveBar = activeExactStar == num
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isActiveBar) VipGold.copy(alpha = if (isDark) 0.18f else 0.14f)
+                                else Color.Transparent
+                            )
+                            .clickable { onToggleStarFilter(num) }
+                            .tvFocusTarget(
+                                label = "Filter $num star reviews ($count)",
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
                     ) {
-                        Icon(Icons.Default.RateReview, contentDescription = null, tint = Emerald500)
                         Text(
-                            text = "Rate Your Experience",
-                            style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = num.toString(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isActiveBar) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.width(12.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = VipGold,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    if (isDark) Color.White.copy(alpha = 0.08f)
+                                    else Color.Black.copy(alpha = 0.07f)
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (num >= 4) VipGoldLight else Emerald500)
+                            )
+                        }
+                        Text(
+                            text = count.toString(),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(28.dp)
                         )
                     }
+                }
+            }
 
+            // Inline community stats strip
+            if (summary.total > 0) {
+                HorizontalDivider(color = cardBorderColor)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CommunityStatCell(
+                        value = "${summary.positiveSharePct}%",
+                        label = "4–5 Stars",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(30.dp)
+                            .background(cardBorderColor)
+                    )
+                    CommunityStatCell(
+                        value = summary.uniqueReviewersCount.toString(),
+                        label = "Members",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(30.dp)
+                            .background(cardBorderColor)
+                    )
+                    CommunityStatCell(
+                        value = summary.uniqueCitiesCount.toString(),
+                        label = "Cities",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommunityStatCell(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = value,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = TextStyle(fontFeatureSettings = "tnum")
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun GuestReviewPromptCard(
+    onLoginClick: (() -> Unit)?,
+    cardSurface: Color,
+    cardBorderColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardSurface,
+        border = BorderStroke(1.dp, cardBorderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Write a Review",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Log in to your account to share your feedback and review!",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 19.sp
+            )
+            if (onLoginClick != null) {
+                Button(
+                    onClick = onLoginClick,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Emerald600,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .tvFocusTarget(
+                            label = "Log In to Review",
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ChatBubbleOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Log In to Review", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaxReviewsBanner(
+    emeraldText: Color,
+    isDark: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Emerald500.copy(alpha = if (isDark) 0.12f else 0.10f),
+        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.30f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = emeraldText,
+                modifier = Modifier
+                    .size(18.dp)
+                    .padding(top = 1.dp)
+            )
+            Text(
+                text = "You have submitted the maximum allowed 3 reviews per account. Thank you for your feedback!",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = emeraldText,
+                lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeedbackBanner(
+    message: String,
+    isError: Boolean,
+    onDismiss: () -> Unit,
+    isDark: Boolean
+) {
+    val accent = if (isError) Color(0xFFEF4444) else Emerald500
+    val textColor = if (isError) {
+        if (isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+    } else {
+        if (isDark) Color(0xFF6EE7B7) else Color(0xFF047857)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = textColor,
+                lineHeight = 16.sp,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(24.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss",
+                    tint = textColor.copy(alpha = 0.8f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReviewComposerCard(
+    myReviewsCount: Int,
+    rating: Int,
+    onRatingChange: (Int) -> Unit,
+    showCityInput: Boolean,
+    city: String,
+    onCityChange: (String) -> Unit,
+    text: String,
+    onTextChange: (String) -> Unit,
+    submitting: Boolean,
+    submitError: String?,
+    submitSuccess: String?,
+    onDismissError: () -> Unit,
+    onDismissSuccess: () -> Unit,
+    onSubmit: () -> Unit,
+    emeraldText: Color,
+    cardSurface: Color,
+    cardBorderColor: Color,
+    isDark: Boolean
+) {
+    val isRtlText = ReviewsViewUtils.containsArabicOrUrduScript(text)
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardSurface,
+        border = BorderStroke(1.dp, cardBorderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Write a Review",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "$myReviewsCount/${ReviewsViewUtils.MAX_REVIEWS_PER_USER} used",
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            submitError?.let {
+                FeedbackBanner(message = it, isError = true, onDismiss = onDismissError, isDark = isDark)
+            }
+            submitSuccess?.let {
+                FeedbackBanner(message = it, isError = false, onDismiss = onDismissSuccess, isDark = isDark)
+            }
+
+            // Star Rating Picker
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "How would you rate MovizNow?",
-                        fontSize = if (isLandscape) 12.sp else 13.sp,
+                        text = "Overall Rating",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = "$rating/5 · ${ReviewsViewUtils.RATING_LABELS[rating] ?: ""}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDark) VipGoldLight else Color(0xFFB45309),
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
 
-                    // Star picker
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        for (i in 1..5) {
-                            IconButton(
-                                onClick = { userRating = i },
-                                modifier = Modifier
-                                    .let { if (i == 1) it.focusRequester(firstStarRequester) else it }
-                                    .tvFocusTarget(
-                                        label = "Rate $i Star${if (i > 1) "s" else ""}",
-                                        category = "RATING",
-                                        actionHint = "OK • Select $i ★",
-                                        shape = CircleShape,
-                                        scaleOnFocus = 1.15f
-                                    )
-                            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (star in 1..5) {
+                        val selected = star <= rating
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) VipGold.copy(alpha = if (isDark) 0.12f else 0.10f) else Color.Transparent,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) VipGold.copy(alpha = 0.45f) else cardBorderColor
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clickable(enabled = !submitting) { onRatingChange(star) }
+                                .tvFocusTarget(
+                                    label = "Rate $star out of 5 stars",
+                                    shape = RoundedCornerShape(12.dp),
+                                    scaleOnFocus = 1.06f
+                                )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Star,
-                                    contentDescription = "$i stars",
-                                    tint = if (i <= userRating) amberGold else MaterialTheme.colorScheme.outlineVariant,
-                                    modifier = Modifier.size(if (isLandscape) 28.dp else 32.dp)
+                                    contentDescription = "Rate $star stars",
+                                    tint = if (selected) VipGold else MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
+                }
+            }
 
+            // Optional City Input (only when profile has no city)
+            if (showCityInput) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Your City (Optional)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
-                        value = cityInput,
-                        onValueChange = { cityInput = it },
-                        label = { Text("Your City (e.g. Lahore, Karachi)") },
+                        value = city,
+                        onValueChange = onCityChange,
+                        placeholder = {
+                            Text("Lahore, Karachi, Islamabad...", fontSize = 13.sp)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Place,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
                         singleLine = true,
+                        enabled = !submitting,
                         shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Emerald500,
+                            unfocusedBorderColor = cardBorderColor,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvFocusTarget(
                                 label = "Your City",
-                                category = "INPUT",
-                                actionHint = "OK • Edit",
                                 shape = RoundedCornerShape(12.dp),
                                 scaleOnFocus = 1.01f
                             )
                     )
+                }
+            }
 
+            // Quick Starter Prompts
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (prompt in ReviewsViewUtils.QUICK_REVIEW_PROMPTS) {
+                    val alreadyAdded = text.lowercase().contains(prompt.lowercase())
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (alreadyAdded) {
+                            Emerald500.copy(alpha = 0.12f)
+                        } else {
+                            MaterialTheme.colorScheme.background
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (alreadyAdded) Emerald500.copy(alpha = 0.35f) else cardBorderColor
+                        ),
+                        modifier = Modifier
+                            .clickable(enabled = !submitting && !alreadyAdded) {
+                                onTextChange(
+                                    ReviewsViewUtils.appendQuickReviewPrompt(
+                                        text,
+                                        prompt,
+                                        ReviewsViewUtils.MAX_REVIEW_LENGTH
+                                    )
+                                )
+                            }
+                            .tvFocusTarget(
+                                label = prompt,
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                    ) {
+                        Text(
+                            text = if (alreadyAdded) "✓ $prompt" else "+ $prompt",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (alreadyAdded) emeraldText else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Review Text Input
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Review Text",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${text.length}/${ReviewsViewUtils.MAX_REVIEW_LENGTH}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    )
+                }
+
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (isRtlText) LayoutDirection.Rtl else LayoutDirection.Ltr
+                ) {
                     OutlinedTextField(
-                        value = reviewText,
-                        onValueChange = { if (it.length <= 400) reviewText = it },
-                        label = { Text("Your Review / Feedback") },
-                        placeholder = { Text("Tell us what you liked about our movies and service...") },
-                        minLines = if (isLandscape) 2 else 3,
-                        maxLines = if (isLandscape) 4 else 5,
+                        value = text,
+                        onValueChange = onTextChange,
+                        placeholder = {
+                            Text("Share your experience...", fontSize = 14.sp)
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        enabled = !submitting,
                         shape = RoundedCornerShape(12.dp),
+                        textStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Emerald500,
+                            unfocusedBorderColor = cardBorderColor,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvFocusTarget(
-                                label = "Your Review",
-                                category = "INPUT",
-                                actionHint = "OK • Edit",
+                                label = "Review Text",
                                 shape = RoundedCornerShape(12.dp),
                                 scaleOnFocus = 1.01f
                             )
                     )
-                    Text(
-                        text = "${reviewText.length}/400 characters",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.End)
+                }
+            }
+
+            Button(
+                onClick = onSubmit,
+                enabled = !submitting && text.trim().isNotEmpty(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Emerald600,
+                    contentColor = Color.White,
+                    disabledContainerColor = Emerald600.copy(alpha = 0.45f),
+                    disabledContentColor = Color.White.copy(alpha = 0.85f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .tvFocusTarget(
+                        label = "Submit Review",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.02f
                     )
+            ) {
+                if (submitting) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Submitting...", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Submit Review", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewsToolbar(
+    summary: ReviewSummaryStats,
+    myReviewsCount: Int,
+    isSignedIn: Boolean,
+    filterOption: ReviewFilterOption,
+    onFilterChange: (ReviewFilterOption) -> Unit,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    sortMode: ReviewSortMode,
+    onCycleSort: () -> Unit,
+    visibleCount: Int,
+    totalFilteredCount: Int,
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
+    emeraldText: Color,
+    cardSurface: Color,
+    cardBorderColor: Color
+) {
+    val activeLowExactStar = when (filterOption) {
+        ReviewFilterOption.THREE -> 3
+        ReviewFilterOption.TWO -> 2
+        ReviewFilterOption.ONE -> 1
+        else -> null
+    }
+
+    val sortLabel = when (sortMode) {
+        ReviewSortMode.NEWEST -> "Newest"
+        ReviewSortMode.HIGHEST -> "Top Rated"
+        ReviewSortMode.LOWEST -> "Lowest"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Filter Chips Row
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item {
+                ReviewFilterChipItem(
+                    label = "All (${summary.total})",
+                    selected = filterOption == ReviewFilterOption.ALL,
+                    onClick = { onFilterChange(ReviewFilterOption.ALL) },
+                    cardSurface = cardSurface,
+                    cardBorderColor = cardBorderColor
+                )
+            }
+            item {
+                ReviewFilterChipItem(
+                    label = "5 ★ (${summary.ratingCounts[5] ?: 0})",
+                    selected = filterOption == ReviewFilterOption.FIVE,
+                    onClick = { onFilterChange(ReviewFilterOption.FIVE) },
+                    cardSurface = cardSurface,
+                    cardBorderColor = cardBorderColor
+                )
+            }
+            item {
+                ReviewFilterChipItem(
+                    label = "4 ★ (${summary.ratingCounts[4] ?: 0})",
+                    selected = filterOption == ReviewFilterOption.FOUR,
+                    onClick = { onFilterChange(ReviewFilterOption.FOUR) },
+                    cardSurface = cardSurface,
+                    cardBorderColor = cardBorderColor
+                )
+            }
+            item {
+                ReviewFilterChipItem(
+                    label = "≤ 3 ★ (${summary.lowRatingCount})",
+                    selected = filterOption == ReviewFilterOption.THREE_OR_LESS,
+                    onClick = { onFilterChange(ReviewFilterOption.THREE_OR_LESS) },
+                    cardSurface = cardSurface,
+                    cardBorderColor = cardBorderColor
+                )
+            }
+            if (isSignedIn) {
+                item {
+                    ReviewFilterChipItem(
+                        label = "My Reviews ($myReviewsCount)",
+                        selected = filterOption == ReviewFilterOption.MINE,
+                        onClick = { onFilterChange(ReviewFilterOption.MINE) },
+                        cardSurface = cardSurface,
+                        cardBorderColor = cardBorderColor
+                    )
+                }
+            }
+            if (activeLowExactStar != null) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Emerald600,
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .clickable { onFilterChange(ReviewFilterOption.ALL) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "$activeLowExactStar ★",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear star filter",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Search + Sort Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = {
+                    Text("Search reviews...", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 13.sp),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Emerald500,
+                    unfocusedBorderColor = cardBorderColor,
+                    focusedContainerColor = cardSurface,
+                    unfocusedContainerColor = cardSurface
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .tvFocusTarget(
+                        label = "Search reviews",
+                        shape = RoundedCornerShape(12.dp),
+                        scaleOnFocus = 1.01f
+                    )
+            )
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = cardSurface,
+                border = BorderStroke(1.dp, cardBorderColor),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onCycleSort)
+                    .tvFocusTarget(
+                        label = "Sort reviews: $sortLabel",
+                        shape = RoundedCornerShape(12.dp)
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapVert,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = sortLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Quiet count / clear row
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Showing $visibleCount of $totalFilteredCount ${if (totalFilteredCount == 1) "review" else "reviews"}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+                if (hasActiveFilter) {
+                    Text(
+                        text = "Clear filters",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = emeraldText,
+                        modifier = Modifier
+                            .clickable(onClick = onClearFilters)
+                            .padding(vertical = 2.dp, horizontal = 4.dp)
+                    )
+                }
+            }
+            HorizontalDivider(color = cardBorderColor)
+        }
+    }
+}
+
+@Composable
+private fun ReviewFilterChipItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    cardSurface: Color,
+    cardBorderColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Emerald600 else cardSurface,
+        border = BorderStroke(1.dp, if (selected) Emerald600 else cardBorderColor),
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .clickable(onClick = onClick)
+            .tvFocusTarget(
+                label = label,
+                category = "FILTER",
+                shape = RoundedCornerShape(12.dp)
+            )
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReviewCard(
+    review: ReviewItem,
+    avatarTone: AvatarTone,
+    isMyReview: Boolean,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    isEditing: Boolean,
+    editingText: String,
+    editingRating: Int,
+    onEditingTextChange: (String) -> Unit,
+    onEditingRatingChange: (Int) -> Unit,
+    onStartEdit: () -> Unit,
+    onCancelEdit: () -> Unit,
+    onSaveEdit: () -> Unit,
+    onDeleteClick: () -> Unit,
+    emeraldText: Color,
+    cardSurface: Color,
+    cardBorderColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bodyText = ReviewsViewUtils.getReviewBody(review)
+    val initials = ReviewsViewUtils.getReviewerInitials(review.userName)
+    val showCity = ReviewsViewUtils.shouldShowCitySeparately(review.city, review.userName)
+    val relativeDate = ReviewsViewUtils.formatRelativeReviewDate(review.date)
+    val isRtlName = ReviewsViewUtils.containsArabicOrUrduScript(review.userName)
+    val isRtlBody = ReviewsViewUtils.containsArabicOrUrduScript(if (isEditing) editingText else bodyText)
+
+    val containerColor = if (isMyReview) {
+        Emerald500.copy(alpha = if (isDark) 0.10f else 0.06f)
+    } else {
+        cardSurface
+    }
+    val borderColor = if (isMyReview) {
+        Emerald500.copy(alpha = 0.42f)
+    } else {
+        cardBorderColor
+    }
+
+    val metaParts = buildList {
+        if (showCity && !review.city.isNullOrBlank()) add(review.city.trim())
+        if (relativeDate.isNotBlank()) add(relativeDate)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Card Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(avatarTone.bg)
+                            .border(1.dp, avatarTone.border, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = initials,
+                            color = avatarTone.fg,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isRtlName) 14.sp else 12.sp
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                                CompositionLocalProvider(
+                                    LocalLayoutDirection provides if (isRtlName) LayoutDirection.Rtl else LayoutDirection.Ltr
+                                ) {
+                                    Text(
+                                        text = review.userName,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = "Verified Member",
+                                tint = emeraldText,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (metaParts.isNotEmpty()) {
+                                Text(
+                                    text = metaParts.joinToString(" · "),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isMyReview) {
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = "·",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "My Review",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = emeraldText,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "· #${review.id}",
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // Compact Stars
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    val clampedRating = review.rating.coerceIn(1, 5)
+                    for (star in 1..5) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = if (star <= clampedRating) VipGold else MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+
+            // Body OR Inline Editor
+            if (isEditing) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        for (star in 1..5) {
+                            IconButton(
+                                onClick = { onEditingRatingChange(star) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .tvFocusTarget(label = "Set $star stars", shape = RoundedCornerShape(8.dp))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "Set $star stars",
+                                    tint = if (star <= editingRating) VipGold else MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$editingRating/5",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDark) VipGoldLight else Color(0xFFB45309),
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (isRtlBody) LayoutDirection.Rtl else LayoutDirection.Ltr
+                    ) {
+                        OutlinedTextField(
+                            value = editingText,
+                            onValueChange = onEditingTextChange,
+                            minLines = 3,
+                            maxLines = 5,
+                            shape = RoundedCornerShape(12.dp),
+                            textStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Emerald500,
+                                unfocusedBorderColor = cardBorderColor,
+                                focusedContainerColor = MaterialTheme.colorScheme.background,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.background
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(
-                            onClick = { showWriteDialog = false },
-                            enabled = !isSubmitting,
-                            modifier = Modifier
-                                .heightIn(min = btnHeight)
-                                .tvFocusTarget(
-                                    label = "Cancel",
-                                    category = "BUTTON",
-                                    actionHint = "OK • Cancel",
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                        ) {
-                            Text("Cancel")
+                        Text(
+                            text = "${editingText.length}/${ReviewsViewUtils.MAX_REVIEW_LENGTH}",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onCancelEdit,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = onSaveEdit,
+                                enabled = editingText.trim().isNotEmpty(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Emerald600,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Save", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                if (reviewText.isBlank()) {
-                                    Toast.makeText(context, "Please write a few words about your experience", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                if (userProfile == null || userProfile.uid.isBlank() || userProfile.isGuest) {
-                                    Toast.makeText(context, "Please sign in to submit a review", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                isSubmitting = true
-                                val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
-                                val existingReviewIds = myReviewIds + reviews.map { it.id }
-                                val targetId = editingReview?.id?.takeIf { it.matches(Regex("^\\d{6}$")) }
-                                    ?: run {
-                                        var candidate = (100000..999999).random().toString()
-                                        var attempts = 0
-                                        while (existingReviewIds.contains(candidate) && attempts < 100) {
-                                            candidate = (100000..999999).random().toString()
-                                            attempts++
-                                        }
-                                        candidate
-                                    }
-                                val targetUid = editingReview?.userId?.ifBlank { userProfile.uid } ?: userProfile.uid
-                                val newReview = ReviewItem(
-                                    id = targetId,
-                                    userId = targetUid,
-                                    userName = editingReview?.userName?.ifBlank { null }
-                                        ?: userProfile.displayName.ifBlank { "MovizNow Member" },
-                                    userEmail = editingReview?.userEmail?.ifBlank { null } ?: userProfile.email,
-                                    rating = userRating,
-                                    comment = reviewText.trim(),
-                                    date = nowIso,
-                                    city = cityInput.ifBlank { null }
-                                )
-                                val isEditMode = editingReview != null
-                                onAddReview(newReview)
-                                isSubmitting = false
-                                editingReview = null
-                                reviewText = ""
-                                showWriteDialog = false
-                                Toast.makeText(
-                                    context,
-                                    if (isEditMode) "Review updated!" else "Thank you! Your review has been added.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                    }
+                }
+            } else {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (isRtlBody) LayoutDirection.Rtl else LayoutDirection.Ltr
+                ) {
+                    Text(
+                        text = bodyText,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Own / Admin Action Footer
+            if ((canEdit || canDelete) && !isEditing) {
+                HorizontalDivider(color = cardBorderColor.copy(alpha = 0.7f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (canEdit) {
+                        TextButton(
+                            onClick = onStartEdit,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .heightIn(min = btnHeight)
-                                .tvFocusTarget(
-                                    label = "Submit Review",
-                                    category = "BUTTON",
-                                    actionHint = "OK • Submit",
-                                    shape = RoundedCornerShape(12.dp),
-                                    scaleOnFocus = 1.03f
-                                )
+                                .heightIn(min = 34.dp)
+                                .tvFocusTarget(label = "Edit review", shape = RoundedCornerShape(8.dp))
                         ) {
-                            Text("Submit Review", fontWeight = FontWeight.Bold)
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Edit",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (canDelete) {
+                        TextButton(
+                            onClick = onDeleteClick,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .tvFocusTarget(label = "Delete review", shape = RoundedCornerShape(8.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Delete",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFEF4444)
+                            )
                         }
                     }
                 }
@@ -691,148 +1968,104 @@ fun ReviewsScreen(
 }
 
 @Composable
-private fun ReviewCard(
-    review: ReviewItem,
-    canManage: Boolean = false,
-    onEditClick: (() -> Unit)? = null,
-    onDeleteClick: (() -> Unit)? = null
+private fun ShowAllReviewsButton(
+    totalCount: Int,
+    onClick: () -> Unit,
+    cardSurface: Color,
+    cardBorderColor: Color
 ) {
-    val amberGold = Color(0xFFF59E0B)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = cardSurface,
+            border = BorderStroke(1.dp, cardBorderColor),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .clickable(onClick = onClick)
+                .tvFocusTarget(
+                    label = "Show all $totalCount reviews",
+                    shape = RoundedCornerShape(12.dp)
+                )
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Show all $totalCount reviews",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+@Composable
+private fun EmptyReviewsCard(
+    hasActiveFilter: Boolean,
+    onClearFilters: () -> Unit,
+    cardSurface: Color,
+    cardBorderColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardSurface,
+        border = BorderStroke(1.dp, cardBorderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF10B981), Color(0xFF0D9488))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = review.userName.firstOrNull()?.uppercase() ?: "U",
-                            color = Color.White,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 15.sp
-                        )
-                    }
-
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = review.userName,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Verified Member",
-                                tint = Emerald500,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                        if (!review.city.isNullOrBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(Icons.Default.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = review.city,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Star rating pills
-                Row {
-                    repeat(5) { i ->
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = if (i < review.rating) amberGold else MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = review.comment.ifBlank { review.text },
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 18.sp
+            Icon(
+                imageVector = Icons.Default.ChatBubbleOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(34.dp)
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (review.date.isNotBlank()) {
-                    Text(
-                        text = ChunkMetaUtils.formatLocalDate(review.date, review.date.take(10)),
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-                if (canManage) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (onEditClick != null) {
-                            IconButton(
-                                onClick = onEditClick,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Edit Review",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        if (onDeleteClick != null) {
-                            IconButton(
-                                onClick = onDeleteClick,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Delete Review",
-                                    tint = Color(0xFFEF4444),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
+            Text(
+                text = if (hasActiveFilter) "No matching reviews" else "No reviews yet. Be the first to review!",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            if (hasActiveFilter) {
+                Text(
+                    text = "Try another star rating or clear your search.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onClearFilters,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Emerald600,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .heightIn(min = 40.dp)
+                ) {
+                    Text("Show all reviews", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
