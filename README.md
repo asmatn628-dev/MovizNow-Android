@@ -38,24 +38,26 @@ When you publish or edit movies, series, or reviews on GitHub, the entire app sy
 
 ### How to push new content to all users:
 
-1. **Commit your updated catalog, reviews, and version files in `data/`**:
-   - `data/content_version.json`
-   - `data/moviznow_catalog_export.json`
-   - `data/moviznow_reviews_export.json`
+1. **Commit your updated catalog, reviews, and version manifest in `data/`**:
+   - `data/version.json`
+   - `data/movie_chunk_*.json` / `data/series_chunk_*.json`
+   - `data/metadata.json`, `data/collections.json`, `data/UserReviews.json`, `data/appsettings.json`
 
-2. **Update timestamps in `data/content_version.json`**:
+2. **Update timestamps in `data/version.json`**:
    ```json
    {
-     "exportedAt": "2026-11-09T05:41:03.329Z",
-     "exportedAtPkt": "Nov 09, 2026, 10:41 AM (PKT)",
-     "version": "2026-11-09T05:41:03.329Z",
-     "catalogUrl": "https://raw.githubusercontent.com/moviznow/MovizNow/main/data/moviznow_catalog_export.json",
-     "reviewsUrl": "https://raw.githubusercontent.com/moviznow/MovizNow/main/data/moviznow_reviews_export.json"
+     "Settings": "2026-12-19T02:07:51.172Z",
+     "chunks": "2026-12-19T08:41:47.692Z",
+     "metadata": "2026-11-23T07:44:19.239+05:00",
+     "Collections": "2026-12-19T02:30:01.008Z,2",
+     "UserReviews": "2026-12-19T08:13:19.588Z,9",
+     "movie_chunks": { "0": "2026-12-18T03:45:04.215Z,491" },
+     "series_chunks": { "0": "2026-12-16T03:16:19.596Z,200" }
    }
    ```
 
 ### How the app receives it:
-- **Zero-Waste Startup Check**: On launch, the app makes a tiny ~150-byte check to `data/content_version.json`. If `exportedAt` matches local cache, no large files are downloaded.
-- **Automatic Dual-Sync**: If the remote timestamp is newer, the app automatically downloads both the catalog and reviews JSON files, writes them to persistent cache, and hot-merges them into active memory across all screens.
+- **Zero-Waste Startup Check**: On launch, the app checks `POST /api/github/check-version` against `data/version.json`. If local chunk and auxiliary versions match, no files are downloaded.
+- **Automatic Incremental Sync**: When versions change, only updated chunks/metadata/collections/reviews are downloaded, persisted locally, and merged into memory.
 - **Manual Sync**: Users and admins can also trigger an immediate sync at any time from **Settings -> Sync Movie Catalog**.
 

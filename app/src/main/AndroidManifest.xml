@@ -179,6 +179,10 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="moviznow_notifications_channel" />
 
+        <meta-data
+            android:name="asset_statements"
+            android:resource="@string/asset_statements" />
+
     </application>
 
 </manifest>

@@ -38,7 +38,20 @@ data class ReviewSummaryStats(
     val lowRatingCount: Int
 )
 
+data class ScheduledDeleteReviewEntry(
+    val id: String,
+    val uid: String,
+    val deletedAt: String = ""
+)
+
+data class ScheduledDeleteReconciliationResult(
+    val nextEntries: List<ScheduledDeleteReviewEntry>,
+    val pendingIdsForUser: Set<String>,
+    val changed: Boolean
+)
+
 object ReviewsViewUtils {
+    const val SCHEDULED_DELETE_REVIEWS_KEY = "scheduled_delete_reviews_v1"
     const val MAX_REVIEWS_PER_USER = 3
     const val MAX_REVIEW_LENGTH = 400
     const val INITIAL_VISIBLE_COUNT = 18
@@ -114,13 +127,108 @@ object ReviewsViewUtils {
         return reviews.count { isReviewOwnedByUser(it, userProfile) }
     }
 
+    fun parseScheduledDeleteReviews(raw: String?): List<ScheduledDeleteReviewEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val out = mutableListOf<ScheduledDeleteReviewEntry>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val uid = obj.optString("uid", "").trim()
+                val deletedAt = obj.optString("deletedAt", "").trim()
+                if (id.isEmpty() || uid.isEmpty()) continue
+                val key = "$uid::$id"
+                if (!seen.add(key)) continue
+                out.add(ScheduledDeleteReviewEntry(id = id, uid = uid, deletedAt = deletedAt))
+            }
+            out
+        }.getOrElse { emptyList() }
+    }
+
+    fun serializeScheduledDeleteReviews(entries: List<ScheduledDeleteReviewEntry>): String {
+        val arr = org.json.JSONArray()
+        for (entry in entries) {
+            val id = entry.id.trim()
+            val uid = entry.uid.trim()
+            if (id.isEmpty() || uid.isEmpty()) continue
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", id)
+                    put("uid", uid)
+                    put("deletedAt", entry.deletedAt.trim())
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun recordScheduledDeleteReview(
+        entries: List<ScheduledDeleteReviewEntry>,
+        id: String,
+        uid: String,
+        r2Reviews: List<ReviewItem>,
+        deletedAt: String = ChunkMetaUtils.getIsoUtcTimestamp()
+    ): List<ScheduledDeleteReviewEntry> {
+        val cleanId = id.trim()
+        val cleanUid = uid.trim()
+        if (cleanId.isEmpty() || cleanUid.isEmpty()) return entries
+        val existsInR2 = r2Reviews.any { it.id.trim() == cleanId }
+        if (!existsInR2) return entries
+
+        val cleanDeletedAt = deletedAt.trim().ifBlank { ChunkMetaUtils.getIsoUtcTimestamp() }
+        return entries.filterNot { it.id == cleanId && it.uid == cleanUid } +
+            ScheduledDeleteReviewEntry(id = cleanId, uid = cleanUid, deletedAt = cleanDeletedAt)
+    }
+
+    fun reconcileScheduledDeleteReviews(
+        entries: List<ScheduledDeleteReviewEntry>,
+        r2Reviews: List<ReviewItem>,
+        r2Loaded: Boolean,
+        uid: String?
+    ): ScheduledDeleteReconciliationResult {
+        val cleanUid = uid?.trim().orEmpty()
+        if (!r2Loaded) {
+            val pending = if (cleanUid.isNotEmpty()) {
+                entries.filter { it.uid == cleanUid }.map { it.id }.toSet()
+            } else {
+                emptySet()
+            }
+            return ScheduledDeleteReconciliationResult(
+                nextEntries = entries,
+                pendingIdsForUser = pending,
+                changed = false
+            )
+        }
+
+        val r2Ids = r2Reviews.mapNotNull { it.id.trim().takeIf(String::isNotEmpty) }.toSet()
+        val nextEntries = entries.filter { r2Ids.contains(it.id) }
+        val changed = nextEntries.size != entries.size
+        val pending = if (cleanUid.isNotEmpty()) {
+            nextEntries.filter { it.uid == cleanUid }.map { it.id }.toSet()
+        } else {
+            emptySet()
+        }
+        return ScheduledDeleteReconciliationResult(
+            nextEntries = nextEntries,
+            pendingIdsForUser = pending,
+            changed = changed
+        )
+    }
+
     fun mergeReviewsWithUserProfile(
         reviews: List<ReviewItem>,
-        userProfile: UserProfile?
+        userProfile: UserProfile?,
+        scheduledDeleteIds: Set<String> = emptySet()
     ): List<ReviewItem> {
+        val hiddenIds = scheduledDeleteIds.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
         val byId = linkedMapOf<String, ReviewItem>()
         for (rev in reviews) {
-            if (rev.id.isNotBlank()) byId[rev.id] = rev
+            val cleanId = rev.id.trim()
+            if (cleanId.isNotBlank() && !hiddenIds.contains(cleanId)) {
+                byId[cleanId] = rev
+            }
         }
         if (userProfile != null && userProfile.uid.isNotBlank() && !userProfile.isGuest) {
             val ownerName = userProfile.displayName.ifBlank {
@@ -128,20 +236,27 @@ object ReviewsViewUtils {
                     userProfile.email.substringBefore('@').ifBlank { "MovizNow Member" }
                 }
             }
-            for ((revId, entry) in userProfile.reviews) {
-                if (revId.isBlank() || entry.t.isBlank()) continue
+            for ((revIdRaw, entry) in userProfile.reviews) {
+                val revId = revIdRaw.trim()
+                if (revId.isBlank() || entry.t.isBlank() || hiddenIds.contains(revId)) continue
                 val existing = byId[revId]
                 val existingTs = existing?.date ?: ""
                 val entryMs = ChunkMetaUtils.parseVersionTime(entry.u)
                 val existingMs = ChunkMetaUtils.parseVersionTime(existingTs)
-                if (existing == null || entryMs >= existingMs) {
+                val existingBody = existing?.let { getReviewBody(it) }.orEmpty()
+                val profileModified = existing == null ||
+                    entryMs > existingMs ||
+                    (entryMs == existingMs &&
+                        (entry.t.trim() != existingBody.trim() ||
+                            entry.r.coerceIn(1, 5) != existing.rating.coerceIn(1, 5)))
+                if (profileModified) {
                     byId[revId] = ReviewItem(
                         id = revId,
                         userId = userProfile.uid,
                         userName = ownerName,
                         userEmail = userProfile.email,
                         rating = entry.r.coerceIn(1, 5),
-                        comment = entry.t,
+                        comment = entry.t.trim(),
                         date = entry.u.ifBlank { existingTs },
                         city = userProfile.city.ifBlank { existing?.city }
                     )
@@ -180,14 +295,14 @@ object ReviewsViewUtils {
         }
 
         val total = reviews.size
-        val average = if (total > 0) sum.toDouble() / total else 5.0
+        val average = if (total > 0) sum.toDouble() / total else 0.0
         val positiveCount = (counts[5] ?: 0) + (counts[4] ?: 0)
         val lowRatingCount = (counts[3] ?: 0) + (counts[2] ?: 0) + (counts[1] ?: 0)
 
         return ReviewSummaryStats(
             total = total,
             average = average,
-            averageFormatted = if (total > 0) String.format(Locale.US, "%.1f", average) else "5.0",
+            averageFormatted = if (total > 0) String.format(Locale.US, "%.1f", average) else "0.0",
             ratingCounts = counts,
             positiveSharePct = if (total > 0) ((positiveCount.toDouble() / total) * 100.0).roundToInt() else 0,
             uniqueCitiesCount = cities.size,

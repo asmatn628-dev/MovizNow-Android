@@ -430,27 +430,19 @@ data class ChunkRemoteEntry(
 
 @Serializable
 data class ContentVersionInfo(
-    val exportedAt: String = "",
-    val exportedAtPkt: String = "",
-    val version: String = "",
-    val catalogVersion: String = "",
-    val collectionsVersion: String = "",
-    val reviewsVersion: String = "",
-    val catalogUrl: String = "",
-    val collectionsUrl: String = "",
-    val reviewsUrl: String = "",
-    val chunksSyncedAt: String = "",
-    val chunksSyncedAtPkt: String = "",
-    val metadataVersion: String = "",
-    val metadataPath: String = "data/chunks/metadata.json",
-    val collectionsPath: String = "data/chunks/collections.json",
-    val reviewsPath: String = "data/chunks/reviews.json",
+    val chunks: String = "",
+    val chunksPkt: String = "",
+    val metadata: String = "",
+    val collections: String = "",
+    val userReviews: String = "",
+    val metadataPath: String = "data/metadata.json",
+    val collectionsPath: String = "data/collections.json",
+    val userReviewsPath: String = "data/UserReviews.json",
     val chunkEntries: Map<String, ChunkRemoteEntry> = emptyMap(),
-    val playStoreVersion: String = "",
-    val playStoreVersionCode: Int = 0,
-    val playStoreWhatsNew: String = "",
-    val playStoreUrl: String = "",
-    val playStoreUpdatedAtPkt: String = "",
+    val playVersion: String = "",
+    val playBuild: Int = 0,
+    val playWhatsNew: String = "",
+    val playUrl: String = "",
     val etag: String = "",
     val notModified: Boolean = false
 )
@@ -459,11 +451,10 @@ data class ContentVersionInfo(
 data class PlayStoreUpdateInfo(
     val installedVersion: String = "",
     val installedVersionCode: Int = 0,
-    val playStoreVersion: String = "",
-    val playStoreVersionCode: Int = 0,
+    val playVersion: String = "",
+    val playBuild: Int = 0,
     val whatsNew: String = "",
-    val playStoreUrl: String = "https://play.google.com/store/apps/details?id=com.moviznow.app",
-    val updatedAtPkt: String = ""
+    val playUrl: String = "https://play.google.com/store/apps/details?id=com.moviznow.app"
 )
 
 

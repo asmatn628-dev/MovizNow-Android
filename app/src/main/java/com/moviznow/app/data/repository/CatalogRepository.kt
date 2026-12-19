@@ -3,6 +3,8 @@ package com.moviznow.app.data.repository
 import android.content.Context
 import com.moviznow.app.data.model.*
 import com.moviznow.app.data.util.CatalogLinkSanitizer
+import com.moviznow.app.data.util.ReviewsViewUtils
+import com.moviznow.app.data.util.ScheduledDeleteReviewEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +18,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 class CatalogRepository(private val context: Context) {
@@ -53,6 +59,16 @@ class CatalogRepository(private val context: Context) {
     val newContentAddedVersion: StateFlow<Long> = _newContentAddedVersion.asStateFlow()
 
     private val prefs = context.getSharedPreferences("moviznow_catalog_sync_prefs", Context.MODE_PRIVATE)
+
+    private val _hasR2ReviewsLoaded = MutableStateFlow(false)
+    val hasR2ReviewsLoaded: StateFlow<Boolean> = _hasR2ReviewsLoaded.asStateFlow()
+
+    private val _scheduledDeleteReviews = MutableStateFlow(
+        ReviewsViewUtils.parseScheduledDeleteReviews(
+            prefs.getString(ReviewsViewUtils.SCHEDULED_DELETE_REVIEWS_KEY, null)
+        )
+    )
+    val scheduledDeleteReviews: StateFlow<List<ScheduledDeleteReviewEntry>> = _scheduledDeleteReviews.asStateFlow()
 
     private val _lastSyncTime = MutableStateFlow(
         maxOf(
@@ -94,7 +110,8 @@ class CatalogRepository(private val context: Context) {
     private val chunksDir = java.io.File(context.filesDir, "catalog_chunks")
     private val metadataCacheFile = java.io.File(context.filesDir, "metadata_cache.json")
     private val collectionsCacheFile = java.io.File(context.filesDir, "collections_cache.json")
-    private val reviewsCacheFile = java.io.File(context.filesDir, "reviews_cache.json")
+    private val reviewsCacheFile = java.io.File(context.filesDir, "user_reviews_cache.json")
+    private val legacyReviewsCacheFile = java.io.File(context.filesDir, "reviews_cache.json")
 
     private data class MetadataMaps(
         val genreMap: Map<String, String> = emptyMap(),
@@ -122,6 +139,49 @@ class CatalogRepository(private val context: Context) {
         return 0
     }
 
+    private fun parseCompactEntryTimestamp(raw: String?): String {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return ""
+        val commaIdx = clean.indexOf(',')
+        return if (commaIdx >= 0) clean.substring(0, commaIdx).trim() else clean
+    }
+
+    private fun parseIsoDate(isoRaw: String): Date? {
+        val clean = parseCompactEntryTimestamp(isoRaw)
+        if (clean.isEmpty()) return null
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+            "yyyy-MM-dd'T'HH:mm:ssX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        )
+        for (pattern in patterns) {
+            try {
+                val sdf = SimpleDateFormat(pattern, Locale.US)
+                if (pattern.endsWith("'Z'")) {
+                    sdf.timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(clean)
+                if (parsed != null) return parsed
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun formatPktTimestamp(isoRaw: String?): String {
+        val clean = parseCompactEntryTimestamp(isoRaw)
+        if (clean.isEmpty()) return ""
+        val date = parseIsoDate(clean) ?: return clean
+        return try {
+            val pktFormat = SimpleDateFormat("MMM dd, yyyy, hh:mm a", Locale.US)
+            pktFormat.timeZone = TimeZone.getTimeZone("Asia/Karachi")
+            "${pktFormat.format(date)} (PKT)"
+        } catch (_: Exception) {
+            clean
+        }
+    }
+
     private fun evaluatePlayStoreUpdateFromPrefsOrVersion(remoteVersion: ContentVersionInfo? = null) {
         if (isTestBuild()) {
             _playStoreUpdateInfo.value = null
@@ -132,22 +192,19 @@ class CatalogRepository(private val context: Context) {
         val psCode: Int
         val psWhatsNew: String
         val psUrl: String
-        val psUpdatedAtPkt: String
 
         if (remoteVersion != null && !remoteVersion.notModified) {
-            psVersion = remoteVersion.playStoreVersion.trim()
-            psCode = remoteVersion.playStoreVersionCode
-            psWhatsNew = remoteVersion.playStoreWhatsNew.trim()
-            psUrl = remoteVersion.playStoreUrl.trim()
+            psVersion = remoteVersion.playVersion.trim()
+            psCode = remoteVersion.playBuild
+            psWhatsNew = remoteVersion.playWhatsNew.trim()
+            psUrl = remoteVersion.playUrl.trim()
                 .ifBlank { "https://play.google.com/store/apps/details?id=com.moviznow.app" }
-            psUpdatedAtPkt = remoteVersion.playStoreUpdatedAtPkt.trim()
 
             prefs.edit()
                 .putString("play_store_version", psVersion)
                 .putInt("play_store_version_code", psCode)
                 .putString("play_store_whats_new", psWhatsNew)
                 .putString("play_store_url", psUrl)
-                .putString("play_store_updated_at_pkt", psUpdatedAtPkt)
                 .apply()
         } else {
             psVersion = (prefs.getString("play_store_version", "") ?: "").trim()
@@ -155,7 +212,6 @@ class CatalogRepository(private val context: Context) {
             psWhatsNew = (prefs.getString("play_store_whats_new", "") ?: "").trim()
             psUrl = (prefs.getString("play_store_url", "") ?: "").trim()
                 .ifBlank { "https://play.google.com/store/apps/details?id=com.moviznow.app" }
-            psUpdatedAtPkt = (prefs.getString("play_store_updated_at_pkt", "") ?: "").trim()
         }
 
         if (psVersion.isBlank() && psCode <= 0) {
@@ -188,18 +244,17 @@ class CatalogRepository(private val context: Context) {
         _playStoreUpdateInfo.value = PlayStoreUpdateInfo(
             installedVersion = installedVersion,
             installedVersionCode = installedCode,
-            playStoreVersion = psVersion.ifBlank { installedVersion },
-            playStoreVersionCode = psCode,
+            playVersion = psVersion.ifBlank { installedVersion },
+            playBuild = psCode,
             whatsNew = psWhatsNew,
-            playStoreUrl = psUrl,
-            updatedAtPkt = psUpdatedAtPkt
+            playUrl = psUrl
         )
     }
 
     fun dismissPlayStoreUpdatePrompt() {
         val current = _playStoreUpdateInfo.value
         if (current != null) {
-            dismissedPlayStoreKey = "${current.playStoreVersion}|${current.playStoreVersionCode}"
+            dismissedPlayStoreKey = "${current.playVersion}|${current.playBuild}"
         }
         _playStoreUpdateInfo.value = null
     }
@@ -243,6 +298,7 @@ class CatalogRepository(private val context: Context) {
         }
         runCatching { if (collectionsCacheFile.exists()) collectionsCacheFile.delete() }
         runCatching { if (reviewsCacheFile.exists()) reviewsCacheFile.delete() }
+        runCatching { if (legacyReviewsCacheFile.exists()) legacyReviewsCacheFile.delete() }
 
         parsedChunkItemsCache.clear()
         contentMap.clear()
@@ -255,6 +311,7 @@ class CatalogRepository(private val context: Context) {
         _languages.value = emptyList()
         _qualities.value = emptyList()
         _reviews.value = emptyList()
+        _hasR2ReviewsLoaded.value = false
         _lastSyncTime.value = 0L
         _lastContentCheckTime.value = 0L
         _lastExportedAt.value = ""
@@ -269,10 +326,29 @@ class CatalogRepository(private val context: Context) {
             .remove("last_chunk_versions_json")
             .remove("last_metadata_version")
             .remove("last_collections_version")
+            .remove("last_user_reviews_version")
             .remove("last_reviews_version")
             .remove("last_version_etag")
             .remove("last_commit_sha")
             .commit()
+    }
+
+    private fun flushLegacyReviewsCacheIfNeeded() {
+        runCatching { if (legacyReviewsCacheFile.exists()) legacyReviewsCacheFile.delete() }
+        val targetEpoch = "userreviews_r2_only_v1"
+        val currentEpoch = prefs.getString("reviews_cache_epoch", "") ?: ""
+        if (currentEpoch != targetEpoch) {
+            runCatching { if (reviewsCacheFile.exists()) reviewsCacheFile.delete() }
+            _reviews.value = emptyList()
+            _hasR2ReviewsLoaded.value = false
+            prefs.edit()
+                .remove("last_reviews_version")
+                .remove("last_user_reviews_version")
+                .putString("reviews_cache_epoch", targetEpoch)
+                .commit()
+        } else if (prefs.contains("last_reviews_version")) {
+            prefs.edit().remove("last_reviews_version").apply()
+        }
     }
 
     /**
@@ -327,6 +403,7 @@ class CatalogRepository(private val context: Context) {
         if (_isLoaded.value && _contentItems.value.isNotEmpty()) return@withContext
 
         try {
+            flushLegacyReviewsCacheIfNeeded()
             // 1. Delete all user content cache immediately if any cached chunk has raw links
             val purgedLinksCache = purgeUserCatalogCacheIfContainsLinks()
 
@@ -834,7 +911,7 @@ class CatalogRepository(private val context: Context) {
             } else if (trimmed.startsWith("{")) {
                 val root = JSONObject(trimmed)
                 val itemsObj = root.optJSONObject("items")
-                val itemsArr = root.optJSONArray("items") ?: root.optJSONArray("reviews")
+                val itemsArr = root.optJSONArray("items") ?: root.optJSONArray("userReviews")
                 if (itemsObj != null) {
                     val keys = itemsObj.keys()
                     while (keys.hasNext()) {
@@ -850,12 +927,55 @@ class CatalogRepository(private val context: Context) {
                 }
             }
 
-            _reviews.value = rList
+            val deduped = rList
                 .distinctBy { it.id }
                 .sortedByDescending { it.date }
+            _reviews.value = deduped
+            _hasR2ReviewsLoaded.value = true
+
+            val reconciled = ReviewsViewUtils.reconcileScheduledDeleteReviews(
+                entries = _scheduledDeleteReviews.value,
+                r2Reviews = deduped,
+                r2Loaded = true,
+                uid = null
+            )
+            if (reconciled.changed) {
+                persistScheduledDeleteReviews(reconciled.nextEntries)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    private fun persistScheduledDeleteReviews(entries: List<ScheduledDeleteReviewEntry>) {
+        _scheduledDeleteReviews.value = entries
+        if (entries.isEmpty()) {
+            prefs.edit().remove(ReviewsViewUtils.SCHEDULED_DELETE_REVIEWS_KEY).apply()
+        } else {
+            prefs.edit()
+                .putString(
+                    ReviewsViewUtils.SCHEDULED_DELETE_REVIEWS_KEY,
+                    ReviewsViewUtils.serializeScheduledDeleteReviews(entries)
+                )
+                .apply()
+        }
+    }
+
+    fun recordScheduledDeleteReview(uid: String, reviewId: String): Boolean {
+        val current = _scheduledDeleteReviews.value
+        val next = ReviewsViewUtils.recordScheduledDeleteReview(
+            entries = current,
+            id = reviewId,
+            uid = uid,
+            r2Reviews = _reviews.value
+        )
+        val cleanId = reviewId.trim()
+        val cleanUid = uid.trim()
+        val isScheduled = next.any { it.id == cleanId && it.uid == cleanUid }
+        if (next != current) {
+            persistScheduledDeleteReviews(next)
+        }
+        return isScheduled
     }
 
     /**
@@ -875,6 +995,7 @@ class CatalogRepository(private val context: Context) {
         syncMutex.withLock {
             _isSyncing.value = true
             try {
+                flushLegacyReviewsCacheIfNeeded()
                 val purgedLinksCache = purgeUserCatalogCacheIfContainsLinks()
                 var effectiveForce = force || purgedLinksCache || _contentItems.value.isEmpty()
 
@@ -888,7 +1009,7 @@ class CatalogRepository(private val context: Context) {
                 }.trim()
                 val currentMetadataVersion = (prefs.getString("last_metadata_version", "") ?: "").trim()
                 val currentCollectionsVersion = (prefs.getString("last_collections_version", "") ?: "").trim()
-                val currentReviewsVersion = (prefs.getString("last_reviews_version", "") ?: "").trim()
+                val currentReviewsVersion = (prefs.getString("last_user_reviews_version", "") ?: "").trim()
 
                 val savedChunkVersions = mutableMapOf<String, String>()
                 if (!effectiveForce) {
@@ -941,9 +1062,9 @@ class CatalogRepository(private val context: Context) {
                 }
                 val clientState = JSONObject().apply {
                     put("chunks", clientChunksJson)
-                    put("metadataVersion", if (!effectiveForce && hasMetadataDisk) currentMetadataVersion else "")
-                    put("collectionsVersion", if (!effectiveForce && hasCollectionsDisk) currentCollectionsVersion else "")
-                    put("reviewsVersion", if (!effectiveForce && hasReviewsDisk) currentReviewsVersion else "")
+                    put("metadata", if (!effectiveForce && hasMetadataDisk) currentMetadataVersion else "")
+                    put("Collections", if (!effectiveForce && hasCollectionsDisk) currentCollectionsVersion else "")
+                    put("UserReviews", if (!effectiveForce && hasReviewsDisk) currentReviewsVersion else "")
                 }
 
                 val respJson = remoteTransport.syncCatalogViaApi(
@@ -958,25 +1079,21 @@ class CatalogRepository(private val context: Context) {
                     )
                 }
 
-                val effectiveSyncedAt = respJson.optString(
-                    "chunksSyncedAt",
-                    respJson.optString("exportedAt", respJson.optString("version", ""))
-                ).trim()
-                val effectiveSyncedAtPkt = respJson.optString(
-                    "chunksSyncedAtPkt",
-                    respJson.optString("exportedAtPkt", effectiveSyncedAt)
-                ).trim()
+                val effectiveSyncedAt = parseCompactEntryTimestamp(respJson.optString("chunks", ""))
+                val effectiveSyncedAtPkt = if (effectiveSyncedAt.isNotEmpty()) {
+                    formatPktTimestamp(effectiveSyncedAt)
+                } else {
+                    ""
+                }
 
                 // Evaluate Play Store update metadata forwarded by R2 check-version
                 val playStoreInfo = ContentVersionInfo(
-                    exportedAt = effectiveSyncedAt,
-                    exportedAtPkt = effectiveSyncedAtPkt,
-                    version = respJson.optString("version", effectiveSyncedAt).trim(),
-                    playStoreVersion = respJson.optString("playStoreVersion", "").trim(),
-                    playStoreVersionCode = respJson.optInt("playStoreVersionCode", 0),
-                    playStoreWhatsNew = respJson.optString("playStoreWhatsNew", "").trim(),
-                    playStoreUrl = respJson.optString("playStoreUrl", "https://play.google.com/store/apps/details?id=com.moviznow.app").trim(),
-                    playStoreUpdatedAtPkt = respJson.optString("playStoreUpdatedAtPkt", "").trim(),
+                    chunks = effectiveSyncedAt,
+                    chunksPkt = effectiveSyncedAtPkt,
+                    playVersion = respJson.optString("playVersion", "").trim(),
+                    playBuild = respJson.optInt("playBuild", 0),
+                    playWhatsNew = respJson.optString("playWhatsNew", "").trim(),
+                    playUrl = respJson.optString("playUrl", "https://play.google.com/store/apps/details?id=com.moviznow.app").trim(),
                     notModified = false
                 )
                 evaluatePlayStoreUpdateFromPrefsOrVersion(playStoreInfo)
@@ -999,14 +1116,38 @@ class CatalogRepository(private val context: Context) {
                     )
                 }
 
-                // Strict chunk-based incremental sync from R2 proxy (zero legacy fallback)
+                // Strict compact chunk-based incremental sync from R2 proxy (zero legacy fallback)
                 if (mode == "chunks" || respJson.has("updatedChunks") || respJson.has("versionManifest")) {
                     if (!chunksDir.exists()) {
                         chunksDir.mkdirs()
                     }
 
                     val manifestObj = respJson.optJSONObject("versionManifest")
-                    val manifestChunks = manifestObj?.optJSONObject("chunks")
+                    val manifestChunkVersions = mutableMapOf<String, String>()
+                    manifestObj?.optJSONObject("movie_chunks")?.let { mObj ->
+                        val keys = mObj.keys()
+                        while (keys.hasNext()) {
+                            val idx = keys.next()
+                            val ts = parseCompactEntryTimestamp(mObj.optString(idx, ""))
+                            if (ts.isNotEmpty()) {
+                                manifestChunkVersions["movie_chunk_$idx"] = ts
+                            }
+                        }
+                    }
+                    manifestObj?.optJSONObject("series_chunks")?.let { sObj ->
+                        val keys = sObj.keys()
+                        while (keys.hasNext()) {
+                            val idx = keys.next()
+                            val ts = parseCompactEntryTimestamp(sObj.optString(idx, ""))
+                            if (ts.isNotEmpty()) {
+                                manifestChunkVersions["series_chunk_$idx"] = ts
+                            }
+                        }
+                    }
+
+                    val manifestMetaVer = parseCompactEntryTimestamp(manifestObj?.optString("metadata", ""))
+                    val manifestCollectionsVer = parseCompactEntryTimestamp(manifestObj?.optString("Collections", ""))
+                    val manifestUserReviewsVer = parseCompactEntryTimestamp(manifestObj?.optString("UserReviews", ""))
 
                     var nextMetadataVer = currentMetadataVersion
                     var nextCollectionsVer = currentCollectionsVersion
@@ -1015,9 +1156,8 @@ class CatalogRepository(private val context: Context) {
                     val metaObj = respJson.optJSONObject("metadata")
                     val metaBodyToWrite = if (metaObj != null) {
                         cachedMetadataMaps = parseAndApplyMetadataObject(metaObj)
-                        nextMetadataVer = manifestObj?.optJSONObject("metadata")?.optString("updatedAt", "")?.trim()
-                            ?.ifEmpty { metaObj.optString("updatedAt", effectiveSyncedAt).trim() }
-                            ?: metaObj.optString("updatedAt", effectiveSyncedAt).trim()
+                        nextMetadataVer = manifestMetaVer
+                            .ifEmpty { metaObj.optString("updatedAt", effectiveSyncedAt).trim() }
                         metaObj.toString()
                     } else null
 
@@ -1031,7 +1171,7 @@ class CatalogRepository(private val context: Context) {
                             CatalogLinkSanitizer.stripLinksFromChunkJson(chunkObj)
                             if (chunkObj.has("items")) {
                                 validChunksToWrite[cid] = chunkObj.toString() to chunkObj
-                                val manifestVer = manifestChunks?.optJSONObject(cid)?.optString("updatedAt", "")?.trim().orEmpty()
+                                val manifestVer = manifestChunkVersions[cid].orEmpty()
                                 savedChunkVersions[cid] = manifestVer.ifEmpty {
                                     chunkObj.optString("updatedAt", effectiveSyncedAt).trim()
                                 }
@@ -1047,11 +1187,11 @@ class CatalogRepository(private val context: Context) {
                             if (cid.isNotEmpty()) removedSet.add(cid)
                         }
                     }
-                    if (manifestChunks != null) {
+                    if (manifestChunkVersions.isNotEmpty()) {
                         val existingFiles = chunksDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
                         existingFiles?.forEach { file ->
                             val cid = file.nameWithoutExtension
-                            if (!manifestChunks.has(cid)) {
+                            if (!manifestChunkVersions.containsKey(cid)) {
                                 removedSet.add(cid)
                             }
                         }
@@ -1064,28 +1204,24 @@ class CatalogRepository(private val context: Context) {
                     val rawColl = respJson.opt("collections")
                     val collBodyToWrite = when (rawColl) {
                         is JSONObject -> {
-                            nextCollectionsVer = manifestObj?.optJSONObject("collections")?.optString("updatedAt", "")?.trim()
-                                ?.ifEmpty { effectiveSyncedAt } ?: effectiveSyncedAt
+                            nextCollectionsVer = manifestCollectionsVer.ifEmpty { effectiveSyncedAt }
                             rawColl.toString()
                         }
                         is JSONArray -> {
-                            nextCollectionsVer = manifestObj?.optJSONObject("collections")?.optString("updatedAt", "")?.trim()
-                                ?.ifEmpty { effectiveSyncedAt } ?: effectiveSyncedAt
+                            nextCollectionsVer = manifestCollectionsVer.ifEmpty { effectiveSyncedAt }
                             rawColl.toString()
                         }
                         else -> null
                     }
 
-                    val rawRev = respJson.opt("reviews")
+                    val rawRev = respJson.opt("userReviews")
                     val revBodyToWrite = when (rawRev) {
                         is JSONArray -> {
-                            nextReviewsVer = manifestObj?.optJSONObject("reviews")?.optString("updatedAt", "")?.trim()
-                                ?.ifEmpty { effectiveSyncedAt } ?: effectiveSyncedAt
+                            nextReviewsVer = manifestUserReviewsVer.ifEmpty { effectiveSyncedAt }
                             rawRev.toString()
                         }
                         is JSONObject -> {
-                            nextReviewsVer = manifestObj?.optJSONObject("reviews")?.optString("updatedAt", "")?.trim()
-                                ?.ifEmpty { effectiveSyncedAt } ?: effectiveSyncedAt
+                            nextReviewsVer = manifestUserReviewsVer.ifEmpty { effectiveSyncedAt }
                             rawRev.toString()
                         }
                         else -> null
@@ -1145,8 +1281,9 @@ class CatalogRepository(private val context: Context) {
                         loadAndApplyChunksFromDisk()
                     }
 
-                    // Remove obsolete monolithic cache so stale unstripped files can never remain
+                    // Remove obsolete monolithic and legacy review caches so stale files can never remain
                     runCatching { if (cacheFile.exists()) cacheFile.delete() }
+                    runCatching { if (legacyReviewsCacheFile.exists()) legacyReviewsCacheFile.delete() }
 
                     val versionsMapJson = JSONObject()
                     savedChunkVersions.forEach { (k, v) -> versionsMapJson.put(k, v) }
@@ -1159,7 +1296,8 @@ class CatalogRepository(private val context: Context) {
                         .putString("last_chunk_versions_json", versionsMapJson.toString())
                         .putString("last_metadata_version", nextMetadataVer)
                         .putString("last_collections_version", nextCollectionsVer)
-                        .putString("last_reviews_version", nextReviewsVer)
+                        .putString("last_user_reviews_version", nextReviewsVer)
+                        .remove("last_reviews_version")
                         .putString("last_exported_at_utc", effectiveSyncedAt)
                         .putString("last_exported_at_pkt", effectiveSyncedAtPkt)
                         .putString("last_catalog_version", effectiveSyncedAt)
@@ -1228,6 +1366,9 @@ class CatalogRepository(private val context: Context) {
             if (reviewsCacheFile.exists()) {
                 reviewsCacheFile.delete()
             }
+            if (legacyReviewsCacheFile.exists()) {
+                legacyReviewsCacheFile.delete()
+            }
             parsedChunkItemsCache.clear()
             lastSuccessfulCheckAtMs = 0L
             prefs.edit()
@@ -1239,6 +1380,7 @@ class CatalogRepository(private val context: Context) {
                 .remove("last_chunk_versions_json")
                 .remove("last_metadata_version")
                 .remove("last_collections_version")
+                .remove("last_user_reviews_version")
                 .remove("last_reviews_version")
                 .remove("last_version_etag")
                 .remove("last_commit_sha")

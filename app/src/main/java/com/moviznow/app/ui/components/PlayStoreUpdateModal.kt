@@ -57,7 +57,7 @@ fun PlayStoreUpdateModal(
     if (!visible || updateInfo == null) return
 
     val context = LocalContext.current
-    val packageId = rememberPlayStorePackageId(updateInfo.playStoreUrl)
+    val packageId = rememberPlayStorePackageId(updateInfo.playUrl)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -170,7 +170,7 @@ fun PlayStoreUpdateModal(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "v${updateInfo.playStoreVersion}",
+                                text = "v${updateInfo.playVersion}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
@@ -257,7 +257,7 @@ fun PlayStoreUpdateModal(
                                 ExternalAppLauncher.openPlayStore(
                                     context = context,
                                     packageId = packageId,
-                                    fallbackUrl = updateInfo.playStoreUrl
+                                    fallbackUrl = updateInfo.playUrl
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),

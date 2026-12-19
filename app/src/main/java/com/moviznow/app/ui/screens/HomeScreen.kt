@@ -1837,10 +1837,10 @@ fun HomeScreen(
                 if (reviews.isNotEmpty()) {
                     String.format(java.util.Locale.US, "%.1f", reviews.map { it.rating }.average())
                 } else {
-                    "4.9"
+                    "0.0"
                 }
             }
-            val reviewCount = if (reviews.isNotEmpty()) reviews.size else 24
+            val reviewCount = reviews.size
 
             Column(
                 modifier = Modifier

@@ -439,6 +439,8 @@ class MainActivity : AppCompatActivity() {
                 // State from repositories
                 val allContent by catalogRepo.contentItems.collectAsState()
                 val reviews by catalogRepo.reviews.collectAsState()
+                val hasR2ReviewsLoaded by catalogRepo.hasR2ReviewsLoaded.collectAsState()
+                val scheduledDeleteReviews by catalogRepo.scheduledDeleteReviews.collectAsState()
                 val isCatalogLoaded by catalogRepo.isLoaded.collectAsState()
                 val isCatalogSyncing by catalogRepo.isSyncing.collectAsState()
                 val lastCatalogSyncTime by catalogRepo.lastSyncTime.collectAsState()
@@ -906,7 +908,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Check pending FCM refreshes and content_version.json on foreground resume (or force R2 fetch if Library empty)
+                // Check pending FCM refreshes and version.json on foreground resume (or force R2 fetch if Library empty)
                 DisposableEffect(isUserLoggedIn, isCatalogLoaded, userProfile?.isPendingStandardUser) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         if (event == androidx.lifecycle.Lifecycle.Event.ON_START && isUserLoggedIn) {
@@ -2123,6 +2125,19 @@ class MainActivity : AppCompatActivity() {
                                     )
                                 }
                                 "reviews" -> {
+                                    val scheduledDeleteIds = remember(
+                                        scheduledDeleteReviews,
+                                        reviews,
+                                        hasR2ReviewsLoaded,
+                                        userProfile?.uid
+                                    ) {
+                                        com.moviznow.app.data.util.ReviewsViewUtils.reconcileScheduledDeleteReviews(
+                                            entries = scheduledDeleteReviews,
+                                            r2Reviews = reviews,
+                                            r2Loaded = hasR2ReviewsLoaded,
+                                            uid = userProfile?.uid
+                                        ).pendingIdsForUser
+                                    }
                                     ReviewsScreen(
                                         reviews = reviews,
                                         userProfile = userProfile,
@@ -2130,46 +2145,34 @@ class MainActivity : AppCompatActivity() {
                                             val uid = rev.userId.ifBlank { userProfile?.uid.orEmpty() }
                                             if (uid.isNotBlank()) {
                                                 coroutineScope.launch {
-                                                    val res = firestoreRepo.saveUserReview(
+                                                    firestoreRepo.saveUserReview(
                                                         uid = uid,
                                                         text = rev.comment.ifBlank { rev.text },
                                                         rating = rev.rating,
                                                         reviewId = rev.id,
                                                         city = rev.city
                                                     )
-                                                    val saved = res.getOrNull()
-                                                    if (saved != null) {
-                                                        catalogRepo.addReview(
-                                                            rev.copy(
-                                                                id = saved.first,
-                                                                userId = uid,
-                                                                rating = saved.second.r,
-                                                                comment = saved.second.t,
-                                                                date = saved.second.u
-                                                            )
-                                                        )
-                                                    } else {
-                                                        catalogRepo.addReview(rev)
-                                                    }
                                                 }
-                                            } else {
-                                                catalogRepo.addReview(rev)
                                             }
                                         },
                                         onDeleteReview = { rev ->
                                             val uid = rev.userId.ifBlank { userProfile?.uid.orEmpty() }
+                                            val actorUid = userProfile?.uid?.trim().orEmpty().ifBlank { uid }
                                             if (uid.isNotBlank() && rev.id.isNotBlank()) {
                                                 coroutineScope.launch {
-                                                    firestoreRepo.deleteUserReview(uid, rev.id)
-                                                    catalogRepo.removeReview(rev.id)
+                                                    val res = firestoreRepo.deleteUserReview(uid, rev.id)
+                                                    if (res.isSuccess && actorUid.isNotBlank()) {
+                                                        catalogRepo.recordScheduledDeleteReview(actorUid, rev.id)
+                                                    }
                                                 }
-                                            } else if (rev.id.isNotBlank()) {
-                                                catalogRepo.removeReview(rev.id)
                                             }
                                         },
                                         onBackClick = { navigateBack() },
                                         appName = appSettings.headerText.ifEmpty { "MovizNow" },
-                                        onLoginClick = { navigateTo("login") }
+                                        onLoginClick = { navigateTo("login") },
+                                        scheduledDeleteIds = scheduledDeleteIds,
+                                        supportNumber = appSettings.supportNumber,
+                                        isAdminContactEnabled = appSettings.isAdminContactEnabled
                                     )
                                 }
                                 "cart" -> {

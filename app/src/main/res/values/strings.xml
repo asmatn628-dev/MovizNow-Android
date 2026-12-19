@@ -13,4 +13,13 @@
     <string name="btn_view_plans">View Plans</string>
     <string name="membership_title">MovizNow Membership</string>
     <string name="playback_options_title">Playback Options</string>
+    <string name="asset_statements" translatable="false">
+        [{
+            \"relation\": [\"delegate_permission/common.handle_all_urls\"],
+            \"target\": { \"namespace\": \"web\", \"site\": \"https://moviznow.com\" }
+        }, {
+            \"relation\": [\"delegate_permission/common.handle_all_urls\"],
+            \"target\": { \"namespace\": \"web\", \"site\": \"https://www.moviznow.com\" }
+        }]
+    </string>
 </resources>

@@ -42,8 +42,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -77,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -140,8 +143,12 @@ fun ReviewsScreen(
     onBackClick: () -> Unit = {},
     appName: String = "MovizNow",
     onLoginClick: (() -> Unit)? = null,
+    scheduledDeleteIds: Set<String> = emptySet(),
+    supportNumber: String = "3416286423",
+    isAdminContactEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val emeraldText = if (isDark) Emerald400 else Emerald600
     val cardBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.28f else 0.18f)
@@ -190,8 +197,12 @@ fun ReviewsScreen(
         }
     }
 
-    val mergedReviews = remember(reviews, userProfile) {
-        ReviewsViewUtils.mergeReviewsWithUserProfile(reviews, userProfile)
+    val mergedReviews = remember(reviews, userProfile, scheduledDeleteIds) {
+        ReviewsViewUtils.mergeReviewsWithUserProfile(
+            reviews = reviews,
+            userProfile = userProfile,
+            scheduledDeleteIds = scheduledDeleteIds
+        )
     }
 
     val summary = remember(mergedReviews) {
@@ -199,7 +210,10 @@ fun ReviewsScreen(
     }
 
     val myReviewsCount = remember(mergedReviews, userProfile) {
-        ReviewsViewUtils.countUserReviews(mergedReviews, userProfile)
+        maxOf(
+            ReviewsViewUtils.countUserReviews(mergedReviews, userProfile),
+            userProfile?.reviews?.size ?: 0
+        )
     }
 
     val reachedMaxReviews = isSignedIn && myReviewsCount >= ReviewsViewUtils.MAX_REVIEWS_PER_USER
@@ -341,6 +355,40 @@ fun ReviewsScreen(
                     isDark = isDark
                 )
             }
+        }
+    }
+
+    val scheduledDeleteSection: @Composable () -> Unit = {
+        val sortedPendingIds = remember(scheduledDeleteIds) { scheduledDeleteIds.sorted() }
+        if (sortedPendingIds.isNotEmpty()) {
+            ScheduledDeleteReviewsBanner(
+                pendingIds = sortedPendingIds,
+                isDark = isDark,
+                isAdminContactEnabled = isAdminContactEnabled,
+                onContactAdmin = {
+                    val formattedIds = sortedPendingIds.joinToString(", ") { "#$it" }
+                    val msg = buildString {
+                        append("Assalam O Alaikum! Admin,\n\n")
+                        append("Name: ${userProfile?.displayName?.takeIf { it.isNotBlank() } ?: "Unknown"}\n")
+                        append("Email: ${userProfile?.email?.takeIf { it.isNotBlank() } ?: "N/A"}\n")
+                        append("Phone: ${userProfile?.phone?.takeIf { it.isNotBlank() } ?: "N/A"}\n\n")
+                        append("Please delete my review immediately ($formattedIds).")
+                    }
+                    val adminPhone = supportNumber.ifBlank { "3416286423" }
+                    if (!com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, adminPhone, msg)) {
+                        val digits = adminPhone.replace(Regex("[^0-9]"), "")
+                        val fallbackPhone = when {
+                            digits.startsWith("0") -> "92" + digits.substring(1)
+                            !digits.startsWith("92") && digits.length == 10 -> "92$digits"
+                            else -> digits.ifBlank { "923416286423" }
+                        }
+                        com.moviznow.app.util.ExternalAppLauncher.openUrl(
+                            context,
+                            "https://api.whatsapp.com/send?phone=$fallbackPhone"
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -516,6 +564,10 @@ fun ReviewsScreen(
                             item(key = "top_feedback") { topLevelFeedback() }
                         }
 
+                        if (scheduledDeleteIds.isNotEmpty()) {
+                            item(key = "scheduled_delete_notice") { scheduledDeleteSection() }
+                        }
+
                         item(key = "toolbar") { toolbarSection() }
 
                         if (filteredReviews.isEmpty()) {
@@ -582,6 +634,10 @@ fun ReviewsScreen(
 
                     if ((!isSignedIn || reachedMaxReviews) && (submitError != null || submitSuccess != null)) {
                         item(key = "top_feedback") { topLevelFeedback() }
+                    }
+
+                    if (scheduledDeleteIds.isNotEmpty()) {
+                        item(key = "scheduled_delete_notice") { scheduledDeleteSection() }
                     }
 
                     item(key = "toolbar") { toolbarSection() }
@@ -662,6 +718,11 @@ fun ReviewsScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (editingReviewId == pendingDelete.id) {
+                            editingReviewId = null
+                            editingReviewText = ""
+                            editingReviewRating = 5
+                        }
                         reviewToDelete = null
                         onDeleteReview?.invoke(pendingDelete)
                     },
@@ -1052,6 +1113,98 @@ private fun FeedbackBanner(
                     tint = textColor.copy(alpha = 0.8f),
                     modifier = Modifier.size(14.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduledDeleteReviewsBanner(
+    pendingIds: List<String>,
+    isDark: Boolean,
+    isAdminContactEnabled: Boolean,
+    onContactAdmin: () -> Unit
+) {
+    val accent = Color(0xFFF59E0B)
+    val titleColor = if (isDark) Color(0xFFFDE68A) else Color(0xFF92400E)
+    val bodyColor = if (isDark) Color(0xFFFCD34D).copy(alpha = 0.88f) else Color(0xFFB45309)
+    val idsLabel = pendingIds.joinToString(", ") { "#$it" }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = accent.copy(alpha = if (isDark) 0.12f else 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Schedule,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .padding(top = 1.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = if (pendingIds.size == 1) {
+                            "Your review is scheduled for deletion and will be permanently removed in the next update."
+                        } else {
+                            "Your deleted reviews are scheduled for deletion and will be permanently removed in the next update."
+                        },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = titleColor,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        text = "Want it deleted immediately? Contact Admin. ($idsLabel)",
+                        fontSize = 11.5.sp,
+                        color = bodyColor,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            if (isAdminContactEnabled) {
+                Button(
+                    onClick = onContactAdmin,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF128C7E),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .tvFocusTarget(
+                            label = "Contact Admin",
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SupportAgent,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Contact Admin",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
