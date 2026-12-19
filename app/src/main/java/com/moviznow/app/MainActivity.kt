@@ -2129,7 +2129,7 @@ class MainActivity : AppCompatActivity() {
                                         onAddReview = { rev ->
                                             val uid = rev.userId.ifBlank { userProfile?.uid.orEmpty() }
                                             if (uid.isNotBlank()) {
-                                                scope.launch {
+                                                coroutineScope.launch {
                                                     val res = firestoreRepo.saveUserReview(
                                                         uid = uid,
                                                         text = rev.comment.ifBlank { rev.text },
@@ -2159,7 +2159,7 @@ class MainActivity : AppCompatActivity() {
                                         onDeleteReview = { rev ->
                                             val uid = rev.userId.ifBlank { userProfile?.uid.orEmpty() }
                                             if (uid.isNotBlank() && rev.id.isNotBlank()) {
-                                                scope.launch {
+                                                coroutineScope.launch {
                                                     firestoreRepo.deleteUserReview(uid, rev.id)
                                                     catalogRepo.removeReview(rev.id)
                                                 }

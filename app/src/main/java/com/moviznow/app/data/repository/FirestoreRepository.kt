@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.moviznow.app.data.model.ClickHistoryEntry
+import com.moviznow.app.data.model.CompactUserReviewEntry
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.MovieRequestRecord
