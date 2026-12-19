@@ -48,6 +48,7 @@ fun ReviewsScreen(
     reviews: List<ReviewItem>,
     userProfile: UserProfile?,
     onAddReview: (ReviewItem) -> Unit,
+    onDeleteReview: ((ReviewItem) -> Unit)? = null,
     onBackClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -55,31 +56,78 @@ fun ReviewsScreen(
     val listState = rememberLazyListState()
     var selectedFilter by remember { mutableStateOf<String>("all") } // "all", "5", "4", "3", "mine"
     var showWriteDialog by remember { mutableStateOf(false) }
+    var editingReview by remember { mutableStateOf<ReviewItem?>(null) }
 
-    // Average rating calculations
-    val totalReviews = reviews.size
-    val averageRating = remember(reviews) {
-        if (reviews.isEmpty()) 5.0
-        else reviews.map { it.rating }.average()
+    val myReviewIds = remember(userProfile?.reviews) {
+        userProfile?.reviews?.keys?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
     }
 
-    val ratingCounts = remember(reviews) {
+    val mergedReviews = remember(reviews, userProfile) {
+        val byId = linkedMapOf<String, ReviewItem>()
+        for (rev in reviews) {
+            if (rev.id.isNotBlank()) byId[rev.id] = rev
+        }
+        if (userProfile != null && userProfile.uid.isNotBlank() && !userProfile.isGuest) {
+            val ownerName = userProfile.displayName.ifBlank {
+                userProfile.phone.ifBlank { userProfile.email.substringBefore('@').ifBlank { "MovizNow Member" } }
+            }
+            for ((revId, entry) in userProfile.reviews) {
+                if (revId.isBlank() || entry.t.isBlank()) continue
+                val existing = byId[revId]
+                val existingTs = existing?.date ?: ""
+                if (existing == null || entry.u >= existingTs) {
+                    byId[revId] = ReviewItem(
+                        id = revId,
+                        userId = userProfile.uid,
+                        userName = ownerName,
+                        userEmail = userProfile.email,
+                        rating = entry.r.coerceIn(1, 5),
+                        comment = entry.t,
+                        date = entry.u.ifBlank { existingTs },
+                        city = userProfile.city.ifBlank { existing?.city }
+                    )
+                } else {
+                    // Preserve ownership metadata when ID matches R2/GitHub no-uid JSON
+                    byId[revId] = existing.copy(
+                        userId = existing.userId.ifBlank { userProfile.uid },
+                        userEmail = existing.userEmail.ifBlank { userProfile.email }
+                    )
+                }
+            }
+        }
+        val uid = userProfile?.uid.orEmpty()
+        byId.values.sortedWith(
+            compareByDescending<ReviewItem> { rev ->
+                uid.isNotBlank() && (myReviewIds.contains(rev.id) || rev.userId == uid)
+            }.thenByDescending { it.date }
+                .thenBy { it.id }
+        )
+    }
+
+    // Average rating calculations
+    val totalReviews = mergedReviews.size
+    val averageRating = remember(mergedReviews) {
+        if (mergedReviews.isEmpty()) 5.0
+        else mergedReviews.map { it.rating }.average()
+    }
+
+    val ratingCounts = remember(mergedReviews) {
         val counts = mutableMapOf(5 to 0, 4 to 0, 3 to 0, 2 to 0, 1 to 0)
-        reviews.forEach { r ->
+        mergedReviews.forEach { r ->
             val star = r.rating.coerceIn(1, 5)
             counts[star] = (counts[star] ?: 0) + 1
         }
         counts
     }
 
-    val filteredReviews = remember(reviews, selectedFilter, userProfile?.uid) {
+    val filteredReviews = remember(mergedReviews, selectedFilter, userProfile?.uid, myReviewIds) {
         val list = when (selectedFilter) {
-            "all" -> reviews
-            "5" -> reviews.filter { it.rating == 5 }
-            "4" -> reviews.filter { it.rating == 4 }
-            "3" -> reviews.filter { it.rating <= 3 }
-            "mine" -> reviews.filter { it.userId == userProfile?.uid }
-            else -> reviews
+            "all" -> mergedReviews
+            "5" -> mergedReviews.filter { it.rating == 5 }
+            "4" -> mergedReviews.filter { it.rating == 4 }
+            "3" -> mergedReviews.filter { it.rating <= 3 }
+            "mine" -> mergedReviews.filter { myReviewIds.contains(it.id) || (userProfile?.uid?.isNotBlank() == true && it.userId == userProfile.uid) }
+            else -> mergedReviews
         }
         list.distinctBy { it.id }
     }
@@ -133,7 +181,10 @@ fun ReviewsScreen(
                 },
                 actions = {
                     FilledTonalButton(
-                        onClick = { showWriteDialog = true },
+                        onClick = {
+                            editingReview = null
+                            showWriteDialog = true
+                        },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = Emerald500.copy(alpha = 0.2f),
@@ -372,17 +423,47 @@ fun ReviewsScreen(
                 }
             } else {
                 items(filteredReviews, key = { it.id }) { review ->
-                    ReviewCard(review = review)
+                    val canManage = userProfile?.uid?.isNotBlank() == true &&
+                        !userProfile.isGuest &&
+                        (myReviewIds.contains(review.id) ||
+                            review.userId == userProfile.uid ||
+                            userProfile.role.equals("owner", ignoreCase = true) ||
+                            userProfile.role.equals("admin", ignoreCase = true))
+                    ReviewCard(
+                        review = review,
+                        canManage = canManage,
+                        onEditClick = {
+                            editingReview = review
+                            showWriteDialog = true
+                        },
+                        onDeleteClick = if (onDeleteReview != null) {
+                            { onDeleteReview(review) }
+                        } else null
+                    )
                 }
             }
         }
     }
 
-    // Write Review Dialog
+    // Write / Edit Review Dialog
     var userRating by remember { mutableStateOf(5) }
     var reviewText by remember { mutableStateOf("") }
     var cityInput by remember { mutableStateOf(userProfile?.city.orEmpty()) }
     var isSubmitting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showWriteDialog, editingReview) {
+        if (showWriteDialog) {
+            if (editingReview != null) {
+                userRating = editingReview!!.rating.coerceIn(1, 5)
+                reviewText = editingReview!!.comment.ifBlank { editingReview!!.text }
+                cityInput = editingReview!!.city ?: userProfile?.city.orEmpty()
+            } else {
+                userRating = 5
+                reviewText = ""
+                cityInput = userProfile?.city.orEmpty()
+            }
+        }
+    }
 
     AnimatedModalDialog(
         visible = showWriteDialog,
@@ -547,23 +628,46 @@ fun ReviewsScreen(
                                     Toast.makeText(context, "Please write a few words about your experience", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
+                                if (userProfile == null || userProfile.uid.isBlank() || userProfile.isGuest) {
+                                    Toast.makeText(context, "Please sign in to submit a review", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
                                 isSubmitting = true
                                 val nowIso = ChunkMetaUtils.getIsoUtcTimestamp()
+                                val existingReviewIds = myReviewIds + reviews.map { it.id }
+                                val targetId = editingReview?.id?.takeIf { it.matches(Regex("^\\d{6}$")) }
+                                    ?: run {
+                                        var candidate = (100000..999999).random().toString()
+                                        var attempts = 0
+                                        while (existingReviewIds.contains(candidate) && attempts < 100) {
+                                            candidate = (100000..999999).random().toString()
+                                            attempts++
+                                        }
+                                        candidate
+                                    }
+                                val targetUid = editingReview?.userId?.ifBlank { userProfile.uid } ?: userProfile.uid
                                 val newReview = ReviewItem(
-                                    id = "rev_${System.currentTimeMillis()}",
-                                    userId = userProfile?.uid ?: "guest_${System.currentTimeMillis()}",
-                                    userName = userProfile?.displayName?.ifBlank { "MovizNow Member" } ?: "MovizNow Member",
-                                    userEmail = userProfile?.email.orEmpty(),
+                                    id = targetId,
+                                    userId = targetUid,
+                                    userName = editingReview?.userName?.ifBlank { null }
+                                        ?: userProfile.displayName.ifBlank { "MovizNow Member" },
+                                    userEmail = editingReview?.userEmail?.ifBlank { null } ?: userProfile.email,
                                     rating = userRating,
                                     comment = reviewText.trim(),
                                     date = nowIso,
                                     city = cityInput.ifBlank { null }
                                 )
+                                val isEditMode = editingReview != null
                                 onAddReview(newReview)
                                 isSubmitting = false
+                                editingReview = null
                                 reviewText = ""
                                 showWriteDialog = false
-                                Toast.makeText(context, "Thank you! Your review has been added.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(
+                                    context,
+                                    if (isEditMode) "Review updated!" else "Thank you! Your review has been added.",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
@@ -587,7 +691,12 @@ fun ReviewsScreen(
 }
 
 @Composable
-private fun ReviewCard(review: ReviewItem) {
+private fun ReviewCard(
+    review: ReviewItem,
+    canManage: Boolean = false,
+    onEditClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null
+) {
     val amberGold = Color(0xFFF59E0B)
 
     Card(
@@ -681,12 +790,50 @@ private fun ReviewCard(review: ReviewItem) {
                 lineHeight = 18.sp
             )
 
-            if (review.date.isNotBlank()) {
-                Text(
-                    text = ChunkMetaUtils.formatLocalDate(review.date, review.date.take(10)),
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (review.date.isNotBlank()) {
+                    Text(
+                        text = ChunkMetaUtils.formatLocalDate(review.date, review.date.take(10)),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                if (canManage) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (onEditClick != null) {
+                            IconButton(
+                                onClick = onEditClick,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit Review",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        if (onDeleteClick != null) {
+                            IconButton(
+                                onClick = onDeleteClick,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete Review",
+                                    tint = Color(0xFFEF4444),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

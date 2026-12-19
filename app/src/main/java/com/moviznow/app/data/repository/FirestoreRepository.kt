@@ -740,6 +740,39 @@ class FirestoreRepository(private val context: Context) {
         combined["watched"] = watched
         combined["assignedContent"] = assignedContent
         combined["upcomingSubscriptions"] = upcomingSubscriptions
+        val mergedReviews = linkedMapOf<String, Any>()
+        var newestRu = ""
+        var newestRuMs = 0L
+        orderedDocs.forEach { (_, d) ->
+            val revMap = d["reviews"] as? Map<*, *>
+            val candidateRu = ((revMap?.get("ru") as? String) ?: (d["ru"] as? String)).orEmpty().trim()
+            if (candidateRu.isNotBlank()) {
+                val candidateMs = parseExpirySortMillis(candidateRu)
+                if (candidateMs > newestRuMs || (newestRu.isBlank() && candidateMs > 0L)) {
+                    newestRuMs = candidateMs
+                    newestRu = candidateRu
+                } else if (newestRu.isBlank()) {
+                    newestRu = candidateRu
+                }
+            }
+            revMap?.forEach { (rawId, rawVal) ->
+                val id = rawId?.toString()?.trim().orEmpty()
+                if (id == "ru") return@forEach
+                val m = rawVal as? Map<*, *> ?: return@forEach
+                val t = ((m["t"] as? String) ?: (m["text"] as? String)).orEmpty().trim()
+                val u = ((m["u"] as? String) ?: (m["date"] as? String)).orEmpty().trim()
+                val r = ((m["r"] as? Number) ?: (m["rating"] as? Number))?.toInt()?.coerceIn(1, 5) ?: 5
+                if (id.isNotBlank() && t.isNotBlank()) {
+                    mergedReviews[id] = mapOf("u" to u.ifBlank { nowUtc }, "t" to t, "r" to r)
+                }
+            }
+        }
+        if (newestRu.isNotBlank()) {
+            mergedReviews["ru"] = newestRu
+        }
+        if (mergedReviews.isNotEmpty()) {
+            combined["reviews"] = mergedReviews
+        }
         val mergedClickHistory = ClickHistoryUtils.mergeClickHistoryWithServer(
             serverHistory = orderedDocs.flatMap { (_, d) -> (d["clickHistory"] as? List<*>) ?: emptyList() },
             localHistory = emptyList(),
@@ -3659,6 +3692,18 @@ class FirestoreRepository(private val context: Context) {
                 ?.take(ClickHistoryUtils.MAX_CLICK_HISTORY_ITEMS)
                 ?: emptyList()
 
+            val parsedReviews = linkedMapOf<String, CompactUserReviewEntry>()
+            (data["reviews"] as? Map<*, *>)?.forEach { (rawId, rawVal) ->
+                val id = rawId?.toString()?.trim().orEmpty()
+                val m = rawVal as? Map<*, *> ?: return@forEach
+                val t = ((m["t"] as? String) ?: (m["text"] as? String)).orEmpty().trim()
+                val u = ((m["u"] as? String) ?: (m["date"] as? String)).orEmpty().trim()
+                val r = ((m["r"] as? Number) ?: (m["rating"] as? Number))?.toInt()?.coerceIn(1, 5) ?: 5
+                if (id.isNotBlank() && t.isNotBlank()) {
+                    parsedReviews[id] = CompactUserReviewEntry(u = u, t = t, r = r)
+                }
+            }
+
             return UserProfile(
                 uid = uid,
                 email = (data["email"] as? String).orEmpty(),
@@ -3709,6 +3754,9 @@ class FirestoreRepository(private val context: Context) {
                 watched = (data["watched"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                 upcomingSubscriptions = (data["upcomingSubscriptions"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
                 trialActivated = (data["trialActivated"] as? Boolean) ?: false,
+                reviews = parsedReviews,
+                ru = (((data["reviews"] as? Map<*, *>)?.get("ru") as? String)
+                    ?: (data["ru"] as? String)).orEmpty().trim(),
                 movieRequests = movieReqs,
                 reported_links = reportedLinks,
                 orders = ordersList,
@@ -4140,5 +4188,94 @@ class FirestoreRepository(private val context: Context) {
 
     private fun saveStringList(key: String, values: List<String>) {
         prefs.edit().putString(key, values.joinToString(",")).apply()
+    }
+
+    suspend fun saveUserReview(
+        uid: String,
+        text: String,
+        rating: Int = 5,
+        reviewId: String? = null,
+        city: String? = null
+    ): Result<Pair<String, CompactUserReviewEntry>> {
+        val cleanUid = uid.trim()
+        val cleanText = text.trim()
+        if (cleanUid.isBlank() || cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("User ID and review text are required"))
+        }
+        val safeRating = rating.coerceIn(1, 5)
+        val existingProfile = _currentUserProfile.value
+        val existingIds = existingProfile?.reviews?.keys ?: emptySet()
+        val targetId = reviewId?.trim()?.takeIf { it.matches(Regex("^\\d{6}$")) }
+            ?: run {
+                var candidate = (100000..999999).random().toString()
+                var attempts = 0
+                while (existingIds.contains(candidate) && attempts < 50) {
+                    candidate = (100000..999999).random().toString()
+                    attempts++
+                }
+                candidate
+            }
+        val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+        val entry = CompactUserReviewEntry(u = nowUtc, t = cleanText, r = safeRating)
+        val payload = hashMapOf<String, Any>(
+            "reviews" to mapOf(
+                targetId to mapOf("u" to nowUtc, "t" to cleanText, "r" to safeRating),
+                "ru" to nowUtc
+            ),
+            "updatedAt" to nowUtc,
+            "lastActive" to nowUtc
+        )
+        val cleanCity = city?.trim().orEmpty()
+        if (cleanCity.isNotBlank() && cleanCity != existingProfile?.city.orEmpty()) {
+            payload["city"] = cleanCity
+        }
+        return try {
+            firestore.collection("users").document(cleanUid)
+                .set(payload, com.google.firebase.firestore.SetOptions.merge())
+                .await()
+            if (existingProfile != null && existingProfile.uid == cleanUid) {
+                val updatedMap = existingProfile.reviews.toMutableMap().apply { put(targetId, entry) }
+                val updatedProfile = existingProfile.copy(
+                    reviews = updatedMap,
+                    ru = nowUtc,
+                    city = if (cleanCity.isNotBlank()) cleanCity else existingProfile.city
+                )
+                _currentUserProfile.value = updatedProfile
+                safeStorage.setCachedProfile(updatedProfile)
+            }
+            Result.success(targetId to entry)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserReview(uid: String, reviewId: String): Result<Unit> {
+        val cleanUid = uid.trim()
+        val cleanReviewId = reviewId.trim()
+        if (cleanUid.isBlank() || cleanReviewId.isBlank()) {
+            return Result.failure(IllegalArgumentException("User ID and review ID are required"))
+        }
+        val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
+        return try {
+            firestore.collection("users").document(cleanUid)
+                .update(
+                    mapOf(
+                        "reviews.$cleanReviewId" to com.google.firebase.firestore.FieldValue.delete(),
+                        "reviews.ru" to nowUtc,
+                        "updatedAt" to nowUtc
+                    )
+                )
+                .await()
+            val existingProfile = _currentUserProfile.value
+            if (existingProfile != null && existingProfile.uid == cleanUid) {
+                val updatedMap = existingProfile.reviews.toMutableMap().apply { remove(cleanReviewId) }
+                val updatedProfile = existingProfile.copy(reviews = updatedMap, ru = nowUtc)
+                _currentUserProfile.value = updatedProfile
+                safeStorage.setCachedProfile(updatedProfile)
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 }

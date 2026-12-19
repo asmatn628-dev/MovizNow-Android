@@ -2126,7 +2126,47 @@ class MainActivity : AppCompatActivity() {
                                     ReviewsScreen(
                                         reviews = reviews,
                                         userProfile = userProfile,
-                                        onAddReview = { rev -> catalogRepo.addReview(rev) },
+                                        onAddReview = { rev ->
+                                            val uid = rev.userId.ifBlank { userProfile?.uid.orEmpty() }
+                                            if (uid.isNotBlank()) {
+                                                scope.launch {
+                                                    val res = firestoreRepo.saveUserReview(
+                                                        uid = uid,
+                                                        text = rev.comment.ifBlank { rev.text },
+                                                        rating = rev.rating,
+                                                        reviewId = rev.id,
+                                                        city = rev.city
+                                                    )
+                                                    val saved = res.getOrNull()
+                                                    if (saved != null) {
+                                                        catalogRepo.addReview(
+                                                            rev.copy(
+                                                                id = saved.first,
+                                                                userId = uid,
+                                                                rating = saved.second.r,
+                                                                comment = saved.second.t,
+                                                                date = saved.second.u
+                                                            )
+                                                        )
+                                                    } else {
+                                                        catalogRepo.addReview(rev)
+                                                    }
+                                                }
+                                            } else {
+                                                catalogRepo.addReview(rev)
+                                            }
+                                        },
+                                        onDeleteReview = { rev ->
+                                            val uid = rev.userId.ifBlank { userProfile?.uid.orEmpty() }
+                                            if (uid.isNotBlank() && rev.id.isNotBlank()) {
+                                                scope.launch {
+                                                    firestoreRepo.deleteUserReview(uid, rev.id)
+                                                    catalogRepo.removeReview(rev.id)
+                                                }
+                                            } else if (rev.id.isNotBlank()) {
+                                                catalogRepo.removeReview(rev.id)
+                                            }
+                                        },
                                         onBackClick = { navigateBack() }
                                     )
                                 }

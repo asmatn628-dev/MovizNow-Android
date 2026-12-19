@@ -181,6 +181,14 @@ data class UserDeviceMap(
 )
 
 @Immutable
+@Serializable
+data class CompactUserReviewEntry(
+    val u: String = "",
+    val t: String = "",
+    val r: Int = 5
+)
+
+@Immutable
 data class UserProfile(
     val uid: String = "",
     val email: String = "",
@@ -208,6 +216,8 @@ data class UserProfile(
     val fcmToken: String? = null,
     val lastNotificationCheck: String? = null,
     val notificationPreferences: Map<String, Any>? = null,
+    val reviews: Map<String, CompactUserReviewEntry> = emptyMap(),
+    val ru: String = "",
     val movieRequests: List<MovieRequestRecord> = emptyList(),
     val reported_links: List<ReportedLinkRecord> = emptyList(),
     val orders: List<OrderRecord> = emptyList(),

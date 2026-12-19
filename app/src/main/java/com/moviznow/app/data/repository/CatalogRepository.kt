@@ -796,17 +796,31 @@ class CatalogRepository(private val context: Context) {
             val rList = mutableListOf<ReviewItem>()
 
             fun appendFromJsonObject(rObj: JSONObject, fallbackId: String) {
-                val id = rObj.optString("id", fallbackId).ifBlank { fallbackId }
+                val id = rObj.optString("id", fallbackId).trim().ifBlank { fallbackId }
+                val text = rObj.optString(
+                    "t",
+                    rObj.optString("text", rObj.optString("comment", rObj.optString("feedback", "")))
+                ).trim()
+                if (id.isBlank() || text.isBlank()) return
+                val rawRating = if (rObj.has("r")) rObj.optInt("r", 5) else rObj.optInt("rating", 5)
+                val safeRating = rawRating.coerceIn(1, 5)
+                val date = rObj.optString("u", rObj.optString("date", rObj.optString("createdAt", ""))).trim()
+                val userName = rObj.optString("n", rObj.optString("userName", "User")).trim().ifBlank { "User" }
+                val cityVal = when {
+                    rObj.has("c") && !rObj.isNull("c") -> rObj.optString("c", "").trim()
+                    rObj.has("city") && !rObj.isNull("city") -> rObj.optString("city", "").trim()
+                    else -> ""
+                }.takeIf { it.isNotBlank() }
                 rList.add(
                     ReviewItem(
                         id = id,
                         userId = rObj.optString("userId", ""),
-                        userName = rObj.optString("userName", "MovizNow Fan"),
+                        userName = userName,
                         userEmail = rObj.optString("userEmail", ""),
-                        rating = rObj.optInt("rating", 5),
-                        comment = rObj.optString("comment", rObj.optString("feedback", rObj.optString("text", ""))),
-                        date = rObj.optString("date", rObj.optString("createdAt", "")),
-                        city = rObj.optString("city", null)
+                        rating = safeRating,
+                        comment = text,
+                        date = date,
+                        city = cityVal
                     )
                 )
             }
@@ -2019,9 +2033,13 @@ class CatalogRepository(private val context: Context) {
     }
 
     fun addReview(review: ReviewItem) {
-        val current = _reviews.value.toMutableList()
+        val current = _reviews.value.filterNot { it.id == review.id }.toMutableList()
         current.add(0, review)
         _reviews.value = current
+    }
+
+    fun removeReview(reviewId: String) {
+        _reviews.value = _reviews.value.filterNot { it.id == reviewId }
     }
 
     fun updateContentItem(updatedItem: ContentItem) {

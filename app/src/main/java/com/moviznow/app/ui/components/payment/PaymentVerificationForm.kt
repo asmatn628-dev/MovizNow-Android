@@ -117,6 +117,28 @@ private fun decodeDataUriBitmap(dataUri: String?): Bitmap? {
     }
 }
 
+private fun generateAlphanumericOrderId(existingIds: Set<String> = emptySet()): String {
+    val digits = "0123456789"
+    val letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    val allChars = letters + digits
+    val normalizedExisting = existingIds.map { it.trim().uppercase() }.toSet()
+    repeat(200) {
+        val chars = mutableListOf(
+            letters[Random.nextInt(letters.length)],
+            digits[Random.nextInt(digits.length)]
+        )
+        repeat(4) {
+            chars.add(allChars[Random.nextInt(allChars.length)])
+        }
+        chars.shuffle()
+        val candidate = chars.joinToString("")
+        if (!normalizedExisting.contains(candidate)) {
+            return candidate
+        }
+    }
+    return "M${(10000..99999).random()}"
+}
+
 @Composable
 fun PaymentVerificationForm(
     orderType: String, // "membership" or "content"
@@ -603,7 +625,7 @@ fun PaymentVerificationForm(
                 errorMessage = null
                 isSubmitting = true
 
-                val orderId = "${Random.nextInt(100000, 999999)}"
+                val orderId = generateAlphanumericOrderId(userProfile.orders.map { it.id }.toSet())
                 val newOrder = OrderRecord(
                     id = orderId,
                     userId = userProfile.uid,
