@@ -1915,7 +1915,7 @@ class FirestoreRepository(private val context: Context) {
                     return@launch
                 }
 
-                // Upload screenshot to GitHub via backend FIRST (never store base64 in Firestore)
+                // Upload screenshot to private Cloudflare R2 via backend FIRST (never store base64 in Firestore)
                 val rawDataUri = pendingOrder.paymentScreenshotUrl?.trim()
                 if (!rawDataUri.isNullOrBlank()) {
                     val (uploaded, uploadErr) = uploadOrderScreenshotToBackend(pendingOrder.id, user.uid, rawDataUri)
@@ -2004,7 +2004,7 @@ class FirestoreRepository(private val context: Context) {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // Delete screenshot from GitHub (best-effort)
+                // Delete screenshot from Cloudflare R2 (best-effort)
                 runCatching { deleteOrderScreenshotFromBackend(orderId) }
 
                 val nowUtc = ChunkMetaUtils.getIsoUtcTimestamp()
@@ -3860,6 +3860,55 @@ class FirestoreRepository(private val context: Context) {
                 if (idToken.isNullOrBlank()) {
                     return@withContext false to "Sign in required to upload screenshot."
                 }
+
+                // Decode compressed data URI to raw JPEG bytes (~33% smaller payload than Base64 JSON)
+                val trimmed = imageDataUri.trim()
+                val commaIdx = trimmed.indexOf(',')
+                val base64Part = if (trimmed.startsWith("data:", ignoreCase = true) && commaIdx > 0) {
+                    trimmed.substring(commaIdx + 1)
+                } else {
+                    trimmed
+                }
+                val rawBytes = runCatching {
+                    android.util.Base64.decode(base64Part, android.util.Base64.DEFAULT)
+                }.getOrNull()
+
+                if (rawBytes != null && rawBytes.isNotEmpty()) {
+                    val mime = when {
+                        trimmed.startsWith("data:image/png", ignoreCase = true) -> "image/png"
+                        trimmed.startsWith("data:image/webp", ignoreCase = true) -> "image/webp"
+                        else -> "image/jpeg"
+                    }
+                    val encodedOrderId = java.net.URLEncoder.encode(orderId, "UTF-8")
+                    val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
+                    val binUrl = java.net.URL(
+                        com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/upload-screenshot?orderId=$encodedOrderId&userId=$encodedUserId")
+                    )
+                    val binConn = (binUrl.openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 15_000
+                        readTimeout = 20_000
+                        doOutput = true
+                        setFixedLengthStreamingMode(rawBytes.size)
+                        setRequestProperty("Content-Type", mime)
+                        setRequestProperty("Authorization", "Bearer $idToken")
+                    }
+                    binConn.outputStream.use { os -> os.write(rawBytes) }
+                    val binCode = binConn.responseCode
+                    val binStream = if (binCode in 200..299) binConn.inputStream else binConn.errorStream
+                    val binResp = binStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    binConn.disconnect()
+
+                    if (binCode in 200..299) {
+                        return@withContext true to null
+                    }
+                    if (binCode != 400 && binCode != 415) {
+                        val err = runCatching { org.json.JSONObject(binResp).optString("error") }.getOrNull()
+                        return@withContext false to (err?.takeIf { it.isNotBlank() } ?: "Screenshot upload failed ($binCode)")
+                    }
+                }
+
+                // Fallback to legacy JSON payload if backend endpoint does not accept raw binary yet
                 val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/upload-screenshot"))
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"

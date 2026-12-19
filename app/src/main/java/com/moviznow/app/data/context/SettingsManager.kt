@@ -131,9 +131,49 @@ class SettingsManager(private val context: Context) {
         }
     }
 
+    fun getCachedSettingsVersion(): String {
+        val fromPrefs = prefs.getString("cached_settings_version", null)?.trim().orEmpty()
+        if (fromPrefs.isNotEmpty()) return fromPrefs
+        return safeStorage.getCachedSettingsVersion()?.toString()?.trim().orEmpty()
+    }
+
+    fun hasCachedPublicSettings(): Boolean = hasSyncedScrollingText()
+
+    fun applyRemotePublicSettingsJson(json: JSONObject, version: String): Boolean {
+        return try {
+            val parsed = parseSettingsJson(json)
+            var supNum = parsed.supportNumber
+            if (supNum == "3363284466" || supNum == "03363284466") {
+                supNum = "3416286423"
+            }
+            val merged = parsed.copy(
+                supportNumber = supNum,
+                bankAccounts = if (json.has("bankAccounts") && (json.optJSONArray("bankAccounts")?.length() ?: 0) > 0) {
+                    parsed.bankAccounts
+                } else {
+                    _settings.value.bankAccounts
+                },
+                githubToken = parsed.githubToken.ifBlank { _settings.value.githubToken }
+            )
+            com.moviznow.app.data.util.ContentFormatters.activeSupportNumber =
+                com.moviznow.app.data.util.ContentFormatters.formatContactNumber(merged.supportNumber)
+            _settings.value = merged
+            saveSettingsToPrefs(merged)
+            val cleanVer = version.trim()
+            if (cleanVer.isNotEmpty()) {
+                prefs.edit().putString("cached_settings_version", cleanVer).apply()
+                safeStorage.setCachedSettingsVersion(cleanVer)
+            }
+            true
+        } catch (e: Exception) {
+            lastException = e
+            false
+        }
+    }
+
     /**
      * Checks whether the local cache exists and already includes the `scrollingText` field and schemaVersion >= 2.
-     * Ensures stale caches from earlier app builds automatically fetch the latest Firestore settings.
+     * Ensures stale caches from earlier app builds automatically fetch the latest settings.
      */
     fun hasSyncedScrollingText(): Boolean {
         val raw = prefs.getString("cached_app_settings", null)

@@ -4,7 +4,7 @@ A native Android application (`com.moviznow.app`) built with Kotlin and Jetpack 
 
 ## Features
 
-- **GitHub Cloud & Disk Storage Driven**: Over 1,000+ movies and web series fetched directly from private GitHub repo `moviznow/MovizNow` (`data/` folder) and cached locally on device for fast fuzzy search and offline viewing. Saves ~3 MB in APK size.
+- **Cloudflare R2 & Disk Storage Driven**: Over 1,000+ movies and web series fetched directly from Cloudflare R2 (`data/` folder via Web proxy) and cached locally on device for fast fuzzy search and offline viewing. Saves ~3 MB in APK size.
 - **HubCloud Link Extraction**: On-device extraction and normalization for HubCloud, VCloud, and mirror streaming servers.
 - **Versatile Playback Engine**:
   - Embedded **Media3 (ExoPlayer)** with playback controls, timeline scrubbing, and audio options.
@@ -32,9 +32,9 @@ A native Android application (`com.moviznow.app`) built with Kotlin and Jetpack 
   - Exact MovizNow adaptive launcher icon and in-app brand logos.
   - Material 3 theming with Emerald `#10B981` accents and deep Zinc surfaces.
 
-## GitHub Over-The-Air (OTA) Content Synchronization
+## Cloudflare R2 Over-The-Air (OTA) Content Synchronization
 
-When you publish or edit movies, series, or reviews on GitHub, the entire app synchronizes automatically using a lightweight content version contract:
+When you publish or edit movies, series, or reviews in Cloudflare R2, the entire app synchronizes automatically using a lightweight content version contract:
 
 ### How to push new content to all users:
 
@@ -57,7 +57,7 @@ When you publish or edit movies, series, or reviews on GitHub, the entire app sy
    ```
 
 ### How the app receives it:
-- **Zero-Waste Startup Check**: On launch, the app checks `POST /api/github/check-version` against `data/version.json`. If local chunk and auxiliary versions match, no files are downloaded.
+- **Zero-Waste Startup Check**: On launch, the app checks `POST /api/r2/check-version` against `data/version.json`. If local chunk and auxiliary versions match, no files are downloaded.
 - **Automatic Incremental Sync**: When versions change, only updated chunks/metadata/collections/reviews are downloaded, persisted locally, and merged into memory.
 - **Manual Sync**: Users and admins can also trigger an immediate sync at any time from **Settings -> Sync Movie Catalog**.
 

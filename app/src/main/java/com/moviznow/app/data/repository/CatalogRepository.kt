@@ -979,7 +979,7 @@ class CatalogRepository(private val context: Context) {
     }
 
     /**
-     * Incremental catalog synchronization via Web R2 proxy (`POST /api/github/check-version`):
+     * Incremental catalog synchronization via Web R2 proxy (`POST /api/r2/check-version`):
      * - Sends `clientState` (per-chunk versions + metadata/collections/reviews versions).
      * - Server downloads ONLY changed/missing R2 objects, strips raw link URLs, and returns gzipped diff.
      * - Android sanitizes & persists updated chunks atomically on disk and hot-reloads affected chunks.
@@ -1007,9 +1007,13 @@ class CatalogRepository(private val context: Context) {
                 val currentExportedAtPkt = _lastExportedAtPkt.value.ifEmpty {
                     prefs.getString("last_exported_at_pkt", "") ?: ""
                 }.trim()
+                val settingsManager = (context.applicationContext as? com.moviznow.app.MovizNowApp)?.settingsManager
                 val currentMetadataVersion = (prefs.getString("last_metadata_version", "") ?: "").trim()
                 val currentCollectionsVersion = (prefs.getString("last_collections_version", "") ?: "").trim()
                 val currentReviewsVersion = (prefs.getString("last_user_reviews_version", "") ?: "").trim()
+                val currentSettingsVersion = (settingsManager?.getCachedSettingsVersion()
+                    ?.ifEmpty { prefs.getString("last_settings_version", "") ?: "" }
+                    ?: (prefs.getString("last_settings_version", "") ?: "")).trim()
 
                 val savedChunkVersions = mutableMapOf<String, String>()
                 if (!effectiveForce) {
@@ -1035,6 +1039,7 @@ class CatalogRepository(private val context: Context) {
                 val hasMetadataDisk = !effectiveForce && metadataCacheFile.exists() && metadataCacheFile.length() > 0L
                 val hasCollectionsDisk = !effectiveForce && collectionsCacheFile.exists() && collectionsCacheFile.length() > 0L
                 val hasReviewsDisk = !effectiveForce && reviewsCacheFile.exists() && reviewsCacheFile.length() > 0L
+                val hasSettingsDisk = !effectiveForce && (settingsManager?.hasCachedPublicSettings() == true)
 
                 val hasChunkDiskCache = savedChunkVersions.isNotEmpty() && hasMetadataDisk
 
@@ -1042,7 +1047,8 @@ class CatalogRepository(private val context: Context) {
                     hasChunkDiskCache &&
                         _contentItems.value.isNotEmpty() &&
                         hasCollectionsDisk &&
-                        hasReviewsDisk
+                        hasReviewsDisk &&
+                        hasSettingsDisk
 
                 if (!effectiveForce && hasCompleteLocalCache && (System.currentTimeMillis() - lastSuccessfulCheckAtMs) < minBackgroundCheckIntervalMs) {
                     val pktDisplay = if (currentExportedAtPkt.isNotEmpty()) " ($currentExportedAtPkt)" else ""
@@ -1065,6 +1071,7 @@ class CatalogRepository(private val context: Context) {
                     put("metadata", if (!effectiveForce && hasMetadataDisk) currentMetadataVersion else "")
                     put("Collections", if (!effectiveForce && hasCollectionsDisk) currentCollectionsVersion else "")
                     put("UserReviews", if (!effectiveForce && hasReviewsDisk) currentReviewsVersion else "")
+                    put("Settings", if (!effectiveForce && hasSettingsDisk) currentSettingsVersion else "")
                 }
 
                 val respJson = remoteTransport.syncCatalogViaApi(
@@ -1101,7 +1108,7 @@ class CatalogRepository(private val context: Context) {
                 val isUpdated = respJson.optBoolean("updated", false)
                 val mode = respJson.optString("mode", "").trim().lowercase()
 
-                if (!effectiveForce && !isUpdated && hasCompleteLocalCache) {
+                if (!effectiveForce && !isUpdated && (hasCompleteLocalCache || _contentItems.value.isNotEmpty())) {
                     val now = System.currentTimeMillis()
                     lastSuccessfulCheckAtMs = now
                     recordContentCheckTime(now)
@@ -1148,10 +1155,12 @@ class CatalogRepository(private val context: Context) {
                     val manifestMetaVer = parseCompactEntryTimestamp(manifestObj?.optString("metadata", ""))
                     val manifestCollectionsVer = parseCompactEntryTimestamp(manifestObj?.optString("Collections", ""))
                     val manifestUserReviewsVer = parseCompactEntryTimestamp(manifestObj?.optString("UserReviews", ""))
+                    val manifestSettingsVer = parseCompactEntryTimestamp(manifestObj?.optString("Settings", ""))
 
                     var nextMetadataVer = currentMetadataVersion
                     var nextCollectionsVer = currentCollectionsVersion
                     var nextReviewsVer = currentReviewsVersion
+                    var nextSettingsVer = currentSettingsVersion
 
                     val metaObj = respJson.optJSONObject("metadata")
                     val metaBodyToWrite = if (metaObj != null) {
@@ -1227,6 +1236,15 @@ class CatalogRepository(private val context: Context) {
                         else -> null
                     }
 
+                    val settingsObj = respJson.optJSONObject("settings")
+                    if (settingsObj != null) {
+                        val resolvedSettingsVer = manifestSettingsVer
+                            .ifEmpty { settingsObj.optString("updatedAt", effectiveSyncedAt).trim() }
+                        if (settingsManager?.applyRemotePublicSettingsJson(settingsObj, resolvedSettingsVer) == true) {
+                            nextSettingsVer = resolvedSettingsVer
+                        }
+                    }
+
                     val canUpdateIncrementallyInMemory = (metaBodyToWrite == null) &&
                         !effectiveForce &&
                         parsedChunkItemsCache.isNotEmpty() &&
@@ -1297,6 +1315,7 @@ class CatalogRepository(private val context: Context) {
                         .putString("last_metadata_version", nextMetadataVer)
                         .putString("last_collections_version", nextCollectionsVer)
                         .putString("last_user_reviews_version", nextReviewsVer)
+                        .putString("last_settings_version", nextSettingsVer)
                         .remove("last_reviews_version")
                         .putString("last_exported_at_utc", effectiveSyncedAt)
                         .putString("last_exported_at_pkt", effectiveSyncedAtPkt)
@@ -1310,13 +1329,22 @@ class CatalogRepository(private val context: Context) {
                     _lastExportedAtPkt.value = effectiveSyncedAtPkt
                     _isLoaded.value = true
 
+                    val catalogOrCollectionsChanged = metaBodyToWrite != null ||
+                        validChunksToWrite.isNotEmpty() ||
+                        removedSet.isNotEmpty() ||
+                        collBodyToWrite != null
+
                     val count = _contentItems.value.size
                     val pktMsg = if (effectiveSyncedAtPkt.isNotEmpty()) " (Updated: $effectiveSyncedAtPkt)" else ""
                     return@withLock com.moviznow.app.data.model.CatalogSyncResult(
                         isSuccess = true,
                         itemCount = count,
-                        message = "Catalog successfully synchronized$pktMsg",
-                        isUpToDate = false,
+                        message = if (catalogOrCollectionsChanged) {
+                            "Catalog successfully synchronized$pktMsg"
+                        } else {
+                            "Catalog is already up to date$pktMsg"
+                        },
+                        isUpToDate = !catalogOrCollectionsChanged,
                         exportedAt = effectiveSyncedAt,
                         exportedAtPkt = effectiveSyncedAtPkt
                     )
@@ -1347,7 +1375,7 @@ class CatalogRepository(private val context: Context) {
     }
 
     /**
-     * Resets local disk cache and forces a fresh sync from GitHub moviznow/MovizNow repository.
+     * Resets local disk cache and forces a fresh sync from Cloudflare R2 storage.
      */
     suspend fun clearCatalogCache(): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -1390,7 +1418,7 @@ class CatalogRepository(private val context: Context) {
             _lastExportedAt.value = ""
             _lastExportedAtPkt.value = ""
 
-            // Re-sync fresh directly from GitHub
+            // Re-sync fresh directly from Cloudflare R2
             checkAndSyncCatalog(force = true)
             true
         } catch (e: Exception) {

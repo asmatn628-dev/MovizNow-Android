@@ -886,7 +886,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Load and sync catalog from GitHub once userProfile is resolved (playback remains gated by RoleUtils)
+                // Load and sync catalog from Cloudflare R2 once userProfile is resolved (playback remains gated by RoleUtils)
                 LaunchedEffect(activeAuthUid, userProfile?.uid, userProfile?.role, userProfile?.status, userProfile?.expiryDate) {
                     val uid = activeAuthUid
                     if (uid.isNullOrBlank()) return@LaunchedEffect

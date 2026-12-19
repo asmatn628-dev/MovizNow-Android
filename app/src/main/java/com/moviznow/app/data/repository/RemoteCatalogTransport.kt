@@ -27,7 +27,7 @@ class RemoteCatalogTransport(context: Context) {
     companion object {
         private const val TAG = "RemoteCatalogTransport"
         val BASE_API_URL: String get() = com.moviznow.app.util.MovizNowDomains.baseUrl
-        val CHECK_VERSION_API_URL: String get() = "$BASE_API_URL/api/github/check-version"
+        val CHECK_VERSION_API_URL: String get() = "$BASE_API_URL/api/r2/check-version"
         val CATALOG_ITEM_API_URL: String get() = "$BASE_API_URL/api/catalog/item"
         val APK_INFO_API_URL: String get() = "$BASE_API_URL/api/github/apk-info"
 
@@ -95,7 +95,7 @@ class RemoteCatalogTransport(context: Context) {
     }
 
     /**
-     * Calls Web's R2 proxy endpoint (`POST /api/github/check-version`) with `clientState`
+     * Calls Web's R2 proxy endpoint (`POST /api/r2/check-version`) with `clientState`
      * so only changed/missing chunks, metadata, collections, and reviews are downloaded.
      */
     suspend fun syncCatalogViaApi(
