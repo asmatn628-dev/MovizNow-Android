@@ -376,7 +376,9 @@ fun TrailerVideoPopupModal(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { exoPlayer.release() }
-            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            if (activity?.isChangingConfigurations != true) {
+                runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            }
         }
     }
 

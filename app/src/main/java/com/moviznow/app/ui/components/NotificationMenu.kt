@@ -400,10 +400,16 @@ private fun NotificationItemRow(
         verticalAlignment = Alignment.Top
     ) {
         // Thumbnail poster
-        if (!notification.posterUrl.isNullOrEmpty()) {
+        val resolvedNotifPoster = remember(notification.posterUrl, notification.contentId) {
+            com.moviznow.app.data.util.PosterUrlUtils.resolvePosterUrl(
+                notification.posterUrl,
+                notification.contentId
+            )
+        }
+        if (resolvedNotifPoster.isNotEmpty()) {
             val ctx = LocalContext.current
-            val thumbReq = remember(notification.posterUrl) {
-                buildPosterImageRequest(ctx, notification.posterUrl, isSmall = true)
+            val thumbReq = remember(resolvedNotifPoster) {
+                buildPosterImageRequest(ctx, resolvedNotifPoster, isSmall = true)
             }
             AsyncImage(
                 model = thumbReq,

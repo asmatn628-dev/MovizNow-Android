@@ -453,7 +453,8 @@ private fun InAppPlayerContent(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
     val viewConfig = LocalViewConfiguration.current
 
     // Key used for saving/resuming playback progress regardless of quality or server switches
@@ -1619,7 +1620,9 @@ private fun InAppPlayerContent(
                 lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 dialogWindow.attributes = lp
             }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (activity?.isChangingConfigurations != true) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 

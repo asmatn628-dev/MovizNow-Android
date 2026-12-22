@@ -27,6 +27,7 @@ import com.google.firebase.messaging.RemoteMessage
 import com.moviznow.app.MainActivity
 import com.moviznow.app.R
 import com.moviznow.app.data.util.ChunkMetaUtils
+import com.moviznow.app.data.util.PosterUrlUtils
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.util.DeepLinkDestination
 import com.moviznow.app.util.DeepLinkManager
@@ -1398,13 +1399,14 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         val title = rawTitle ?: "MovizNow"
         val body = rawBody ?: "Tap to open on MovizNow!"
 
-        val posterUrl = listOf(
+        val rawPosterUrl = listOf(
             dataMap["posterUrl"],
             dataMap["imageUrl"],
             dataMap["image"],
             dataMap["poster"],
             remoteMessage.notification?.imageUrl?.toString()
         ).firstOrNull { !it.isNullOrBlank() }?.trim()
+        val posterUrl = PosterUrlUtils.resolvePosterUrl(rawPosterUrl, dataMap["contentId"]).takeIf { it.isNotBlank() }
 
         val destination = DeepLinkManager.resolveDestinationFromDataMap(dataMap)
         val canonicalUri = DeepLinkManager.toCanonicalUri(destination)

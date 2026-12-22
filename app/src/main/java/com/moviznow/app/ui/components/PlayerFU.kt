@@ -146,7 +146,8 @@ private fun PlayerFuContent(
     val window = remember(activity) { activity?.window }
     val currentStreamUrl by rememberUpdatedState(streamUrl)
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
@@ -174,6 +175,17 @@ private fun PlayerFuContent(
         }
     }
 
+    // Re-apply immersive fullscreen system bars whenever orientation transitions (e.g. rotating to landscape)
+    LaunchedEffect(window, view, isLandscape) {
+        if (window != null) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            val controller = WindowInsetsControllerCompat(window, view)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     // Immersive fullscreen system bars; restore bars, keepScreenOn & orientation when exiting PlayerFU
     DisposableEffect(window, activity, view) {
         if (window != null) {
@@ -191,7 +203,9 @@ private fun PlayerFuContent(
                 val controller = WindowInsetsControllerCompat(window, view)
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (activity?.isChangingConfigurations != true) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 
@@ -553,20 +567,25 @@ private fun PlayerFuContent(
                 },
                 update = { container ->
                     container.keepScreenOn = keepDisplayOn
-                    container.removeAllViews()
-                    customFullscreenView?.let { fsView ->
-                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                    val fsView = customFullscreenView
+                    if (fsView != null) {
+                        if (container.childCount != 1 || container.getChildAt(0) !== fsView) {
+                            container.removeAllViews()
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            container.addView(
+                                fsView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
                         fsView.keepScreenOn = keepDisplayOn
                         fsView.isLongClickable = false
                         fsView.isHapticFeedbackEnabled = false
                         fsView.setOnLongClickListener { true }
-                        container.addView(
-                            fsView,
-                            FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        )
+                    } else if (container.childCount > 0) {
+                        container.removeAllViews()
                     }
                 },
                 modifier = Modifier.fillMaxSize()

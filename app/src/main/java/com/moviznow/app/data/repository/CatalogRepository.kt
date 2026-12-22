@@ -3,6 +3,7 @@ package com.moviznow.app.data.repository
 import android.content.Context
 import com.moviznow.app.data.model.*
 import com.moviznow.app.data.util.CatalogLinkSanitizer
+import com.moviznow.app.data.util.PosterUrlUtils
 import com.moviznow.app.data.util.ReviewsViewUtils
 import com.moviznow.app.data.util.ScheduledDeleteReviewEntry
 import kotlinx.coroutines.Dispatchers
@@ -1544,7 +1545,9 @@ class CatalogRepository(private val context: Context) {
         val title = firstNonBlankString(obj, "tit", "title")
         val secondTitle = firstNonBlankString(obj, "secondTitle")
         val description = firstNonBlankString(obj, "dsc", "plot", "description")
-        val posterUrl = firstNonBlankString(obj, "pos", "posterUrl")
+        val rawPosterUrl = firstNonBlankString(obj, "pos", "posterUrl")
+        val rawUpdatedAtForPoster = firstNonBlankString(obj, "updatedAt", "upd", "createdAt", "cre")
+        val posterUrl = PosterUrlUtils.resolvePosterUrl(rawPosterUrl, id, rawUpdatedAtForPoster)
         val backdropUrl = firstNonBlankString(obj, "backdropUrl")
         val trailerUrl = firstNonBlankString(obj, "trai", "trailerUrl")
         val rawSampleUrl = firstNonBlankString(obj, "smp", "sampleUrl")
