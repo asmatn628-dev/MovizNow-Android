@@ -320,6 +320,19 @@ class MainActivity : AppCompatActivity() {
         dispatchIntentDeepLink(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        val app = application as? MovizNowApp
+        val profile = app?.firestoreRepository?.currentUserProfile?.value
+        val uid = profile?.uid ?: FirebaseAuth.getInstance().currentUser?.uid
+        com.moviznow.app.data.service.MovizFirebaseMessagingService.checkAndHandleNotificationEnabledTransitionAsync(
+            context = this,
+            explicitUserId = uid,
+            explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
+            forceHandle = false
+        )
+    }
+
     @Suppress("DEPRECATION")
     override fun onRequestPermissionsResult(
         requestCode: Int,
@@ -334,14 +347,12 @@ class MainActivity : AppCompatActivity() {
             val app = application as? MovizNowApp
             val profile = app?.firestoreRepository?.currentUserProfile?.value
             val uid = profile?.uid ?: FirebaseAuth.getInstance().currentUser?.uid
-            if (!uid.isNullOrBlank()) {
-                com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
-                    context = this,
-                    explicitUserId = uid,
-                    explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
-                    forceFirestoreSync = false
-                )
-            }
+            com.moviznow.app.data.service.MovizFirebaseMessagingService.checkAndHandleNotificationEnabledTransitionAsync(
+                context = this,
+                explicitUserId = uid,
+                explicitUserEmail = profile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
+                forceHandle = true
+            )
         }
     }
 
@@ -385,8 +396,10 @@ class MainActivity : AppCompatActivity() {
         // Extract deep link from App Link URI or FCM notification Intent extras
         dispatchIntentDeepLink(intent)
 
-        // Initialize FCM token registration and topic subscription
-        com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(this)
+        // Initialize FCM token registration and topic subscription (defer to onResume when notifications were just re-enabled)
+        if (!com.moviznow.app.data.service.MovizFirebaseMessagingService.shouldDeferInitialFcmSyncForPermissionTransition(this)) {
+            com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(this)
+        }
 
         // Note: POST_NOTIFICATIONS runtime permission is requested via the contextual
         // in-app NotificationPermissionPrompt (at high-intent moments like pending order,
@@ -2940,12 +2953,14 @@ class MainActivity : AppCompatActivity() {
                                 userProfile = userProfile,
                                 onEnableNotifications = {
                                     coroutineScope.launch {
-                                        firestoreRepo.enableFcmNotificationsCompact()
-                                        com.moviznow.app.data.service.MovizFirebaseMessagingService.syncFcmTokenWithBackend(
+                                        com.moviznow.app.data.service.MovizFirebaseMessagingService.handleNotificationEnabledTransition(
                                             context = this@MainActivity,
                                             explicitUserId = activeAuthUid,
                                             explicitUserEmail = userProfile?.email ?: FirebaseAuth.getInstance().currentUser?.email,
-                                            forceFirestoreSync = true
+                                            forceHandle = true,
+                                            onBeforeSyncEnablePrefs = {
+                                                firestoreRepo.enableFcmNotificationsCompact()
+                                            }
                                         )
                                     }
                                 },

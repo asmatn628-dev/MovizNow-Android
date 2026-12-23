@@ -51,6 +51,9 @@ import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.moviznow.app.ui.theme.Emerald500
 import kotlinx.coroutines.launch
 
@@ -182,6 +185,54 @@ fun SettingsScreen(
         } finally {
             isCheckingAndroidFcm = false
         }
+    }
+
+    val settingsLifecycleOwner = LocalLifecycleOwner.current
+    var prevSettingsNotifEnabled by remember {
+        mutableStateOf(
+            com.moviznow.app.data.service.MovizFirebaseMessagingService.hasSystemNotificationPermission(context)
+        )
+    }
+    DisposableEffect(settingsLifecycleOwner, userProfile?.uid, userProfile?.email) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowEnabled = com.moviznow.app.data.service.MovizFirebaseMessagingService.hasSystemNotificationPermission(context)
+                val wasEnabled = prevSettingsNotifEnabled
+                prevSettingsNotifEnabled = nowEnabled
+                if (nowEnabled && !wasEnabled) {
+                    isCheckingAndroidFcm = true
+                    androidFcmNotice = null
+                    coroutineScope.launch {
+                        try {
+                            val uidArg = userProfile?.uid?.takeIf { it.isNotBlank() && !userProfile.isGuest }
+                            val emailArg = userProfile?.email?.takeIf { it.isNotBlank() }
+                            val handledOk = com.moviznow.app.data.service.MovizFirebaseMessagingService.handleNotificationEnabledTransition(
+                                context = context,
+                                explicitUserId = uidArg,
+                                explicitUserEmail = emailArg,
+                                forceHandle = true
+                            )
+                            val status = com.moviznow.app.data.service.MovizFirebaseMessagingService.checkAndroidFcmStatus(
+                                context = context,
+                                explicitUserId = uidArg,
+                                explicitUserEmail = emailArg
+                            )
+                            androidFcmStatus = status
+                            androidFcmNotice = if (handledOk && status.registryMatchesLive) {
+                                true to "Notifications enabled — profile refreshed & new FCM token synced."
+                            } else {
+                                false to "Notifications enabled — retry syncing FCM token when online."
+                            }
+                        } catch (_: Exception) {
+                        } finally {
+                            isCheckingAndroidFcm = false
+                        }
+                    }
+                }
+            }
+        }
+        settingsLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun triggerCheckAndSyncAndroidFcm() {

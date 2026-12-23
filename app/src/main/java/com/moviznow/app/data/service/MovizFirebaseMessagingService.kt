@@ -40,6 +40,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -83,12 +84,20 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
         private const val KEY_SYNCED_AT = "fcm_registry_synced_at_v3"
         private const val KEY_DEVICE_ID = "fcm_android_device_id"
         private const val KEY_LAST_SENT_TOKEN = "fcm_last_sent_token_v3"
+        private const val KEY_LAST_NOTIF_PERM_ENABLED = "last_system_notif_permission_enabled"
         private const val RECENT_SYNC_DEDUP_MS = 5_000L
+        private const val PERMISSION_TRANSITION_DEDUP_MS = 5_000L
         private const val CACHE_SYNC_TTL_MS = 24L * 60L * 60L * 1000L
         private const val SESSION_REGISTRY_VERIFY_INTERVAL_MS = 10L * 60L * 1000L
         private const val LOGIN_ROTATION_DEDUP_MS = 15_000L
         private const val MAX_TOKENS_PER_REGISTRY = 1500
         private const val OVERFLOW_THRESHOLD = 1450
+
+        private val permissionTransitionMutex = Mutex()
+        @Volatile
+        private var lastPermissionTransitionHandledAtMs: Long = 0L
+        @Volatile
+        private var lastPermissionTransitionResult: Boolean = false
 
         private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val firestoreSyncMutex = Mutex()
@@ -376,7 +385,8 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
             explicitUserId: String? = null,
             explicitUserEmail: String? = null,
             forceFirestoreSync: Boolean = false,
-            rotateToken: Boolean = false
+            rotateToken: Boolean = false,
+            bypassRotationDedup: Boolean = false
         ): String? {
             return firestoreSyncMutex.withLock {
                 val safeStorage = SafeStorage.getInstance(appContext)
@@ -409,13 +419,16 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 val nowMs = System.currentTimeMillis()
 
                 var effectiveRotate = rotateToken
-                if (effectiveRotate && !isGuest && !userId.isNullOrBlank()) {
+                if (effectiveRotate && !bypassRotationDedup && !isGuest && !userId.isNullOrBlank()) {
                     if (lastLoginRotatedUid == userId && (nowMs - lastLoginRotatedAtMs) < LOGIN_ROTATION_DEDUP_MS) {
                         effectiveRotate = false
                     } else {
                         lastLoginRotatedUid = userId
                         lastLoginRotatedAtMs = nowMs
                     }
+                } else if (effectiveRotate && !isGuest && !userId.isNullOrBlank()) {
+                    lastLoginRotatedUid = userId
+                    lastLoginRotatedAtMs = nowMs
                 }
 
                 if (effectiveRotate && isNetworkAvailable(appContext)) {
@@ -590,6 +603,135 @@ class MovizFirebaseMessagingService : FirebaseMessagingService() {
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             } else {
                 true
+            }
+        }
+
+        /**
+         * Returns true when notifications were previously recorded as disabled and are now
+         * enabled at the OS level, so cold-start onCreate should defer to onResume's
+         * handleNotificationEnabledTransition (avoiding a racing old-token sync).
+         */
+        fun shouldDeferInitialFcmSyncForPermissionTransition(context: Context): Boolean {
+            val appCtx = context.applicationContext
+            val prevRaw = SafeStorage.getInstance(appCtx).getItem(KEY_LAST_NOTIF_PERM_ENABLED)
+            return prevRaw == "false" && hasSystemNotificationPermission(appCtx)
+        }
+
+        fun checkAndHandleNotificationEnabledTransitionAsync(
+            context: Context,
+            explicitUserId: String? = null,
+            explicitUserEmail: String? = null,
+            forceHandle: Boolean = false
+        ) {
+            val appCtx = context.applicationContext
+            serviceScope.launch {
+                handleNotificationEnabledTransition(
+                    context = appCtx,
+                    explicitUserId = explicitUserId,
+                    explicitUserEmail = explicitUserEmail,
+                    forceHandle = forceHandle
+                )
+            }
+        }
+
+        /**
+         * Detects when Android system notifications transition from disabled -> enabled
+         * (or executes immediately when [forceHandle] is true).
+         * Refreshes the signed-in user profile, deletes the stale token to mint a brand-new
+         * FCM token, and force-syncs the new token to backend + Firestore registry + topics.
+         */
+        suspend fun handleNotificationEnabledTransition(
+            context: Context,
+            explicitUserId: String? = null,
+            explicitUserEmail: String? = null,
+            forceHandle: Boolean = false,
+            onBeforeSyncEnablePrefs: (suspend () -> Unit)? = null
+        ): Boolean = withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            val safeStorage = SafeStorage.getInstance(appCtx)
+            permissionTransitionMutex.withLock {
+                val currentlyEnabled = hasSystemNotificationPermission(appCtx)
+                val prevRaw = safeStorage.getItem(KEY_LAST_NOTIF_PERM_ENABLED)
+                safeStorage.setItem(KEY_LAST_NOTIF_PERM_ENABLED, currentlyEnabled.toString())
+
+                if (!currentlyEnabled) {
+                    return@withLock false
+                }
+
+                val didTransition = prevRaw == "false"
+                if (!forceHandle && !didTransition) {
+                    return@withLock false
+                }
+
+                val nowMs = System.currentTimeMillis()
+                if (
+                    lastPermissionTransitionResult &&
+                    lastPermissionTransitionHandledAtMs > 0L &&
+                    (nowMs - lastPermissionTransitionHandledAtMs) < PERMISSION_TRANSITION_DEDUP_MS
+                ) {
+                    return@withLock true
+                }
+
+                ensureNotificationChannel(appCtx)
+
+                val app = appCtx as? com.moviznow.app.MovizNowApp
+                val cachedProfile = safeStorage.getCachedProfile()
+                val currentUser = try {
+                    FirebaseAuth.getInstance().currentUser
+                } catch (_: Exception) {
+                    null
+                }
+                val validCachedUid = cachedProfile?.uid
+                    ?.takeIf { it.isNotBlank() && it != "guest" && it != "anonymous" }
+                    ?.takeIf { currentUser != null || it.startsWith("user_") }
+                val resolvedUid = explicitUserId?.takeIf { it.isNotBlank() && it != "guest" && it != "anonymous" }
+                    ?: validCachedUid
+                    ?: currentUser?.uid?.takeIf { it.isNotBlank() }
+
+                safeStorage.removeItem(KEY_SYNCED_SIG)
+                safeStorage.removeItem(KEY_SYNCED_AT)
+                lastSyncedSignature = null
+                lastSyncedAtMs = 0L
+                lastSessionVerifiedSignature = null
+                lastSessionVerifiedAtMs = 0L
+
+                if (!resolvedUid.isNullOrBlank()) {
+                    try {
+                        app?.firestoreRepository?.fetchUserProfileDirect(resolvedUid)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Profile refresh after enabling notifications warning: ${e.message}")
+                    }
+                }
+
+                if (onBeforeSyncEnablePrefs != null) {
+                    try {
+                        onBeforeSyncEnablePrefs()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Enable FCM prefs warning: ${e.message}")
+                    }
+                }
+
+                val refreshedProfile = safeStorage.getCachedProfile()
+                val finalEmail = refreshedProfile?.email?.takeIf { it.isNotBlank() }
+                    ?: explicitUserEmail?.takeIf { it.isNotBlank() }
+                    ?: currentUser?.email?.takeIf { it.isNotBlank() }
+
+                val token = syncFcmTokenInternal(
+                    appContext = appCtx,
+                    explicitUserId = resolvedUid,
+                    explicitUserEmail = finalEmail,
+                    forceFirestoreSync = true,
+                    rotateToken = true,
+                    bypassRotationDedup = true
+                )
+                val succeeded = !token.isNullOrBlank()
+                lastPermissionTransitionResult = succeeded
+                lastPermissionTransitionHandledAtMs = System.currentTimeMillis()
+                succeeded
             }
         }
 

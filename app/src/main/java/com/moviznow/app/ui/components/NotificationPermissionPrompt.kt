@@ -117,6 +117,7 @@ fun NotificationPermissionPrompt(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        safeStorage.setItem("last_system_notif_permission_enabled", granted.toString())
         if (granted) {
             isGranted = true
             isDenied = false
@@ -147,19 +148,22 @@ fun NotificationPermissionPrompt(
     }
 
     // Re-check system notification permission whenever returning from Android App Settings
+    var prevSystemPermEnabled by remember { mutableStateOf(checkHasSystemPermission()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, userProfile?.uid) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                if (checkHasSystemPermission()) {
-                    if (isVisible || isDenied) {
-                        isDenied = false
-                        isVisible = false
-                        dismissedInSession = false
-                        safeStorage.setItem("notifications_prompt_acknowledged", "true")
-                        safeStorage.removeItem("notif_prompt_snoozed_until")
-                        onEnableNotifications()
-                    }
+                val nowEnabled = checkHasSystemPermission()
+                val wasEnabled = prevSystemPermEnabled
+                prevSystemPermEnabled = nowEnabled
+                if (nowEnabled && !isGranted && (!wasEnabled || isVisible || isDenied)) {
+                    isDenied = false
+                    isVisible = false
+                    dismissedInSession = false
+                    safeStorage.setItem("last_system_notif_permission_enabled", "true")
+                    safeStorage.setItem("notifications_prompt_acknowledged", "true")
+                    safeStorage.removeItem("notif_prompt_snoozed_until")
+                    onEnableNotifications()
                 }
             }
         }
