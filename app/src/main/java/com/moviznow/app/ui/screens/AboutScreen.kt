@@ -1,6 +1,7 @@
 package com.moviznow.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.moviznow.app.BuildConfig
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -336,7 +337,11 @@ fun AboutScreen(
                     )
                     WhyChooseTile(
                         title = "Easy Payment Options",
-                        description = "Pay conveniently via EasyPaisa, JazzCash, NayaPay or SadaPay."
+                        description = if (BuildConfig.IS_PLAY_BUILD) {
+                            "Subscribe securely with instant activation via Google Play."
+                        } else {
+                            "Pay conveniently via EasyPaisa, JazzCash, NayaPay or SadaPay."
+                        }
                     )
                     WhyChooseTile(
                         title = "Dedicated Support",

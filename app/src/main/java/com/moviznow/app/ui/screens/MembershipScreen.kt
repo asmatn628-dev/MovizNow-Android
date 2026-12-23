@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.moviznow.app.BuildConfig
+import com.moviznow.app.data.billing.PlayBillingUiState
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.*
 import com.moviznow.app.ui.components.buildPosterImageRequest
@@ -45,6 +47,9 @@ fun MembershipScreen(
     userProfile: UserProfile?,
     settings: AppSettings,
     trendingMovies: List<ContentItem> = emptyList(),
+    playBillingState: PlayBillingUiState = PlayBillingUiState(),
+    onPurchaseWithPlay: ((String) -> Unit)? = null,
+    onRestorePlayPurchases: (() -> Unit)? = null,
     onSelectPlan: (String) -> Unit,
     onContentClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -305,7 +310,7 @@ fun MembershipScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .tvFocusTarget(
-                                        label = "${plan.name} - Rs. ${plan.price}",
+                                        label = "${plan.name} - ${playBillingState.formattedPriceFor(plan.id) ?: "Rs. ${plan.price}"}",
                                         category = "PLAN",
                                         actionHint = "OK • Select",
                                         shape = RoundedCornerShape(18.dp),
@@ -369,13 +374,24 @@ fun MembershipScreen(
                                                     }
                                                 }
                                             }
-                                            Text("Rs. %,d".format(plan.price), fontWeight = FontWeight.Black, fontSize = 15.sp, color = Emerald500)
+                                            Text(
+                                                playBillingState.formattedPriceFor(plan.id) ?: "Rs. %,d".format(plan.price),
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 15.sp,
+                                                color = Emerald500
+                                            )
                                         }
 
                                         Spacer(modifier = Modifier.height(2.dp))
 
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("Rs. %,d / month".format(plan.perMonth), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                if (playBillingState.formattedPriceFor(plan.id) != null) "${plan.durationLabel} • Google Play"
+                                                else "Rs. %,d / month".format(plan.perMonth),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                             if (plan.saveBadge.isNotBlank()) {
                                                 Surface(
                                                     shape = RoundedCornerShape(4.dp),
@@ -392,38 +408,147 @@ fun MembershipScreen(
                         }
                     }
 
-                    // Instant Action CTA Button -> Opens TopUpScreen
-                    Button(
-                        onClick = { onSelectPlan(activePlan.id) },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.Transparent
-                        ),
-                        contentPadding = PaddingValues(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .tvFocusTarget(
-                                label = "Subscribe Now — Rs. ${activePlan.price}",
-                                category = "BUTTON",
-                                actionHint = "OK • Subscribe",
-                                shape = RoundedCornerShape(16.dp),
-                                scaleOnFocus = 1.02f
-                            )
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
-                                else Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
-                            )
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val activePlayPrice = playBillingState.formattedPriceFor(activePlan.id)
+                    val displayActivePrice = activePlayPrice ?: "Rs. %,d".format(activePlan.price)
+
+                    // Play Billing feedback banners
+                    playBillingState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFEF4444).copy(alpha = 0.12f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = "Subscribe Now — Rs. %,d".format(activePlan.price),
-                                fontWeight = FontWeight.Black,
-                                fontSize = 14.sp,
-                                color = Color.White
+                                text = err,
+                                color = Color(0xFFEF4444),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    playBillingState.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Emerald500.copy(alpha = 0.12f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = msg,
+                                color = Emerald500,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    // Primary CTA: Play Store builds purchase strictly via Google Play Billing
+                    if (BuildConfig.IS_PLAY_BUILD && onPurchaseWithPlay != null) {
+                        Button(
+                            onClick = { onPurchaseWithPlay(activePlan.id) },
+                            enabled = !playBillingState.isBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                            contentPadding = PaddingValues(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+                                    else Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
+                                )
+                        ) {
+                            if (playBillingState.isBusy) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Processing...", fontWeight = FontWeight.Black, fontSize = 14.sp, color = Color.White)
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.Verified, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Subscribe on Google Play — $displayActivePrice",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Instant Action CTA Button -> Opens TopUpScreen (manual checkout + optional Play Billing)
+                        Button(
+                            onClick = { onSelectPlan(activePlan.id) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent
+                            ),
+                            contentPadding = PaddingValues(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .tvFocusTarget(
+                                    label = "Subscribe Now — Rs. ${activePlan.price}",
+                                    category = "BUTTON",
+                                    actionHint = "OK • Subscribe",
+                                    shape = RoundedCornerShape(16.dp),
+                                    scaleOnFocus = 1.02f
+                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (selectedTier == "vip") Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+                                    else Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
+                                )
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Subscribe Now — Rs. %,d".format(activePlan.price),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 14.sp,
+                                    color = Color.White
+                                )
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        if (onPurchaseWithPlay != null && activePlayPrice != null) {
+                            OutlinedButton(
+                                onClick = { onPurchaseWithPlay(activePlan.id) },
+                                enabled = !playBillingState.isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                            ) {
+                                Text(
+                                    text = if (playBillingState.isBusy) "Processing..." else "Pay with Google Play — $activePlayPrice",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = Emerald500
+                                )
+                            }
+                        }
+                    }
+
+                    if (onRestorePlayPurchases != null && (BuildConfig.IS_PLAY_BUILD || playBillingState.offersByPlanId.isNotEmpty())) {
+                        TextButton(
+                            onClick = onRestorePlayPurchases,
+                            enabled = !playBillingState.isBusy,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text(
+                                text = "Restore Google Play Purchase",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -595,8 +720,14 @@ fun MembershipScreen(
                             }
 
                             Text(plan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                            Text("PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF0284C7))
-                            Text("≈ PKR %,d/month".format(plan.perMonth), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val basicPlayPrice = playBillingState.formattedPriceFor(plan.id)
+                            Text(basicPlayPrice ?: "PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF0284C7))
+                            Text(
+                                if (basicPlayPrice != null) "${plan.durationLabel} • Google Play" else "≈ PKR %,d/month".format(plan.perMonth),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -609,8 +740,12 @@ fun MembershipScreen(
                                 }
                             }
 
+                            val usePlayDirect = BuildConfig.IS_PLAY_BUILD && onPurchaseWithPlay != null
                             Button(
-                                onClick = { onSelectPlan(plan.id) },
+                                onClick = {
+                                    if (usePlayDirect) onPurchaseWithPlay!!(plan.id) else onSelectPlan(plan.id)
+                                },
+                                enabled = !usePlayDirect || !playBillingState.isBusy,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
                                 modifier = Modifier
@@ -624,7 +759,11 @@ fun MembershipScreen(
                                         scaleOnFocus = 1.02f
                                     )
                             ) {
-                                Text("Join ${plan.name}", fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                Text(
+                                    if (usePlayDirect) "Subscribe on Google Play" else "Join ${plan.name}",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp
+                                )
                             }
                         }
                     }
@@ -632,72 +771,74 @@ fun MembershipScreen(
             }
         }
 
-        // 5. PAY PER TITLE SECTION
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Emerald500.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Movie, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+        // 5. PAY PER TITLE SECTION (hidden on strict Play Store builds for Payments policy compliance)
+        if (!BuildConfig.IS_PLAY_BUILD) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Emerald500.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Movie, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                        }
+                        Column {
+                            Text("Pay Per Title", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                            Text("Ideal if you just want specific movies or series on demand", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    Column {
-                        Text("Pay Per Title", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                        Text("Ideal if you just want specific movies or series on demand", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
 
-                PAY_PER_TITLE_PLANS.forEach { itemPlan ->
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.15f)) {
-                                    Text(itemPlan.badge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = Emerald500, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                    PAY_PER_TITLE_PLANS.forEach { itemPlan ->
+                        Card(
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.15f)) {
+                                        Text(itemPlan.badge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = Emerald500, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
+                                    Icon(if (itemPlan.id == "single_movie") Icons.Default.Movie else Icons.Default.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                 }
-                                Icon(if (itemPlan.id == "single_movie") Icons.Default.Movie else Icons.Default.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                            }
 
-                            Text(itemPlan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                            Text("PKR %,d".format(itemPlan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
-                            Text(itemPlan.subtitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(itemPlan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                                Text("PKR %,d".format(itemPlan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
+                                Text(itemPlan.subtitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                itemPlan.features.forEach { feat ->
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
-                                        Text(feat, fontSize = 12.sp)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    itemPlan.features.forEach { feat ->
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                            Text(feat, fontSize = 12.sp)
+                                        }
                                     }
                                 }
-                            }
 
-                            Button(
-                                onClick = { openWhatsApp(itemPlan.name, "PKR ${itemPlan.price}") },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp)
-                                    .tvFocusTarget(
-                                        label = "Get ${itemPlan.name} on WhatsApp",
-                                        category = "BUTTON",
-                                        actionHint = "OK • WhatsApp",
-                                        shape = RoundedCornerShape(14.dp),
-                                        scaleOnFocus = 1.02f
-                                    )
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Default.Chat, contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.size(16.dp))
-                                    Text("Get on WhatsApp", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                Button(
+                                    onClick = { openWhatsApp(itemPlan.name, "PKR ${itemPlan.price}") },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .tvFocusTarget(
+                                            label = "Get ${itemPlan.name} on WhatsApp",
+                                            category = "BUTTON",
+                                            actionHint = "OK • WhatsApp",
+                                            shape = RoundedCornerShape(14.dp),
+                                            scaleOnFocus = 1.02f
+                                        )
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Default.Chat, contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.size(16.dp))
+                                        Text("Get on WhatsApp", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                    }
                                 }
                             }
                         }
@@ -759,8 +900,14 @@ fun MembershipScreen(
                                 }
                             }
 
-                            Text("PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
-                            Text("≈ PKR %,d/month".format(plan.perMonth), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val vipPlayPrice = playBillingState.formattedPriceFor(plan.id)
+                            Text(vipPlayPrice ?: "PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
+                            Text(
+                                if (vipPlayPrice != null) "${plan.durationLabel} • Google Play" else "≈ PKR %,d/month".format(plan.perMonth),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -785,8 +932,12 @@ fun MembershipScreen(
                                 }
                             }
 
+                            val usePlayDirect = BuildConfig.IS_PLAY_BUILD && onPurchaseWithPlay != null
                             Button(
-                                onClick = { onSelectPlan(plan.id) },
+                                onClick = {
+                                    if (usePlayDirect) onPurchaseWithPlay!!(plan.id) else onSelectPlan(plan.id)
+                                },
+                                enabled = !usePlayDirect || !playBillingState.isBusy,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (plan.popular) Color(0xFFF59E0B) else Emerald500
@@ -803,7 +954,13 @@ fun MembershipScreen(
                                     )
                             ) {
                                 Text(
-                                    text = if (plan.id == "1y") "Join 1-Year VIP" else "Join VIP Now",
+                                    text = if (usePlayDirect) {
+                                        "Subscribe on Google Play"
+                                    } else if (plan.id == "1y") {
+                                        "Join 1-Year VIP"
+                                    } else {
+                                        "Join VIP Now"
+                                    },
                                     fontWeight = FontWeight.Black,
                                     fontSize = 13.sp
                                 )
@@ -814,6 +971,8 @@ fun MembershipScreen(
 
                 // 2 Years VIP Mega Banner
                 val plan2Y = VIP_PLANS.first { it.id == "2y" }
+                val plan2YPlayPrice = playBillingState.formattedPriceFor(plan2Y.id)
+                val usePlayDirect2Y = BuildConfig.IS_PLAY_BUILD && onPurchaseWithPlay != null
                 Card(
                     shape = RoundedCornerShape(26.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -832,14 +991,21 @@ fun MembershipScreen(
 
                         Text("2 Years VIP Pass", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("PKR %,d".format(plan2Y.price), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color(0xFFA855F7))
-                            Text("≈ PKR %,d/month".format(plan2Y.perMonth), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(plan2YPlayPrice ?: "PKR %,d".format(plan2Y.price), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color(0xFFA855F7))
+                            Text(
+                                if (plan2YPlayPrice != null) "2 Years • Google Play" else "≈ PKR %,d/month".format(plan2Y.perMonth),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("PKR 7,200", fontSize = 13.sp, textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE11D48).copy(alpha = 0.15f)) {
-                                Text("Save PKR 3,200", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color(0xFFE11D48), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        if (plan2YPlayPrice == null) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("PKR 7,200", fontSize = 13.sp, textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE11D48).copy(alpha = 0.15f)) {
+                                    Text("Save PKR 3,200", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color(0xFFE11D48), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                }
                             }
                         }
 
@@ -851,7 +1017,10 @@ fun MembershipScreen(
                         )
 
                         Button(
-                            onClick = { onSelectPlan("2y") },
+                            onClick = {
+                                if (usePlayDirect2Y) onPurchaseWithPlay!!("2y") else onSelectPlan("2y")
+                            },
+                            enabled = !usePlayDirect2Y || !playBillingState.isBusy,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
                             contentPadding = PaddingValues(),
@@ -868,7 +1037,12 @@ fun MembershipScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Brush.horizontalGradient(listOf(Color(0xFFE11D48), Color(0xFFA855F7), Color(0xFFF59E0B))))
                         ) {
-                            Text("Join 2-Year VIP Pass", fontWeight = FontWeight.Black, fontSize = 14.sp, color = Color.White)
+                            Text(
+                                if (usePlayDirect2Y) "Subscribe on Google Play" else "Join 2-Year VIP Pass",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp,
+                                color = Color.White
+                            )
                         }
                     }
                 }

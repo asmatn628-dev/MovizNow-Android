@@ -21,6 +21,10 @@ android {
         .map { it.equals("true", ignoreCase = true) }
         .getOrElse(false)
 
+    val isPlayBuild = providers.gradleProperty("isPlayBuild")
+        .map { it.equals("true", ignoreCase = true) }
+        .getOrElse(false)
+
     defaultConfig {
         applicationId = "com.moviznow.app"
         minSdk = 24
@@ -29,6 +33,7 @@ android {
         versionName = "1.0.14"
 
         buildConfigField("boolean", "IS_TEST_BUILD", fastTest.toString())
+        buildConfigField("boolean", "IS_PLAY_BUILD", isPlayBuild.toString())
         buildConfigField("String", "MOVIZNOW_HOST", if (fastTest) "\"test.moviznow.com\"" else "\"moviznow.com\"")
         buildConfigField("String", "MOVIZNOW_DISPLAY_HOST", if (fastTest) "\"test.moviznow.com\"" else "\"MovizNow.com\"")
         manifestPlaceholders["appLinkHost"] = if (fastTest) "test.moviznow.com" else "moviznow.com"
@@ -168,4 +173,7 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
+
+    // Google Play Billing Library for Subscriptions
+    implementation("com.android.billingclient:billing-ktx:7.1.1")
 }

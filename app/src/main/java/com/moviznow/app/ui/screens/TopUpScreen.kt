@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.BuildConfig
+import com.moviznow.app.data.billing.PlayBillingUiState
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.*
 import com.moviznow.app.ui.components.payment.PaymentVerificationForm
@@ -36,6 +38,9 @@ fun TopUpScreen(
     userProfile: UserProfile?,
     settings: AppSettings,
     initialPlanId: String? = null,
+    playBillingState: PlayBillingUiState = PlayBillingUiState(),
+    onPurchaseWithPlay: ((String) -> Unit)? = null,
+    onRestorePlayPurchases: (() -> Unit)? = null,
     onBackClick: () -> Unit,
     onNavigateHome: () -> Unit,
     onSubmitOrder: (OrderRecord, (Boolean, String?) -> Unit) -> Unit,
@@ -43,8 +48,8 @@ fun TopUpScreen(
     onClearCart: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTier by remember { mutableStateOf(if (initialPlanId?.startsWith("basic") == true) "basic" else "vip") }
-    var selectedPlanId by remember { mutableStateOf(initialPlanId ?: "1m") }
+    var selectedTier by remember(initialPlanId) { mutableStateOf(if (initialPlanId?.startsWith("basic") == true) "basic" else "vip") }
+    var selectedPlanId by remember(initialPlanId) { mutableStateOf(initialPlanId ?: "1m") }
 
     val currentPlans = if (selectedTier == "vip") VIP_PLANS else BASIC_PLANS
     val activePlan = remember(selectedPlanId, selectedTier) {
@@ -191,7 +196,11 @@ fun TopUpScreen(
                         )
 
                         Text(
-                            text = "Select your plan duration, send payment, and submit proof for admin verification and approval.",
+                            text = if (BuildConfig.IS_PLAY_BUILD) {
+                                "Select your plan duration and activate your membership instantly with Google Play."
+                            } else {
+                                "Select your plan duration, send payment, and submit proof for admin verification and approval."
+                            },
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -532,7 +541,7 @@ fun TopUpScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .tvFocusTarget(
-                                                label = "${plan.name} - Rs. ${plan.price}",
+                                                label = "${plan.name} - ${playBillingState.formattedPriceFor(plan.id) ?: "Rs. ${plan.price}"}",
                                                 category = "PLAN",
                                                 actionHint = "OK • Select",
                                                 shape = RoundedCornerShape(18.dp),
@@ -620,8 +629,9 @@ fun TopUpScreen(
                                                         }
                                                     }
 
+                                                    val cardPlayPrice = playBillingState.formattedPriceFor(plan.id)
                                                     Text(
-                                                        text = "Rs. %,d".format(plan.price),
+                                                        text = cardPlayPrice ?: "Rs. %,d".format(plan.price),
                                                         fontWeight = FontWeight.Black,
                                                         fontSize = 15.sp,
                                                         color = Emerald500
@@ -631,8 +641,9 @@ fun TopUpScreen(
                                                 Spacer(modifier = Modifier.height(2.dp))
 
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    val cardPlayPrice = playBillingState.formattedPriceFor(plan.id)
                                                     Text(
-                                                        text = "Rs. %,d / month".format(plan.perMonth),
+                                                        text = if (cardPlayPrice != null) "${plan.durationLabel} • Google Play" else "Rs. %,d / month".format(plan.perMonth),
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -674,7 +685,7 @@ fun TopUpScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "Rs. %,d".format(activePlan.price),
+                                    text = playBillingState.formattedPriceFor(activePlan.id) ?: "Rs. %,d".format(activePlan.price),
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Emerald500
@@ -684,22 +695,105 @@ fun TopUpScreen(
                     }
                 }
 
-                // 5. Embedded Payment Verification Form
-                item {
-                    PaymentVerificationForm(
-                        orderType = "membership",
-                        amount = activePlan.price,
-                        userProfile = userProfile,
-                        settings = settings,
-                        planName = activePlan.name,
-                        planRole = activePlan.planRole,
-                        months = activePlan.months,
-                        onOrderCompleted = { order ->
-                            completedOrder = order
-                            onClearCart()
-                        },
-                        onSubmitOrder = onSubmitOrder
-                    )
+                // 5. Google Play Subscription Checkout (mandatory on IS_PLAY_BUILD, optional when offers load)
+                if (onPurchaseWithPlay != null && (BuildConfig.IS_PLAY_BUILD || playBillingState.offersByPlanId.containsKey(activePlan.id))) {
+                    item {
+                        val playPrice = playBillingState.formattedPriceFor(activePlan.id)
+                            ?: "Rs. %,d".format(activePlan.price)
+                        Card(
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Verified, contentDescription = null, tint = Emerald500, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Google Play Instant Subscription",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = "Instant activation via Google Play. Manage or cancel anytime from Play Store Subscriptions.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                playBillingState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                                    Text(text = err, fontSize = 12.sp, color = Color(0xFFEF4444))
+                                }
+                                playBillingState.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+                                    Text(text = msg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Emerald500)
+                                }
+
+                                Button(
+                                    onClick = { onPurchaseWithPlay(activePlan.id) },
+                                    enabled = !playBillingState.isBusy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                ) {
+                                    if (playBillingState.isBusy) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Processing...", fontWeight = FontWeight.Bold, color = Color.White)
+                                    } else {
+                                        Text(
+                                            text = "Subscribe with Google Play — $playPrice",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 14.sp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+
+                                if (onRestorePlayPurchases != null) {
+                                    TextButton(
+                                        onClick = onRestorePlayPurchases,
+                                        enabled = !playBillingState.isBusy,
+                                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    ) {
+                                        Text("Restore Purchase", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 6. Embedded Manual Payment Verification Form (hidden on strict Play Store builds)
+                if (!BuildConfig.IS_PLAY_BUILD) {
+                    item {
+                        PaymentVerificationForm(
+                            orderType = "membership",
+                            amount = activePlan.price,
+                            userProfile = userProfile,
+                            settings = settings,
+                            planName = activePlan.name,
+                            planRole = activePlan.planRole,
+                            months = activePlan.months,
+                            onOrderCompleted = { order ->
+                                completedOrder = order
+                                onClearCart()
+                            },
+                            onSubmitOrder = onSubmitOrder
+                        )
+                    }
                 }
             }
 

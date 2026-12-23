@@ -1,6 +1,7 @@
 package com.moviznow.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.moviznow.app.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -195,7 +196,11 @@ fun TermsScreen(
                     icon = Icons.Default.Payment,
                     iconTint = Color(0xFF9333EA),
                     title = "3. Membership Plans & Payments",
-                    body = "$appName offers free trial access, pay-per-title purchases, and premium (Basic / VIP) subscription plans:\n\n• Manual Payment Verification: Payments via EasyPaisa, JazzCash, NayaPay, or SadaPay are verified automatically or manually by our admin team.\n• No Hidden Recurring Charges: We never automatically deduct payments from your accounts without your manual submission.\n• Pricing: Plan prices are listed in Pakistani Rupees (PKR)."
+                    body = if (BuildConfig.IS_PLAY_BUILD) {
+                        "$appName offers free trial access and premium (Basic / VIP) subscription passes through Google Play Billing:\n\n• Secure Google Play Checkout: All subscriptions are processed and managed directly by Google Play.\n• Manage Anytime: View, renew, or cancel your subscription from Google Play Store Subscriptions.\n• Pricing: Localized prices are displayed inside Google Play before you confirm."
+                    } else {
+                        "$appName offers free trial access, pay-per-title purchases, and premium (Basic / VIP) subscription plans:\n\n• Manual Payment Verification: Payments via EasyPaisa, JazzCash, NayaPay, or SadaPay are verified automatically or manually by our admin team.\n• No Hidden Recurring Charges: We never automatically deduct payments from your accounts without your manual submission.\n• Pricing: Plan prices are listed in Pakistani Rupees (PKR)."
+                    }
                 )
             }
 
@@ -204,7 +209,11 @@ fun TermsScreen(
                     icon = Icons.Default.Refresh,
                     iconTint = Color(0xFFF59E0B),
                     title = "4. Refund & Cancellation Policy",
-                    body = "Because digital streaming permissions are granted immediately upon order approval:\n\n• Completed and approved membership orders are generally non-refundable once activated.\n• If you made a duplicate payment error, contact our WhatsApp support team within 24 hours with your transaction proof for an immediate adjustment.\n• You can cancel any pending order at any time directly from Previous Orders."
+                    body = if (BuildConfig.IS_PLAY_BUILD) {
+                        "Because digital streaming permissions are granted immediately upon confirmation:\n\n• Google Play manages cancellations and refund requests according to Google Play's refund policy.\n• If you need help syncing an active Google Play pass, use Restore Google Play Purchase on the Membership screen or contact support."
+                    } else {
+                        "Because digital streaming permissions are granted immediately upon order approval:\n\n• Completed and approved membership orders are generally non-refundable once activated.\n• If you made a duplicate payment error, contact our WhatsApp support team within 24 hours with your transaction proof for an immediate adjustment.\n• You can cancel any pending order at any time directly from Previous Orders."
+                    }
                 )
             }
 

@@ -24,6 +24,9 @@
 # Keep Media3 CastOptionsProvider referenced by string name in AndroidManifest.xml
 -keep class androidx.media3.cast.DefaultCastOptionsProvider { *; }
 
+# Keep Google Play Billing client classes
+-keep class com.android.billingclient.** { *; }
+
 # Suppress non-fatal third-party optional dependency warnings
 -dontwarn okhttp3.**
 -dontwarn okio.**

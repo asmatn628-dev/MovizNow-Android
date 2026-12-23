@@ -2,6 +2,7 @@ package com.moviznow.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import com.moviznow.app.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -229,7 +230,15 @@ fun FreeMoviesScreen(
 
                     StepTile("01", "Pick Any Movie", "Browse our massive library of Bollywood, Hollywood & Lollywood titles.")
                     StepTile("02", "Tap WhatsApp", "Click the order button to open instant chat with our support team.")
-                    StepTile("03", "Pay PKR 50", "Easily pay via EasyPaisa or JazzCash in 30 seconds.")
+                    StepTile(
+                        "03",
+                        if (BuildConfig.IS_PLAY_BUILD) "Activate Pass" else "Pay PKR 50",
+                        if (BuildConfig.IS_PLAY_BUILD) {
+                            "Subscribe securely via Google Play to unlock instant access."
+                        } else {
+                            "Easily pay via EasyPaisa or JazzCash in 30 seconds."
+                        }
+                    )
                     StepTile("04", "Watch in Full HD", "Get your high-speed Google Drive link directly on WhatsApp!")
                 }
             }

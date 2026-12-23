@@ -10,6 +10,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.moviznow.app.data.billing.PlayBillingManager
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.context.SettingsManager
 import com.moviznow.app.data.context.ThemeManager
@@ -38,6 +39,9 @@ class MovizNowApp : Application(), ImageLoaderFactory {
         private set
 
     lateinit var languageManager: LanguageManager
+        private set
+
+    lateinit var playBillingManager: PlayBillingManager
         private set
 
     override fun onCreate() {
@@ -76,6 +80,9 @@ class MovizNowApp : Application(), ImageLoaderFactory {
         themeManager = ThemeManager(this)
         settingsManager = SettingsManager(this)
         languageManager = LanguageManager(this)
+        playBillingManager = PlayBillingManager(this).also {
+            it.startConnectionAndLoad()
+        }
 
         // 3. Pre-warm IMDb rating memory cache off the UI thread
         Thread {

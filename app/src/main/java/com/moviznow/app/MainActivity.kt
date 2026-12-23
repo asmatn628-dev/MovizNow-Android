@@ -398,6 +398,7 @@ class MainActivity : AppCompatActivity() {
         val themeManager = app.themeManager
         val settingsManager = app.settingsManager
         val languageManager = app.languageManager
+        val playBillingManager = app.playBillingManager
 
         setContent {
             val themeMode by themeManager.themeMode.collectAsState()
@@ -458,6 +459,12 @@ class MainActivity : AppCompatActivity() {
                 val collections by catalogRepo.collections.collectAsState()
                 val newContentAddedVersion by catalogRepo.newContentAddedVersion.collectAsState()
                 val playStoreUpdateInfo by catalogRepo.playStoreUpdateInfo.collectAsState()
+                val playBillingState by playBillingManager.uiState.collectAsState()
+                LaunchedEffect(userProfile?.uid, playBillingState.isConnected) {
+                    if (!userProfile?.uid.isNullOrBlank() && playBillingState.isConnected) {
+                        playBillingManager.restorePurchases(silent = true)
+                    }
+                }
 
                 // Persistent Screen Scroll & UI States (survives navigating to Details and back)
                 val homeUiState = remember { HomeUiState() }
@@ -2082,6 +2089,9 @@ class MainActivity : AppCompatActivity() {
                                 }
 
                                 "membership" -> {
+                                    LaunchedEffect(Unit) {
+                                        playBillingManager.startConnectionAndLoad()
+                                    }
                                     val trending = remember(allContent, userProfile) {
                                         RoleUtils.sortAccessibleFirst(
                                             allContent.filter { it.type == "movie" && it.posterUrl.isNotBlank() },
@@ -2092,6 +2102,17 @@ class MainActivity : AppCompatActivity() {
                                         userProfile = userProfile,
                                         settings = appSettings,
                                         trendingMovies = trending,
+                                        playBillingState = playBillingState,
+                                        onPurchaseWithPlay = { planId ->
+                                            playBillingManager.launchSubscriptionPurchase(
+                                                activity = this@MainActivity,
+                                                planId = planId,
+                                                firebaseUid = userProfile?.uid
+                                            )
+                                        },
+                                        onRestorePlayPurchases = {
+                                            playBillingManager.restorePurchases(silent = false)
+                                        },
                                         onSelectPlan = { planId ->
                                             selectedTopUpPlanId = planId
                                             navigateTo("top_up")
@@ -2103,10 +2124,24 @@ class MainActivity : AppCompatActivity() {
                                     )
                                 }
                                 "top_up" -> {
+                                    LaunchedEffect(Unit) {
+                                        playBillingManager.startConnectionAndLoad()
+                                    }
                                     TopUpScreen(
                                         userProfile = userProfile,
                                         settings = appSettings,
                                         initialPlanId = selectedTopUpPlanId,
+                                        playBillingState = playBillingState,
+                                        onPurchaseWithPlay = { planId ->
+                                            playBillingManager.launchSubscriptionPurchase(
+                                                activity = this@MainActivity,
+                                                planId = planId,
+                                                firebaseUid = userProfile?.uid
+                                            )
+                                        },
+                                        onRestorePlayPurchases = {
+                                            playBillingManager.restorePurchases(silent = false)
+                                        },
                                         onBackClick = { navigateBack() },
                                         onNavigateHome = { navigateTo("home") },
                                         onSubmitOrder = { order, callback ->

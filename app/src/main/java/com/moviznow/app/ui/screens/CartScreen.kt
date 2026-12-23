@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviznow.app.BuildConfig
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.model.OrderItemRecord
 import com.moviznow.app.data.model.OrderRecord
@@ -504,22 +505,59 @@ fun CartScreen(
                 }
             }
 
-            // 5. Payment Verification Form (if cart has items and below pending limit)
+            // 5. Payment Verification Form (hidden on strict Play Store builds for Payments policy compliance)
             if (cartItems.isNotEmpty() && !hasReachedPendingContentLimit) {
                 item {
-                    PaymentVerificationForm(
-                        orderType = "content",
-                        amount = totalPrice,
-                        userProfile = userProfile,
-                        settings = settings,
-                        planName = "Content Pack",
-                        items = cartItems,
-                        onOrderCompleted = { order ->
-                            completedOrder = order
-                            onClearCart()
-                        },
-                        onSubmitOrder = onSubmitOrder
-                    )
+                    if (BuildConfig.IS_PLAY_BUILD) {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Verified,
+                                    contentDescription = null,
+                                    tint = Emerald500,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Google Play Version",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Individual manual orders are unavailable in the Google Play build. Subscribe to a VIP or Basic pass from the Membership tab to access the full catalog.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        PaymentVerificationForm(
+                            orderType = "content",
+                            amount = totalPrice,
+                            userProfile = userProfile,
+                            settings = settings,
+                            planName = "Content Pack",
+                            items = cartItems,
+                            onOrderCompleted = { order ->
+                                completedOrder = order
+                                onClearCart()
+                            },
+                            onSubmitOrder = onSubmitOrder
+                        )
+                    }
                 }
             }
 
