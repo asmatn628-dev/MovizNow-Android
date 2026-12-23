@@ -1,5 +1,6 @@
 package com.moviznow.app.data.util
 
+import com.moviznow.app.BuildConfig
 import com.moviznow.app.data.model.ContentItem
 import com.moviznow.app.data.model.SeasonItem
 import com.moviznow.app.data.model.StreamLink
@@ -488,7 +489,11 @@ object RoleUtils {
                 return EligibilityResult(
                     isEligible = false,
                     title = "Account Pending",
-                    message = "Your account activation is pending. Please Get Membership or Add any content to cart to activate your account.",
+                    message = if (BuildConfig.IS_PLAY_BUILD) {
+                        "Your account activation is pending. Please get a Membership to activate your account."
+                    } else {
+                        "Your account activation is pending. Please Get Membership or Add any content to cart to activate your account."
+                    },
                     actionType = ActionType.MEMBERSHIP,
                     actionLabel = "Get Membership"
                 )
@@ -509,7 +514,11 @@ object RoleUtils {
                 return EligibilityResult(
                     isEligible = false,
                     title = "Access Restricted",
-                    message = "This content is locked. Please get a Membership or add it to cart to access links.",
+                    message = if (BuildConfig.IS_PLAY_BUILD) {
+                        "This content is locked. Please get a Membership to access links."
+                    } else {
+                        "This content is locked. Please get a Membership or add it to cart to access links."
+                    },
                     actionType = ActionType.MEMBERSHIP,
                     actionLabel = "Get Membership"
                 )

@@ -226,7 +226,8 @@ data class UserProfile(
     val android_timeSpent: Long = 0L,
     val device: UserDeviceMap? = null,
     val conshare: Boolean = false,
-    val android: Boolean = true
+    val android: Boolean = true,
+    val playSub: Map<String, Any?>? = null
 ) {
     val isGuest: Boolean
         get() = com.moviznow.app.util.RoleUtils.isGuestUser(this)
@@ -320,7 +321,9 @@ data class OrderRecord(
     val paymentMethodName: String = "",
     val scrnsht: String = "no",
     val items: List<OrderItemRecord> = emptyList(),
-    val createdAt: String = ""
+    val createdAt: String = "",
+    @kotlinx.serialization.Transient val isPlayOrder: Boolean = false,
+    @kotlinx.serialization.Transient val playSub: Map<String, Any?>? = null
 )
 
 @Serializable

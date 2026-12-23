@@ -1,6 +1,7 @@
 package com.moviznow.app.ui.components.details
 
 import android.content.Intent
+import com.moviznow.app.BuildConfig
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -783,7 +784,7 @@ private fun SeasonHeaderAndSummaryCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (onAddToCart != null || onNavigateToCart != null) {
+                        if (!BuildConfig.IS_PLAY_BUILD && (onAddToCart != null || onNavigateToCart != null)) {
                             Box(
                                 modifier = Modifier
                                     .tvFocusTarget(

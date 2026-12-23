@@ -39,6 +39,89 @@ import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
 import kotlinx.coroutines.delay
 
+private fun formatPlayStateShort(state: String?): String {
+    val clean = state?.trim()?.uppercase(java.util.Locale.US).orEmpty()
+    if (clean.isBlank()) return "UNKNOWN"
+    return clean.removePrefix("SUBSCRIPTION_STATE_").replace('_', ' ')
+}
+
+private fun buildPlaySubOrderRecord(userProfile: UserProfile?): OrderRecord? {
+    val ps = userProfile?.playSub ?: return null
+    if (ps.isEmpty()) return null
+
+    val rawOid = (ps["oid"] ?: ps["orderId"])?.toString()?.trim().orEmpty()
+    val loid = (ps["loid"] ?: ps["latestOrderId"])?.toString()?.trim().orEmpty()
+    val pid = (ps["pid"] ?: ps["productId"])?.toString()?.trim().orEmpty()
+    val bpid = (ps["bpid"] ?: ps["basePlanId"])?.toString()?.trim().orEmpty()
+    val plid = (ps["plid"] ?: ps["planId"])?.toString()?.trim().orEmpty()
+    val th = (ps["th"] ?: ps["tokenHash"])?.toString()?.trim().orEmpty()
+    if (rawOid.isBlank() && loid.isBlank() && pid.isBlank() && th.isBlank()) return null
+
+    val oid = rawOid.ifBlank {
+        if (loid.isNotBlank()) "GP_${loid.filter { it.isDigit() }.takeLast(6).padStart(6, '0')}" else "GP_PLAY"
+    }
+    val st = (ps["st"] ?: ps["state"])?.toString()?.trim().orEmpty()
+        .ifBlank { "SUBSCRIPTION_STATE_UNSPECIFIED" }
+    val isTest = (ps["tst"] as? Boolean) == true || (ps["isTestPurchase"] as? Boolean) == true
+    val rawUpdated = (ps["u"] ?: ps["updatedAt"])?.toString()?.trim().orEmpty()
+    val rawExp = (ps["exp"] ?: ps["expiryTime"])?.toString()?.trim().orEmpty()
+    val rawCreated = (ps["cr"] ?: ps["createdAt"])?.toString()?.trim().orEmpty()
+        .ifBlank { rawUpdated }
+        .ifBlank { rawExp }
+
+    val hint = "$plid $bpid $pid".lowercase(java.util.Locale.US)
+    val planRole = if (hint.contains("basic")) "basic" else "vip"
+    val months = when {
+        Regex("(^|[_-])2y\\b").containsMatchIn(hint) || hint.contains("2year") -> 24
+        Regex("(^|[_-])1y").containsMatchIn(hint) || hint.contains("1year") -> 12
+        Regex("(^|[_-])6m").containsMatchIn(hint) -> 6
+        Regex("(^|[_-])3m").containsMatchIn(hint) -> 3
+        Regex("(^|[_-])1m").containsMatchIn(hint) -> 1
+        else -> {
+            Regex("(\\d+)\\s*y").find(hint)?.groupValues?.getOrNull(1)?.toIntOrNull()?.times(12)
+                ?: Regex("(\\d+)\\s*m").find(hint)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: 1
+        }
+    }.coerceAtLeast(1)
+
+    val roleLabel = if (planRole == "basic") "Basic" else "VIP"
+    val planName = "$roleLabel ($months Month${if (months > 1) "s" else ""}) • Google Play"
+
+    val stateUpper = st.uppercase(java.util.Locale.US)
+    val orderStatus = when (stateUpper) {
+        "SUBSCRIPTION_STATE_PENDING" -> "pending"
+        "SUBSCRIPTION_STATE_REVOKED", "SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED" -> "declined"
+        else -> "approved"
+    }
+
+    val senderBank = buildString {
+        append("Google Play")
+        if (bpid.isNotBlank()) append(" • $bpid")
+        if (isTest) append(" (Test)")
+    }
+
+    return OrderRecord(
+        id = oid,
+        userId = userProfile.uid,
+        userName = userProfile.displayName,
+        userEmail = userProfile.email,
+        userRole = userProfile.role,
+        type = "membership",
+        planRole = planRole,
+        amount = 0,
+        months = months,
+        planName = planName,
+        status = orderStatus,
+        trxId = loid.ifBlank { th.take(16) },
+        senderBank = senderBank,
+        scrnsht = "no",
+        items = emptyList(),
+        createdAt = rawCreated,
+        isPlayOrder = true,
+        playSub = ps
+    )
+}
+
 @Composable
 fun PreviousOrders(
     orders: List<OrderRecord>,
@@ -47,9 +130,23 @@ fun PreviousOrders(
     onCancelOrder: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (orders.isEmpty()) return
-
     val context = LocalContext.current
+    val sortedOrders = remember(orders, userProfile?.playSub) {
+        val playOrder = buildPlaySubOrderRecord(userProfile)
+        val ps = userProfile?.playSub
+        val loid = (ps?.get("loid") ?: ps?.get("latestOrderId"))?.toString()?.trim().orEmpty()
+        val dedupedManual = if (playOrder == null) {
+            orders
+        } else {
+            orders.filterNot { o ->
+                o.id == playOrder.id || (loid.isNotBlank() && (o.id == "GP_$loid" || o.id == loid))
+            }
+        }
+        val combined = if (playOrder != null) listOf(playOrder) + dedupedManual else dedupedManual
+        combined.sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
+    }
+    if (sortedOrders.isEmpty()) return
+
     val catalogTitleMap = remember {
         (context.applicationContext as? com.moviznow.app.MovizNowApp)
             ?.catalogRepository
@@ -60,10 +157,6 @@ fun PreviousOrders(
     }
     var expandedOrderId by remember { mutableStateOf<String?>(null) }
     var orderToCancel by remember { mutableStateOf<String?>(null) }
-
-    val sortedOrders = remember(orders) {
-        orders.sortedByDescending { ChunkMetaUtils.parseVersionTime(it.createdAt) }
-    }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -99,7 +192,11 @@ fun PreviousOrders(
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvFocusTarget(
-                                label = "Order #${order.id} - Rs. ${order.amount}",
+                                label = if (order.isPlayOrder) {
+                                    "Order #${order.id} - Google Play"
+                                } else {
+                                    "Order #${order.id} - Rs. ${order.amount}"
+                                },
                                 category = "ORDER",
                                 actionHint = "OK • Toggle Details",
                                 shape = RoundedCornerShape(16.dp),
@@ -112,7 +209,7 @@ fun PreviousOrders(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = "#${order.id}",
                                 fontFamily = FontFamily.Monospace,
@@ -120,12 +217,48 @@ fun PreviousOrders(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = "Rs. %,d".format(order.amount),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Emerald500
-                            )
+                            if (order.isPlayOrder) {
+                                val isTest = (order.playSub?.get("tst") as? Boolean) == true ||
+                                    (order.playSub?.get("isTestPurchase") as? Boolean) == true
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Emerald500.copy(alpha = 0.15f)
+                                    ) {
+                                        Text(
+                                            text = "Google Play",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Emerald500,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    if (isTest) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = Color(0xFFF59E0B).copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = "TEST",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFFF59E0B),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Rs. %,d".format(order.amount),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Emerald500
+                                )
+                            }
                         }
 
                         Row(
@@ -133,8 +266,8 @@ fun PreviousOrders(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (order.status == "pending") {
-                                // WhatsApp Admin ping button
-                                if (settings.isAdminContactEnabled) {
+                                // WhatsApp Admin ping button (manual orders only)
+                                if (!order.isPlayOrder && settings.isAdminContactEnabled) {
                                     IconButton(
                                         onClick = {
                                             val phone = (settings.supportNumber.ifBlank { "03416286423" }).replace("+", "").replace("-", "")
@@ -169,24 +302,26 @@ fun PreviousOrders(
                                     }
                                 }
 
-                                // Cancel button
-                                IconButton(
-                                    onClick = { orderToCancel = order.id },
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .tvFocusTarget(
-                                            label = "Cancel Order #${order.id}",
-                                            category = "BUTTON",
-                                            actionHint = "OK • Cancel",
-                                            shape = CircleShape
+                                // Cancel button (manual orders only)
+                                if (!order.isPlayOrder) {
+                                    IconButton(
+                                        onClick = { orderToCancel = order.id },
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .tvFocusTarget(
+                                                label = "Cancel Order #${order.id}",
+                                                category = "BUTTON",
+                                                actionHint = "OK • Cancel",
+                                                shape = CircleShape
+                                            )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Cancel Order",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Cancel Order",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    }
                                 }
 
                                 Surface(
@@ -297,67 +432,112 @@ fun PreviousOrders(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "Type: ${if (order.type == "membership") "Membership Top Up" else "Content Purchase"}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (order.isPlayOrder && order.playSub != null) {
+                                val ps = order.playSub
+                                val stateRaw = (ps["st"] ?: ps["state"])?.toString()
+                                val autoRenew = (ps["ar"] as? Boolean) ?: (ps["autoRenew"] as? Boolean) ?: false
+                                val expRaw = (ps["exp"] ?: ps["expiryTime"])?.toString()?.trim().orEmpty()
+                                val loidRaw = (ps["loid"] ?: ps["latestOrderId"])?.toString()?.trim().orEmpty()
 
-                            if (order.type == "membership") {
+                                Text(
+                                    text = "Type: Google Play Subscription",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Text(
                                     text = "Plan: ${order.planName}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                            }
-
-                            if (order.type == "content" && order.items.isNotEmpty()) {
                                 Text(
-                                    text = "Items:",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = "Play State: ${formatPlayStateShort(stateRaw)}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                order.items.forEach { item ->
-                                    val resolvedTitle = item.title.ifBlank { catalogTitleMap[item.contentId] ?: item.contentId }
-                                    val seasonSuffix = when {
-                                        item.seasonNumber != null -> " (Season ${item.seasonNumber})"
-                                        !item.seasonId.isNullOrBlank() -> " (${item.seasonId.replace("_", " ").uppercase()})"
-                                        else -> ""
-                                    }
+                                Text(
+                                    text = "Auto-Renew: ${if (autoRenew) "Enabled" else "Off"}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (expRaw.isNotBlank()) {
                                     Text(
-                                        text = "• $resolvedTitle$seasonSuffix",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 8.dp)
+                                        text = "Expiry: ${ChunkMetaUtils.formatLocalDateTime(expRaw)}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-
-                            if (order.senderBank.isNotBlank()) {
+                                if (loidRaw.isNotBlank()) {
+                                    Text(
+                                        text = "Play Order ID: $loidRaw",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
                                 Text(
-                                    text = "Bank: ${order.senderBank}",
-                                    fontSize = 11.sp,
+                                    text = "Type: ${if (order.type == "membership") "Membership Top Up" else "Content Purchase"}",
+                                    fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
 
-                            if (order.trxId.isNotBlank()) {
-                                Text(
-                                    text = "Trx ID: ${order.trxId}",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                                if (order.type == "membership") {
+                                    Text(
+                                        text = "Plan: ${order.planName}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
 
-                            if (order.scrnsht == "yes" || !order.paymentScreenshotUrl.isNullOrBlank()) {
-                                Text(
-                                    text = "Screenshot: Attached",
-                                    fontSize = 11.sp,
-                                    color = Emerald500
-                                )
+                                if (order.type == "content" && order.items.isNotEmpty()) {
+                                    Text(
+                                        text = "Items:",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    order.items.forEach { item ->
+                                        val resolvedTitle = item.title.ifBlank { catalogTitleMap[item.contentId] ?: item.contentId }
+                                        val seasonSuffix = when {
+                                            item.seasonNumber != null -> " (Season ${item.seasonNumber})"
+                                            !item.seasonId.isNullOrBlank() -> " (${item.seasonId.replace("_", " ").uppercase()})"
+                                            else -> ""
+                                        }
+                                        Text(
+                                            text = "• $resolvedTitle$seasonSuffix",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(start = 8.dp)
+                                        )
+                                    }
+                                }
+
+                                if (order.senderBank.isNotBlank()) {
+                                    Text(
+                                        text = "Bank: ${order.senderBank}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (order.trxId.isNotBlank()) {
+                                    Text(
+                                        text = "Trx ID: ${order.trxId}",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (order.scrnsht == "yes" || !order.paymentScreenshotUrl.isNullOrBlank()) {
+                                    Text(
+                                        text = "Screenshot: Attached",
+                                        fontSize = 11.sp,
+                                        color = Emerald500
+                                    )
+                                }
                             }
 
                             if (order.createdAt.isNotBlank()) {

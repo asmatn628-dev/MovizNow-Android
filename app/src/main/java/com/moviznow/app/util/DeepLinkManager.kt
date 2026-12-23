@@ -3,6 +3,7 @@ package com.moviznow.app.util
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import com.moviznow.app.BuildConfig
 
 sealed class DeepLinkDestination {
     data class Content(val id: String, val contentType: String? = null) : DeepLinkDestination()
@@ -251,7 +252,7 @@ object DeepLinkManager {
                 DeepLinkDestination.Screen("membership")
             "top-up", "topup", "top_up", "buy-plan" ->
                 DeepLinkDestination.Screen("top_up", planId = planId)
-            "cart" -> DeepLinkDestination.Screen("cart")
+            "cart" -> DeepLinkDestination.Screen(if (BuildConfig.IS_PLAY_BUILD) "membership" else "cart")
             "settings", "account-settings", "account_settings", "profile" -> DeepLinkDestination.Screen("account_settings")
             "reviews" -> DeepLinkDestination.Screen("reviews")
             "about" -> DeepLinkDestination.Screen("about")

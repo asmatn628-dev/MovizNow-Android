@@ -787,6 +787,11 @@ class SafeStorage private constructor(context: Context) {
         }
         json.put("conshare", p.conshare)
         json.put("android", p.android)
+        p.playSub?.takeIf { it.isNotEmpty() }?.let { ps ->
+            val psObj = JSONObject()
+            ps.forEach { (k, v) -> if (v != null) psObj.put(k, v) }
+            if (psObj.length() > 0) json.put("playSub", psObj)
+        }
 
         // String lists
         val favArr = JSONArray(); p.favorites.forEach { favArr.put(it) }; json.put("favorites", favArr)
@@ -1087,6 +1092,10 @@ class SafeStorage private constructor(context: Context) {
             }
         }
 
+        val playSubMap = obj.optJSONObject("playSub")?.let { psObj ->
+            jsonObjToKotlinMap(psObj).takeIf { it.isNotEmpty() }
+        }
+
         return UserProfile(
             uid = obj.optString("uid", ""),
             email = obj.optString("email", ""),
@@ -1122,7 +1131,8 @@ class SafeStorage private constructor(context: Context) {
             android_timeSpent = obj.optLong("android_timeSpent", 0L),
             device = deviceObj,
             conshare = obj.optBoolean("conshare", false),
-            android = obj.optBoolean("android", true)
+            android = obj.optBoolean("android", true),
+            playSub = playSubMap
         )
     }
 

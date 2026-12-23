@@ -3705,6 +3705,15 @@ class FirestoreRepository(private val context: Context) {
                 }
             }
 
+            val parsedPlaySub = (data["playSub"] as? Map<*, *>)?.let { rawPs ->
+                val cleaned = linkedMapOf<String, Any?>()
+                rawPs.forEach { (k, v) ->
+                    val key = k?.toString()?.trim().orEmpty()
+                    if (key.isNotEmpty() && v != null) cleaned[key] = v
+                }
+                cleaned.takeIf { it.isNotEmpty() }
+            }
+
             return UserProfile(
                 uid = uid,
                 email = (data["email"] as? String).orEmpty(),
@@ -3766,6 +3775,7 @@ class FirestoreRepository(private val context: Context) {
                 android_timeSpent = (data["android_timeSpent"] as? Number)?.toLong() ?: 0L,
                 device = DeviceInfoUtils.parseDeviceMap(data["device"]),
                 conshare = (data["conshare"] as? Boolean) ?: false,
+                playSub = parsedPlaySub
             )
         }
 

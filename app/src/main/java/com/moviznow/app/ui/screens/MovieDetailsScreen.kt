@@ -1,6 +1,7 @@
 package com.moviznow.app.ui.screens
 
 import android.content.Intent
+import com.moviznow.app.BuildConfig
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -1839,8 +1840,8 @@ fun MovieDetailsScreen(
                                             )
                                         }
 
-                                        // Always show Add to Cart / View Cart button for restricted movies regardless of role or status
-                                        if (!isSeriesContent) {
+                                        // Always show Add to Cart / View Cart button for restricted movies regardless of role or status (non-Play builds only)
+                                        if (!BuildConfig.IS_PLAY_BUILD && !isSeriesContent) {
                                             Box(
                                                 modifier = Modifier
                                                     .tvFocusTarget(
@@ -1923,7 +1924,7 @@ fun MovieDetailsScreen(
                                         }
                                     }
 
-                                    if (isSeriesContent) {
+                                    if (!BuildConfig.IS_PLAY_BUILD && isSeriesContent) {
                                         Text(
                                             text = "Scroll down to add specific seasons to your cart.",
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2089,8 +2090,8 @@ fun MovieDetailsScreen(
                     },
                     cartItems = cartItems,
                     seasonFee = seasonFee,
-                    onAddToCart = onAddToCart,
-                    onNavigateToCart = onNavigateToCart,
+                    onAddToCart = if (BuildConfig.IS_PLAY_BUILD) null else onAddToCart,
+                    onNavigateToCart = if (BuildConfig.IS_PLAY_BUILD) null else onNavigateToCart,
                     onNavigateToMembership = if (isUserStatusActive || currentContent.status.equals("selected_content", ignoreCase = true)) null else onNavigateToMembership,
                     topSpacing = sectionGapDp
                 )
@@ -2754,7 +2755,8 @@ fun MovieDetailsScreen(
                             }
                         }
                         val lockedCartCandidate = remember(currentContent.id, isSeriesContent, lockedTargetSeason, movieFee, seasonFee) {
-                            if (!isSeriesContent) {
+                            if (BuildConfig.IS_PLAY_BUILD) null
+                            else if (!isSeriesContent) {
                                 val price = if (isSCO) movieFee * 2 else movieFee
                                 com.moviznow.app.data.model.OrderItemRecord(
                                     contentId = currentContent.id,
@@ -2810,7 +2812,7 @@ fun MovieDetailsScreen(
                                 Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
 
-                            if (!isGuestOrUnauth && lockedCartCandidate != null) {
+                            if (!BuildConfig.IS_PLAY_BUILD && !isGuestOrUnauth && lockedCartCandidate != null) {
                                 Button(
                                     onClick = {
                                         showLockedDialog = false

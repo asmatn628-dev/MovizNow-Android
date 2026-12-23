@@ -500,11 +500,12 @@ class MainActivity : AppCompatActivity() {
                 var activeZipViewerSeriesTasks by remember { mutableStateOf<List<com.moviznow.app.data.download.DownloadTaskItem>>(emptyList()) }
 
                 fun navigateTo(route: String) {
-                    if (route != "downloads") {
+                    val targetRoute = if (BuildConfig.IS_PLAY_BUILD && route == "cart") "membership" else route
+                    if (targetRoute != "downloads") {
                         activeZipViewerTask = null
                         activeZipViewerSeriesTasks = emptyList()
                     }
-                    if (route == "home") {
+                    if (targetRoute == "home") {
                         isNavigatingBack = currentRoute != "home"
                         homeUiState.activeModalCollection = null
                         homeUiState.collectionModalSortOrder = "default"
@@ -518,10 +519,10 @@ class MainActivity : AppCompatActivity() {
                                 homeUiState.listState.scrollToItem(0)
                             }
                         }
-                    } else if (currentRoute != route) {
+                    } else if (currentRoute != targetRoute) {
                         isNavigatingBack = false
-                        navigationBackStack.add(route)
-                        currentRoute = route
+                        navigationBackStack.add(targetRoute)
+                        currentRoute = targetRoute
                     }
                 }
 
@@ -576,9 +577,13 @@ class MainActivity : AppCompatActivity() {
                 var selectedTopUpPlanId by remember { mutableStateOf("1m") }
 
                 var cartItems by remember {
-                    mutableStateOf(com.moviznow.app.data.util.SafeStorage.getCartItems(this@MainActivity))
+                    mutableStateOf(
+                        if (BuildConfig.IS_PLAY_BUILD) emptyList()
+                        else com.moviznow.app.data.util.SafeStorage.getCartItems(this@MainActivity)
+                    )
                 }
                 fun addToCart(newItem: com.moviznow.app.data.model.OrderItemRecord) {
+                    if (BuildConfig.IS_PLAY_BUILD) return
                     val alreadyExists = cartItems.any { existing ->
                         existing.contentId == newItem.contentId &&
                             existing.type == newItem.type &&
@@ -1637,8 +1642,8 @@ class MainActivity : AppCompatActivity() {
                                     isSearchActive = false
                                     navigateTo("login")
                                 },
-                                cartItemCount = cartItems.size,
-                                showCartButton = remember(
+                                cartItemCount = if (BuildConfig.IS_PLAY_BUILD) 0 else cartItems.size,
+                                showCartButton = !BuildConfig.IS_PLAY_BUILD && remember(
                                     userProfile?.uid,
                                     userProfile?.role,
                                     userProfile?.status,
@@ -1649,8 +1654,10 @@ class MainActivity : AppCompatActivity() {
                                     com.moviznow.app.data.util.RoleUtils.hasAnyRestrictedContent(userProfile, allContent)
                                 },
                                 onCartClick = {
-                                    isSearchActive = false
-                                    navigateTo("cart")
+                                    if (!BuildConfig.IS_PLAY_BUILD) {
+                                        isSearchActive = false
+                                        navigateTo("cart")
+                                    }
                                 },
                                 showBackButton = navigationBackStack.size > 1 || (currentRoute == "details" && detailsContentStack.size > 1),
                                 onBackClick = {
@@ -2211,27 +2218,31 @@ class MainActivity : AppCompatActivity() {
                                     )
                                 }
                                 "cart" -> {
-                                    CartScreen(
-                                        userProfile = userProfile,
-                                        settings = appSettings,
-                                        cartItems = cartItems,
-                                        onRemoveItem = { item -> removeFromCart(item) },
-                                        onClearCart = { clearCart() },
-                                        onBackClick = { navigateBack() },
-                                        onBrowseContent = { navigateTo("home") },
-                                        onSubmitOrder = { order, callback ->
-                                            firestoreRepo.createOrder(order) { success, err ->
-                                                if (success) {
-                                                    clearCart()
-                                                    com.moviznow.app.ui.components.NotificationPromptController.requestNow("order_submitted")
+                                    if (BuildConfig.IS_PLAY_BUILD) {
+                                        LaunchedEffect(Unit) { navigateTo("membership") }
+                                    } else {
+                                        CartScreen(
+                                            userProfile = userProfile,
+                                            settings = appSettings,
+                                            cartItems = cartItems,
+                                            onRemoveItem = { item -> removeFromCart(item) },
+                                            onClearCart = { clearCart() },
+                                            onBackClick = { navigateBack() },
+                                            onBrowseContent = { navigateTo("home") },
+                                            onSubmitOrder = { order, callback ->
+                                                firestoreRepo.createOrder(order) { success, err ->
+                                                    if (success) {
+                                                        clearCart()
+                                                        com.moviznow.app.ui.components.NotificationPromptController.requestNow("order_submitted")
+                                                    }
+                                                    callback(success, err)
                                                 }
-                                                callback(success, err)
+                                            },
+                                            onCancelOrder = { orderId ->
+                                                firestoreRepo.cancelOrder(orderId) { _, _ -> }
                                             }
-                                        },
-                                        onCancelOrder = { orderId ->
-                                            firestoreRepo.cancelOrder(orderId) { _, _ -> }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                                 "about" -> {
                                     AboutScreen(
@@ -2573,9 +2584,9 @@ class MainActivity : AppCompatActivity() {
                                             cartItems = cartItems,
                                             movieFee = appSettings.movieFee.takeIf { it > 0 } ?: 50,
                                             seasonFee = appSettings.seasonFee.takeIf { it > 0 } ?: 100,
-                                            onAddToCart = { cartItem -> addToCart(cartItem) },
+                                            onAddToCart = { cartItem -> if (!BuildConfig.IS_PLAY_BUILD) addToCart(cartItem) },
                                             onNavigateToMembership = { navigateTo("membership") },
-                                            onNavigateToCart = { navigateTo("cart") },
+                                            onNavigateToCart = { navigateTo(if (BuildConfig.IS_PLAY_BUILD) "membership" else "cart") },
                                             onNavigateToContact = { navigateTo("contact") },
                                             onNavigateToReviews = { navigateTo("reviews") },
                                             onNavigateToFavorites = { navigateTo("favorites") },
