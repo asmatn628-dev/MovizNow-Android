@@ -606,11 +606,20 @@ fun TopUpScreen(
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .padding(end = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
                                                         Text(
                                                             text = plan.name,
+                                                            modifier = Modifier.weight(1f, fill = false),
                                                             fontWeight = FontWeight.Black,
                                                             fontSize = 14.sp,
+                                                            maxLines = 1,
+                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                                             color = MaterialTheme.colorScheme.onSurface
                                                         )
                                                         if (plan.headerBadge.isNotBlank()) {
@@ -622,6 +631,8 @@ fun TopUpScreen(
                                                                     text = plan.headerBadge,
                                                                     fontSize = 9.sp,
                                                                     fontWeight = FontWeight.Black,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
                                                                     color = Color.White,
                                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                                 )
@@ -634,6 +645,8 @@ fun TopUpScreen(
                                                         text = cardPlayPrice ?: "Rs. %,d".format(plan.price),
                                                         fontWeight = FontWeight.Black,
                                                         fontSize = 15.sp,
+                                                        maxLines = 1,
+                                                        softWrap = false,
                                                         color = Emerald500
                                                     )
                                                 }
