@@ -101,12 +101,14 @@ class RemoteCatalogTransport(context: Context) {
     suspend fun syncCatalogViaApi(
         clientState: JSONObject,
         clientVersion: String,
-        force: Boolean
+        force: Boolean,
+        settingsOnly: Boolean = false
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         try {
             val payload = JSONObject().apply {
                 put("clientVersion", clientVersion)
                 put("force", force)
+                if (settingsOnly) put("settingsOnly", true)
                 put("clientState", clientState)
             }
 

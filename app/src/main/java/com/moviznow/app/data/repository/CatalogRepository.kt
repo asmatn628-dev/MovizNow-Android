@@ -328,6 +328,7 @@ class CatalogRepository(private val context: Context) {
             .remove("last_metadata_version")
             .remove("last_collections_version")
             .remove("last_user_reviews_version")
+            .remove("last_settings_version")
             .remove("last_reviews_version")
             .remove("last_version_etag")
             .remove("last_commit_sha")
@@ -1167,7 +1168,8 @@ class CatalogRepository(private val context: Context) {
                     val metaBodyToWrite = if (metaObj != null) {
                         cachedMetadataMaps = parseAndApplyMetadataObject(metaObj)
                         nextMetadataVer = manifestMetaVer
-                            .ifEmpty { metaObj.optString("updatedAt", effectiveSyncedAt).trim() }
+                            .ifEmpty { metaObj.optString("updatedAt", "").trim() }
+                            .ifEmpty { currentMetadataVersion }
                         metaObj.toString()
                     } else null
 
@@ -1182,9 +1184,9 @@ class CatalogRepository(private val context: Context) {
                             if (chunkObj.has("items")) {
                                 validChunksToWrite[cid] = chunkObj.toString() to chunkObj
                                 val manifestVer = manifestChunkVersions[cid].orEmpty()
-                                savedChunkVersions[cid] = manifestVer.ifEmpty {
-                                    chunkObj.optString("updatedAt", effectiveSyncedAt).trim()
-                                }
+                                savedChunkVersions[cid] = manifestVer
+                                    .ifEmpty { chunkObj.optString("updatedAt", "").trim() }
+                                    .ifEmpty { effectiveSyncedAt }
                             }
                         }
                     }
@@ -1214,11 +1216,13 @@ class CatalogRepository(private val context: Context) {
                     val rawColl = respJson.opt("collections")
                     val collBodyToWrite = when (rawColl) {
                         is JSONObject -> {
-                            nextCollectionsVer = manifestCollectionsVer.ifEmpty { effectiveSyncedAt }
+                            nextCollectionsVer = manifestCollectionsVer
+                                .ifEmpty { rawColl.optString("updatedAt", "").trim() }
+                                .ifEmpty { currentCollectionsVersion }
                             rawColl.toString()
                         }
                         is JSONArray -> {
-                            nextCollectionsVer = manifestCollectionsVer.ifEmpty { effectiveSyncedAt }
+                            nextCollectionsVer = manifestCollectionsVer.ifEmpty { currentCollectionsVersion }
                             rawColl.toString()
                         }
                         else -> null
@@ -1227,11 +1231,13 @@ class CatalogRepository(private val context: Context) {
                     val rawRev = respJson.opt("userReviews")
                     val revBodyToWrite = when (rawRev) {
                         is JSONArray -> {
-                            nextReviewsVer = manifestUserReviewsVer.ifEmpty { effectiveSyncedAt }
+                            nextReviewsVer = manifestUserReviewsVer.ifEmpty { currentReviewsVersion }
                             rawRev.toString()
                         }
                         is JSONObject -> {
-                            nextReviewsVer = manifestUserReviewsVer.ifEmpty { effectiveSyncedAt }
+                            nextReviewsVer = manifestUserReviewsVer
+                                .ifEmpty { rawRev.optString("updatedAt", "").trim() }
+                                .ifEmpty { currentReviewsVersion }
                             rawRev.toString()
                         }
                         else -> null
@@ -1240,7 +1246,8 @@ class CatalogRepository(private val context: Context) {
                     val settingsObj = respJson.optJSONObject("settings")
                     if (settingsObj != null) {
                         val resolvedSettingsVer = manifestSettingsVer
-                            .ifEmpty { settingsObj.optString("updatedAt", effectiveSyncedAt).trim() }
+                            .ifEmpty { settingsObj.optString("updatedAt", "").trim() }
+                            .ifEmpty { currentSettingsVersion }
                         if (settingsManager?.applyRemotePublicSettingsJson(settingsObj, resolvedSettingsVer) == true) {
                             nextSettingsVer = resolvedSettingsVer
                         }
@@ -1318,16 +1325,16 @@ class CatalogRepository(private val context: Context) {
                         .putString("last_user_reviews_version", nextReviewsVer)
                         .putString("last_settings_version", nextSettingsVer)
                         .remove("last_reviews_version")
-                        .putString("last_exported_at_utc", effectiveSyncedAt)
-                        .putString("last_exported_at_pkt", effectiveSyncedAtPkt)
-                        .putString("last_catalog_version", effectiveSyncedAt)
+                        .putString("last_exported_at_utc", effectiveSyncedAt.ifEmpty { currentExportedAt })
+                        .putString("last_exported_at_pkt", effectiveSyncedAtPkt.ifEmpty { currentExportedAtPkt })
+                        .putString("last_catalog_version", effectiveSyncedAt.ifEmpty { currentExportedAt })
                         .remove("last_version_etag")
                         .commit()
 
                     _lastSyncTime.value = now
                     _lastContentCheckTime.value = now
-                    _lastExportedAt.value = effectiveSyncedAt
-                    _lastExportedAtPkt.value = effectiveSyncedAtPkt
+                    _lastExportedAt.value = effectiveSyncedAt.ifEmpty { currentExportedAt }
+                    _lastExportedAtPkt.value = effectiveSyncedAtPkt.ifEmpty { currentExportedAtPkt }
                     _isLoaded.value = true
 
                     val catalogOrCollectionsChanged = metaBodyToWrite != null ||
@@ -1400,6 +1407,8 @@ class CatalogRepository(private val context: Context) {
             }
             parsedChunkItemsCache.clear()
             lastSuccessfulCheckAtMs = 0L
+            val settingsManager = (context.applicationContext as? com.moviznow.app.MovizNowApp)?.settingsManager
+            settingsManager?.clearCachedSettingsVersion()
             prefs.edit()
                 .remove("last_sync_timestamp")
                 .remove("last_content_check_timestamp")
@@ -1410,6 +1419,7 @@ class CatalogRepository(private val context: Context) {
                 .remove("last_metadata_version")
                 .remove("last_collections_version")
                 .remove("last_user_reviews_version")
+                .remove("last_settings_version")
                 .remove("last_reviews_version")
                 .remove("last_version_etag")
                 .remove("last_commit_sha")

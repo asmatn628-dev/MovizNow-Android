@@ -2,15 +2,12 @@ package com.moviznow.app.data.context
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.google.firebase.FirebaseApp
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -133,8 +130,14 @@ class SettingsManager(private val context: Context) {
 
     fun getCachedSettingsVersion(): String {
         val fromPrefs = prefs.getString("cached_settings_version", null)?.trim().orEmpty()
-        if (fromPrefs.isNotEmpty()) return fromPrefs
-        return safeStorage.getCachedSettingsVersion()?.toString()?.trim().orEmpty()
+        if (fromPrefs.isNotEmpty() && fromPrefs != "0") return fromPrefs
+        val fromSafe = safeStorage.getCachedSettingsVersion()?.toString()?.trim().orEmpty()
+        return if (fromSafe.isNotEmpty() && fromSafe != "0") fromSafe else ""
+    }
+
+    fun clearCachedSettingsVersion() {
+        prefs.edit().remove("cached_settings_version").commit()
+        safeStorage.removeItem("cached_settings_version")
     }
 
     fun hasCachedPublicSettings(): Boolean = hasSyncedScrollingText()
@@ -188,99 +191,56 @@ class SettingsManager(private val context: Context) {
     }
 
     /**
-     * Refreshes settings only when explicitly forced or missing local cache.
-     * Controlled primarily by RefreshAppDataManager checking chunk_meta.
+     * Refreshes public settings from R2 (zero Firestore reads, works for guests and signed-in users).
      */
     fun refreshSettings(force: Boolean = false) {
         if (!force && hasSyncedScrollingText()) {
             return
         }
         scope.launch {
-            fetchAndApplyRemoteSettings()
+            fetchAndApplyRemoteSettings(force = force)
         }
     }
 
-    suspend fun fetchAndApplyRemoteSettings(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun fetchAndApplyRemoteSettings(force: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         lastException = null
         try {
             _isLoading.value = true
-            val firestore = try {
-                FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "moviznow-app")
-            } catch (_: Exception) {
-                FirebaseFirestore.getInstance()
+            val cachedVersion = if (force) "" else getCachedSettingsVersion()
+            val clientState = JSONObject().apply {
+                put("Settings", cachedVersion)
             }
-
-            val doc = firestore.collection("settings").document("app_settings").get().await()
-            if (doc.exists()) {
-                val data = doc.data ?: emptyMap()
-                val accountsList = mutableListOf<BankAccount>()
-                val rawBankArr = data["bankAccounts"] as? List<*>
-                rawBankArr?.forEach { item ->
-                    if (item is Map<*, *>) {
-                        accountsList.add(
-                            BankAccount(
-                                id = item["id"]?.toString().orEmpty(),
-                                name = item["name"]?.toString().orEmpty(),
-                                accountNumber = item["accountNumber"]?.toString().orEmpty(),
-                                accountTitle = item["accountTitle"]?.toString().orEmpty(),
-                                color = item["color"]?.toString().orEmpty().ifBlank { "#10b981" },
-                                labelColor = item["labelColor"]?.toString().orEmpty(),
-                                textColor = item["textColor"]?.toString().orEmpty(),
-                                iconUrl = item["iconUrl"]?.toString().orEmpty()
-                            )
-                        )
-                    }
-                }
-
-                var supNum = (data["supportNumber"] as? String) ?: "3416286423"
-                if (supNum == "3363284466" || supNum == "03363284466") {
-                    supNum = "3416286423"
-                }
-
-                val remoteScrollingText = ((data["scrollingText"] as? String)
-                    ?: (data["scrollingBanner"] as? String)
-                    ?: (data["bannerText"] as? String))
-                    ?.trim()
-                    .orEmpty()
-
-                val updated = AppSettings(
-                    headerText = (data["headerText"] as? String) ?: "MovizNow",
-                    scrollingText = remoteScrollingText,
-                    membershipFee = (data["membershipFee"] as? Number)?.toInt() ?: 200,
-                    movieFee = (data["movieFee"] as? Number)?.toInt() ?: 50,
-                    seasonFee = (data["seasonFee"] as? Number)?.toInt() ?: 100,
-                    paymentDetails = (data["paymentDetails"] as? String).orEmpty(),
-                    itemsPerPage = (data["itemsPerPage"] as? Number)?.toInt() ?: 20,
-                    recentViewLimit = (data["recentViewLimit"] as? Number)?.toInt() ?: 10,
-                    recommendedLimit = (data["recommendedLimit"] as? Number)?.toInt() ?: 10,
-                    defaultAppImage = (data["defaultAppImage"] as? String)?.takeIf { it.isNotBlank() }
-                        ?: "https://picsum.photos/seed/movie/400/600",
-                    supportNumber = supNum,
-                    accountTitle = (data["accountTitle"] as? String) ?: "Asmat Ullah",
-                    accountNumber = (data["accountNumber"] as? String) ?: "03416286423",
-                    isTrialEnabled = (data["isTrialEnabled"] as? Boolean) ?: true,
-                    isPhoneLoginEnabled = (data["isPhoneLoginEnabled"] as? Boolean) ?: true,
-                    isAdminContactEnabled = (data["isAdminContactEnabled"] as? Boolean) ?: true,
-                    isPaymentEnabled = (data["isPaymentEnabled"] as? Boolean) ?: true,
-                    bankAccounts = if (accountsList.isNotEmpty()) accountsList else _settings.value.bankAccounts,
-                    whatsappChannelLink = (data["whatsappChannelLink"] as? String)?.takeIf { it.isNotBlank() }
-                        ?: "https://whatsapp.com/channel/0029Vb7PxRC9MF96ZZVGdx2n",
-                    whatsappClipsLink = (data["whatsappClipsLink"] as? String)?.takeIf { it.isNotBlank() }
-                        ?: "https://chat.whatsapp.com/DJvn1Vssg8pCC6JTosnOQQ",
-                    isMaintenanceModeEnabled = (data["isMaintenanceModeEnabled"] as? Boolean) ?: false,
-                    maintenanceMessage = (data["maintenanceMessage"] as? String).orEmpty(),
-                    maintenanceEndTime = (data["maintenanceEndTime"] as? String).orEmpty(),
-                    githubToken = (data["githubToken"] as? String).orEmpty()
+            val respJson = com.moviznow.app.data.repository.RemoteCatalogTransport(context)
+                .syncCatalogViaApi(
+                    clientState = clientState,
+                    clientVersion = "",
+                    force = force,
+                    settingsOnly = true
                 )
+                .getOrElse { err ->
+                    lastException = err as? Exception ?: Exception(err.message ?: "Failed to sync settings", err)
+                    return@withContext false
+                }
 
-                com.moviznow.app.data.util.ContentFormatters.activeSupportNumber =
-                    com.moviznow.app.data.util.ContentFormatters.formatContactNumber(updated.supportNumber)
-                _settings.value = updated
-                saveSettingsToPrefs(updated)
-                true
-            } else {
-                false
+            val manifestObj = respJson.optJSONObject("versionManifest")
+            val manifestSettingsVer = manifestObj?.optString("Settings", "")
+                ?.substringBefore(',')
+                ?.trim()
+                .orEmpty()
+            val settingsObj = respJson.optJSONObject("settings")
+            if (settingsObj != null) {
+                val resolvedVer = manifestSettingsVer
+                    .ifEmpty { settingsObj.optString("updatedAt", "").trim() }
+                    .ifEmpty { cachedVersion }
+                return@withContext applyRemotePublicSettingsJson(settingsObj, resolvedVer)
             }
+
+            val isUpdated = respJson.optBoolean("updated", false)
+            if (!isUpdated && hasCachedPublicSettings()) {
+                return@withContext true
+            }
+
+            false
         } catch (e: Exception) {
             lastException = e
             false

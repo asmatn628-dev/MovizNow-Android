@@ -8,7 +8,6 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.service.MovizBackgroundSyncJobService
-import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.data.util.UsersUtils
 import kotlinx.coroutines.CoroutineScope
@@ -311,54 +310,22 @@ object RefreshAppDataManager {
 
         try {
             // =========================================================================
-            // STEP 1: FETCH CHUNK META ONLY WHEN SETTINGS OR CATALOG MAY BE OUT OF DATE
+            // STEP 1: REFRESH PUBLIC SETTINGS FROM R2 (zero Firestore chunk_meta reads)
             // =========================================================================
-            val needMeta = isManualTrigger ||
+            val hasCachedSettings = app?.settingsManager?.hasCachedPublicSettings() == true &&
+                safeStorage.getItem("cached_app_settings") != null
+            val needsSettingsRefresh = isManualTrigger ||
                 is10HourPassed ||
-                !hasSettingsSynced ||
-                safeStorage.getItem("cached_app_settings") == null ||
-                ("catalog" in pendingFcmScopes) ||
+                !hasCachedSettings ||
                 ("settings" in pendingFcmScopes)
-            val versions = if (needMeta) {
-                ChunkMetaUtils.getChunkMeta(context, forceRefresh = true)
-            } else {
-                ChunkMetaUtils.getChunkMeta(context, forceRefresh = false)
-            }
-            val metaError = ChunkMetaUtils.lastException
-            if (needMeta && metaError != null && versions.isEmpty()) {
-                if (verifyAuthOrTriggerPrompt(context, currentUserUid, metaError)) {
-                    if (isManualTrigger) _syncStatus.value = SyncStatus.Error("Sign in required")
-                } else {
-                    if (isManualTrigger) _syncStatus.value = SyncStatus.Error("Sync failed. Please retry.")
-                    scheduleRetry(context, currentUserUid, currentProfile, isFcm = hasPendingFcm)
-                }
-                return@withContext false
-            }
-
-            // 1. SETTINGS: Check settings version against chunk_meta
-            val serverSettingsVer = versions["settings"]
-            val localSettingsVer = safeStorage.getCachedSettingsVersion()
-            val serverSettingsTime = ChunkMetaUtils.parseVersionTime(serverSettingsVer)
-            val localSettingsTime = ChunkMetaUtils.parseVersionTime(localSettingsVer)
-            val isSettingsMismatch = (serverSettingsTime > 0 && serverSettingsTime != localSettingsTime) ||
-                safeStorage.getItem("cached_app_settings") == null ||
-                !hasSettingsSynced ||
-                isManualTrigger ||
-                is10HourPassed
 
             var settingsOk = true
-            if (isSettingsMismatch) {
-                val ok = app?.settingsManager?.fetchAndApplyRemoteSettings() ?: false
+            if (needsSettingsRefresh) {
+                val forceSettings = isManualTrigger || ("settings" in pendingFcmScopes) || !hasCachedSettings
+                val ok = app?.settingsManager?.fetchAndApplyRemoteSettings(force = forceSettings) ?: false
                 if (ok) {
-                    if (serverSettingsVer != null) {
-                        safeStorage.setCachedSettingsVersion(serverSettingsVer.toString())
-                    }
+                    safeStorage.clearFcmDirtyScopes(setOf("settings"))
                 } else {
-                    val settingsErr = app?.settingsManager?.lastException
-                    if (verifyAuthOrTriggerPrompt(context, currentUserUid, settingsErr)) {
-                        if (isManualTrigger) _syncStatus.value = SyncStatus.Error("Sign in required")
-                        return@withContext false
-                    }
                     settingsOk = false
                 }
             }
@@ -424,7 +391,7 @@ object RefreshAppDataManager {
             )
 
             // =========================================================================
-            // STEP 3: SYNC CATALOG IF NEW VERSION ON GITHUB
+            // STEP 3: SYNC CATALOG IF NEW VERSION ON R2
             // =========================================================================
             var catalogOk = true
             try {
@@ -529,39 +496,10 @@ object RefreshAppDataManager {
         var hadAuthError = false
 
         try {
-            val needMeta = ("catalog" in effectiveScopes) ||
-                ("settings" in effectiveScopes) ||
-                (safeStorage.getItem("cached_app_settings") == null)
-            val latestVersions = if (needMeta) {
-                ChunkMetaUtils.getChunkMeta(context, forceRefresh = true)
-            } else {
-                emptyMap()
-            }
-
-            val metaErr = ChunkMetaUtils.lastException
-            if (needMeta && metaErr != null && latestVersions.isEmpty()) {
-                if (!currentUserUid.isNullOrBlank() && verifyAuthOrTriggerPrompt(context, currentUserUid, metaErr)) {
-                    return@withContext false
-                }
-                if (triggerRetryOnFailure) {
-                    scheduleRetry(context, currentUserUid, safeStorage.getCachedProfile(), isFcm = true)
-                }
-                return@withContext false
-            }
-
-            // Refresh settings if chunk_meta shows a newer settings version
-            if (latestVersions.isNotEmpty()) {
-                val serverSettingsVer = latestVersions["settings"]
-                val localSettingsVer = safeStorage.getCachedSettingsVersion()
-                val serverSettingsTime = ChunkMetaUtils.parseVersionTime(serverSettingsVer)
-                val localSettingsTime = ChunkMetaUtils.parseVersionTime(localSettingsVer)
-                if ((serverSettingsTime > 0 && serverSettingsTime != localSettingsTime) ||
-                    safeStorage.getItem("cached_app_settings") == null
-                ) {
-                    val sOk = app.settingsManager.fetchAndApplyRemoteSettings()
-                    if (sOk && serverSettingsVer != null) {
-                        safeStorage.setCachedSettingsVersion(serverSettingsVer.toString())
-                    }
+            if ("settings" in effectiveScopes && "catalog" !in effectiveScopes) {
+                val sOk = app.settingsManager.fetchAndApplyRemoteSettings(force = true)
+                if (sOk) {
+                    completed.add("settings")
                 }
             }
 
@@ -625,13 +563,22 @@ object RefreshAppDataManager {
             if ("catalog" in effectiveScopes) {
                 val latestProfile = app.firestoreRepository.currentUserProfile.value ?: safeStorage.getCachedProfile()
                 if (latestProfile == null) {
+                    if ("settings" in effectiveScopes) {
+                        val sOk = app.settingsManager.fetchAndApplyRemoteSettings(force = true)
+                        if (sOk) completed.add("settings")
+                    }
                     completed.add("catalog")
                 } else {
                     val catOk = runCatching {
                         app.catalogRepository.loadCatalog()
                         app.catalogRepository.checkAndSyncCatalog(force = true).isSuccess
                     }.getOrDefault(false)
-                    if (catOk) completed.add("catalog")
+                    if (catOk) {
+                        completed.add("catalog")
+                        if ("settings" in effectiveScopes) {
+                            completed.add("settings")
+                        }
+                    }
                 }
             }
 
