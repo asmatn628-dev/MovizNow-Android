@@ -29,7 +29,7 @@ object PlaySubscriptionCatalog {
         PlayTarget("basic_1m", PRODUCT_BASIC, "basic-1m"),
         PlayTarget("basic_3m", PRODUCT_BASIC, "basic-3m"),
         PlayTarget("basic_6m", PRODUCT_BASIC, "basic-6m"),
-        PlayTarget("basic_1y", PRODUCT_BASIC, "basic-1y"),
+        PlayTarget("basic_1y", PRODUCT_BASIC, "basic-1year"),
     )
 
     fun targetForPlanId(planId: String?): PlayTarget? {
