@@ -55,6 +55,7 @@ class PlayBillingManager(private val appContext: Context) : PurchasesUpdatedList
 
     private val billingClient: BillingClient = BillingClient.newBuilder(appContext)
         .setListener(this)
+        .enableAutoServiceReconnection()
         .enablePendingPurchases(
             PendingPurchasesParams.newBuilder()
                 .enableOneTimeProducts()
@@ -117,13 +118,19 @@ class PlayBillingManager(private val appContext: Context) : PurchasesUpdatedList
             .setProductList(products)
             .build()
 
-        billingClient.queryProductDetailsAsync(params) { result, productDetailsList ->
+        billingClient.queryProductDetailsAsync(params) { result, queryProductDetailsResult ->
             if (result.responseCode != BillingClient.BillingResponseCode.OK) {
                 Log.w(TAG, "queryProductDetails failed: ${result.responseCode} ${result.debugMessage}")
                 _uiState.update { it.copy(isLoadingProducts = false) }
                 return@queryProductDetailsAsync
             }
 
+            val unfetched = queryProductDetailsResult.unfetchedProductList
+            if (unfetched.isNotEmpty()) {
+                Log.w(TAG, "Unfetched Play products: ${unfetched.joinToString { "${it.productId}(${it.statusCode})" }}")
+            }
+
+            val productDetailsList = queryProductDetailsResult.productDetailsList
             val newOffers = mutableMapOf<String, PlayOfferInfo>()
             val hasBaseOfferByPlanId = mutableSetOf<String>()
             synchronized(productDetailsById) {

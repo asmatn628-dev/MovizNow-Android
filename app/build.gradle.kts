@@ -174,6 +174,6 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 
-    // Google Play Billing Library for Subscriptions
-    implementation("com.android.billingclient:billing-ktx:7.1.1")
+    // Google Play Billing Library for Subscriptions (8.0.0+ required by Play Console)
+    implementation("com.android.billingclient:billing-ktx:8.0.0")
 }
