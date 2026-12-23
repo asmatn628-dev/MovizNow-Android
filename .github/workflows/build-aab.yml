@@ -30,6 +30,11 @@ on:
         required: false
         type: boolean
         default: true
+      is_play_build:
+        description: 'Build strict Google Play compliant version (IS_PLAY_BUILD=true, hides manual payments & uses Play Billing only)'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   actions: write
@@ -53,10 +58,16 @@ jobs:
         env:
           RAW_TARGET: ${{ inputs.build_target || 'both' }}
           RAW_TEST_VERSION: ${{ inputs.test_version }}
+          RAW_IS_PLAY_BUILD: ${{ inputs.is_play_build }}
         run: |
           TEST_VERSION="false"
           if [ "$RAW_TEST_VERSION" = "true" ]; then
             TEST_VERSION="true"
+          fi
+
+          IS_PLAY_BUILD="true"
+          if [ "$RAW_IS_PLAY_BUILD" = "false" ]; then
+            IS_PLAY_BUILD="false"
           fi
 
           if [ "$TEST_VERSION" = "true" ]; then
@@ -85,11 +96,12 @@ jobs:
           esac
 
           echo "test_version=$TEST_VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_play_build=$IS_PLAY_BUILD" >> "$GITHUB_OUTPUT"
           echo "effective_target=$EFFECTIVE_TARGET" >> "$GITHUB_OUTPUT"
           echo "build_aab=$BUILD_AAB" >> "$GITHUB_OUTPUT"
           echo "build_apk=$BUILD_APK" >> "$GITHUB_OUTPUT"
 
-          echo "Mode: test_version=$TEST_VERSION | effective_target=$EFFECTIVE_TARGET | build_aab=$BUILD_AAB | build_apk=$BUILD_APK"
+          echo "Mode: test_version=$TEST_VERSION | is_play_build=$IS_PLAY_BUILD | effective_target=$EFFECTIVE_TARGET | build_aab=$BUILD_AAB | build_apk=$BUILD_APK"
 
       - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v4
@@ -197,15 +209,17 @@ jobs:
           fi
           grep -E "versionCode|versionName" app/build.gradle.kts
 
-      - name: Build Selected Artifacts (${{ steps.config.outputs.effective_target }}, fastTest=${{ steps.config.outputs.test_version }})
+      - name: Build Selected Artifacts (${{ steps.config.outputs.effective_target }}, fastTest=${{ steps.config.outputs.test_version }}, isPlayBuild=${{ steps.config.outputs.is_play_build }})
         env:
           TEST_VERSION: ${{ steps.config.outputs.test_version }}
+          IS_PLAY_BUILD: ${{ steps.config.outputs.is_play_build }}
           EFFECTIVE_TARGET: ${{ steps.config.outputs.effective_target }}
         run: |
           PKT_BUILD_TIME=$(TZ='Asia/Karachi' date '+%b %d, %Y • %I:%M %p')
-          echo "Running Gradle build with -PfastTest=$TEST_VERSION (target=$EFFECTIVE_TARGET, PKT=$PKT_BUILD_TIME)"
+          echo "Running Gradle build with -PfastTest=$TEST_VERSION -PisPlayBuild=$IS_PLAY_BUILD (target=$EFFECTIVE_TARGET, PKT=$PKT_BUILD_TIME)"
           GRADLE_COMMON_ARGS=(
             "-PfastTest=${TEST_VERSION}"
+            "-PisPlayBuild=${IS_PLAY_BUILD}"
             "-PproductionBuildTimePkt=${PKT_BUILD_TIME}"
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
             "--build-cache"
@@ -655,4 +669,3 @@ jobs:
                   f.write(f"- **Deleted Previous Artifacts:** {deleted_artifacts} ({fmt_bytes(freed_artifact_bytes)})\n")
                   f.write(f"- **Deleted Previous Run Logs:** {deleted_logs}\n")
           PY
-
