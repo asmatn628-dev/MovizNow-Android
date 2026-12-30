@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 data class PhoneValidationResult(
@@ -22,6 +23,7 @@ data class OtpApiResult(
     val cooldownSec: Int = 20,
     val waMeUrl: String = "",
     val verificationCode: String = "",
+    val verificationMessage: String = "",
     val businessPhone: String = "",
     val verified: Boolean = false,
     val expired: Boolean = false,
@@ -94,6 +96,29 @@ object WhatsAppOtpClient {
         return PhoneValidationResult(valid = true, normalized = "+$digits")
     }
 
+    private fun sanitizeServerError(raw: String?): String? {
+        val msg = raw?.trim()?.takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val leakRegex = Regex("(?:_SECRET|_KEY|_TOKEN|_URL|_PHONE|\\bset\\s+[A-Z0-9_]{4,}\\b|not configured)", RegexOption.IGNORE_CASE)
+        return if (leakRegex.containsMatchIn(msg)) {
+            "WhatsApp verification is temporarily unavailable. Please try again later."
+        } else {
+            msg
+        }
+    }
+
+    private fun extractMessageFromWaUrl(url: String): String {
+        if (url.isBlank()) return ""
+        return runCatching {
+            val query = URL(url).query.orEmpty()
+            query.split("&")
+                .map { it.split("=", limit = 2) }
+                .firstOrNull { it[0] == "text" }
+                ?.getOrNull(1)
+                ?.let { URLDecoder.decode(it, "UTF-8") }
+                .orEmpty()
+        }.getOrDefault("")
+    }
+
     private fun parseApiResult(code: Int, body: String): OtpApiResult {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
         val ok = code in 200..299 && json.optBoolean("ok", false)
@@ -101,19 +126,23 @@ object WhatsAppOtpClient {
             return OtpApiResult(
                 ok = false,
                 cooldownSec = json.optInt("retryAfterSec", 0),
-                error = json.optString("error").takeIf { it.isNotBlank() && it != "null" }
+                error = sanitizeServerError(json.optString("error"))
                     ?: "Request failed (HTTP $code)"
             )
         }
         fun cleanStr(key: String): String =
             json.optString(key).takeIf { it.isNotBlank() && it != "null" }.orEmpty()
 
+        val waUrl = cleanStr("waMeUrl")
+        val verifMsg = cleanStr("verificationMessage").ifBlank { extractMessageFromWaUrl(waUrl) }
+
         return OtpApiResult(
             ok = true,
             phone = cleanStr("phone"),
             cooldownSec = json.optInt("cooldownSec", 20),
-            waMeUrl = cleanStr("waMeUrl"),
+            waMeUrl = waUrl,
             verificationCode = cleanStr("verificationCode"),
+            verificationMessage = verifMsg,
             businessPhone = cleanStr("businessPhone"),
             verified = json.optBoolean("verified", false),
             expired = json.optBoolean("expired", false),

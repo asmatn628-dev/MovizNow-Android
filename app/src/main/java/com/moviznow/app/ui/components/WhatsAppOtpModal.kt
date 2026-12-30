@@ -7,8 +7,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
@@ -21,7 +23,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,6 +57,7 @@ fun WhatsAppOtpModal(
     if (!visible) return
 
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
@@ -60,6 +65,8 @@ fun WhatsAppOtpModal(
     var phone by remember(visible, initialPhone) { mutableStateOf(initialPhone) }
     var waMeUrl by remember(visible) { mutableStateOf("") }
     var verificationCode by remember(visible) { mutableStateOf("") }
+    var verificationMessage by remember(visible) { mutableStateOf("") }
+    var copiedTarget by remember(visible) { mutableStateOf<String?>(null) }
     var expiresAtMs by remember(visible) { mutableLongStateOf(0L) }
     var remainingSec by remember(visible) { mutableIntStateOf(0) }
     var isExpired by remember(visible) { mutableStateOf(false) }
@@ -209,6 +216,8 @@ fun WhatsAppOtpModal(
                 phone = res.phone.ifBlank { check.normalized }
                 waMeUrl = res.waMeUrl
                 verificationCode = res.verificationCode
+                verificationMessage = res.verificationMessage
+                copiedTarget = null
                 val now = System.currentTimeMillis()
                 val ttlMs = if (res.expiresInSec > 0) minOf(res.expiresInSec * 1000L, maxWaitMs) else maxWaitMs
                 val nextExp = if (res.expiresAtMs > 0L) minOf(res.expiresAtMs, now + maxWaitMs) else now + ttlMs
@@ -217,14 +226,21 @@ fun WhatsAppOtpModal(
                 isExpired = false
                 step = "waiting"
                 cooldown = if (res.cooldownSec > 0) res.cooldownSec else 20
-                infoMsg = "Send the verification code from $phone within 10 minutes without editing it."
-                if (waMeUrl.isNotBlank()) {
-                    openWhatsAppUrl(waMeUrl)
-                }
+                infoMsg = "Copy & send the verification message from $phone within 10 minutes without editing it."
             } else {
                 if (res.cooldownSec > 0) cooldown = res.cooldownSec
                 errorMsg = res.error ?: "Failed to start WhatsApp verification."
             }
+        }
+    }
+
+    fun copyToClipboard(text: String, target: String) {
+        if (text.isBlank()) return
+        clipboardManager.setText(AnnotatedString(text))
+        copiedTarget = target
+        scope.launch {
+            delay(2000)
+            if (copiedTarget == target) copiedTarget = null
         }
     }
 
@@ -253,9 +269,14 @@ fun WhatsAppOtpModal(
 
     AnimatedModalDialog(
         visible = visible,
-        onDismissRequest = { if (!loading) onDismiss() },
+        onDismissRequest = { /* Close only via cross button */ },
         style = ModalAnimationStyle.CONTAINER,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false,
+            dismissOnBackPress = false
+        ),
+        dismissOnBackdropClick = false
     ) {
         Box(
             modifier = Modifier
@@ -458,16 +479,34 @@ fun WhatsAppOtpModal(
                                             if (verificationCode.isNotBlank()) {
                                                 Surface(
                                                     color = Emerald500.copy(alpha = 0.14f),
-                                                    shape = RoundedCornerShape(8.dp)
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    onClick = { copyToClipboard(verificationCode, "code") }
                                                 ) {
-                                                    Text(
-                                                        text = "Code: $verificationCode",
-                                                        color = Emerald500,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 12.sp,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                    )
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Code: $verificationCode",
+                                                            color = Emerald500,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 12.sp
+                                                        )
+                                                        Icon(
+                                                            imageVector = if (copiedTarget == "code") Icons.Default.Check else Icons.Default.ContentCopy,
+                                                            contentDescription = "Copy verification code",
+                                                            tint = Emerald500,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (copiedTarget == "code") "Copied" else "Copy",
+                                                            color = Emerald500,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
                                                 }
                                             }
                                             if (remainingSec > 0) {
@@ -485,8 +524,62 @@ fun WhatsAppOtpModal(
                                                 }
                                             }
                                         }
+                                        if (verificationMessage.isNotBlank()) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surface,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "VERIFICATION MESSAGE",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Surface(
+                                                            color = Emerald500.copy(alpha = 0.14f),
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            onClick = { copyToClipboard(verificationMessage, "message") }
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (copiedTarget == "message") Icons.Default.Check else Icons.Default.ContentCopy,
+                                                                    contentDescription = "Copy verification message",
+                                                                    tint = Emerald500,
+                                                                    modifier = Modifier.size(12.dp)
+                                                                )
+                                                                Text(
+                                                                    text = if (copiedTarget == "message") "Copied Message" else "Copy Message",
+                                                                    color = Emerald500,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    fontSize = 11.sp
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = verificationMessage,
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
-                                            text = "Do not edit the code before tapping Send. This window updates automatically.",
+                                            text = "Do not edit the code before sending. Keep this popup open — it updates automatically.",
                                             fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -527,7 +620,13 @@ fun WhatsAppOtpModal(
                             } else {
                                 if (waMeUrl.isNotBlank()) {
                                     Button(
-                                        onClick = { openWhatsAppUrl(waMeUrl) },
+                                        onClick = {
+                                            val copyPayload = verificationMessage.ifBlank { verificationCode }
+                                            if (copyPayload.isNotBlank()) {
+                                                copyToClipboard(copyPayload, "message")
+                                            }
+                                            openWhatsAppUrl(waMeUrl)
+                                        },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = Emerald500,
                                             contentColor = Color.Black
@@ -541,7 +640,7 @@ fun WhatsAppOtpModal(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Open WhatsApp to Send", fontWeight = FontWeight.Bold)
+                                        Text("Copy & Send on WhatsApp", fontWeight = FontWeight.Bold)
                                     }
                                 }
 
@@ -581,6 +680,8 @@ fun WhatsAppOtpModal(
                                         step = "phone"
                                         waMeUrl = ""
                                         verificationCode = ""
+                                        verificationMessage = ""
+                                        copiedTarget = null
                                         expiresAtMs = 0L
                                         remainingSec = 0
                                         isExpired = false
