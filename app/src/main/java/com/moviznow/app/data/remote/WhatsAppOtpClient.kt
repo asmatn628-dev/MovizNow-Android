@@ -153,6 +153,7 @@ object WhatsAppOtpClient {
 
     private suspend fun postJson(path: String, payload: JSONObject, requireAuth: Boolean): OtpApiResult =
         withContext(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
             try {
                 val idToken = if (requireAuth) {
                     FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
@@ -163,7 +164,7 @@ object WhatsAppOtpClient {
                 } else null
 
                 val url = URL(MovizNowDomains.apiUrl(path))
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                val connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15_000
                     readTimeout = 20_000
@@ -173,11 +174,12 @@ object WhatsAppOtpClient {
                         setRequestProperty("Authorization", "Bearer $idToken")
                     }
                 }
-                conn.outputStream.use { os ->
+                conn = connection
+                connection.outputStream.use { os ->
                     os.write(payload.toString().toByteArray(Charsets.UTF_8))
                 }
-                val code = conn.responseCode
-                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                val code = connection.responseCode
+                val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                     ?.bufferedReader()
                     ?.use { it.readText() }
                     .orEmpty()
@@ -187,11 +189,14 @@ object WhatsAppOtpClient {
                     ok = false,
                     error = e.localizedMessage ?: "Network error while contacting server."
                 )
+            } finally {
+                runCatching { conn?.disconnect() }
             }
         }
 
     private suspend fun getJson(path: String, requireAuth: Boolean): OtpApiResult =
         withContext(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
             try {
                 val idToken = if (requireAuth) {
                     FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
@@ -202,7 +207,7 @@ object WhatsAppOtpClient {
                 } else null
 
                 val url = URL(MovizNowDomains.apiUrl(path))
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                val connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 15_000
                     readTimeout = 20_000
@@ -210,8 +215,9 @@ object WhatsAppOtpClient {
                         setRequestProperty("Authorization", "Bearer $idToken")
                     }
                 }
-                val code = conn.responseCode
-                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                conn = connection
+                val code = connection.responseCode
+                val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                     ?.bufferedReader()
                     ?.use { it.readText() }
                     .orEmpty()
@@ -221,6 +227,8 @@ object WhatsAppOtpClient {
                     ok = false,
                     error = e.localizedMessage ?: "Network error while checking status."
                 )
+            } finally {
+                runCatching { conn?.disconnect() }
             }
         }
 

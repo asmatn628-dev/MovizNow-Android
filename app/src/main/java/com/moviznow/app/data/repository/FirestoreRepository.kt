@@ -4042,15 +4042,29 @@ class FirestoreRepository(private val context: Context) {
         }
 
         fun notifyOwnerNewOrder(order: OrderRecord) {
+            var conn: java.net.HttpURLConnection? = null
             try {
+                val idToken = runCatching {
+                    val user = FirebaseAuth.getInstance().currentUser ?: return@runCatching null
+                    com.google.android.gms.tasks.Tasks.await(
+                        user.getIdToken(false),
+                        8,
+                        java.util.concurrent.TimeUnit.SECONDS
+                    )?.token
+                }.getOrNull()
+
                 val url = java.net.URL(com.moviznow.app.util.MovizNowDomains.apiUrl("/api/orders/notify-new-order"))
-                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 10_000
                     readTimeout = 12_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
+                    if (!idToken.isNullOrBlank()) {
+                        setRequestProperty("Authorization", "Bearer $idToken")
+                    }
                 }
+                conn = connection
                 val encodedOd = encodeOrderDetails(order)
                 val payload = org.json.JSONObject().apply {
                     put("orderId", order.id)
@@ -4082,12 +4096,14 @@ class FirestoreRepository(private val context: Context) {
                     }
                     put("items", itemsArr)
                 }
-                conn.outputStream.use { os ->
+                connection.outputStream.use { os ->
                     os.write(payload.toString().toByteArray(Charsets.UTF_8))
                 }
-                conn.responseCode
-                conn.disconnect()
-            } catch (_: Exception) {}
+                connection.responseCode
+            } catch (_: Exception) {
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
         }
     }
 

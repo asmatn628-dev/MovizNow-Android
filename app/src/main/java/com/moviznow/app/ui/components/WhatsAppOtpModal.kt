@@ -61,8 +61,13 @@ fun WhatsAppOtpModal(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var step by remember(visible, initialPhone) { mutableStateOf("phone") }
-    var phone by remember(visible, initialPhone) { mutableStateOf(initialPhone) }
+    var step by remember(visible) { mutableStateOf("phone") }
+    var phone by remember(visible) { mutableStateOf(initialPhone) }
+    LaunchedEffect(initialPhone) {
+        if (step == "phone" && phone.isBlank() && initialPhone.isNotBlank()) {
+            phone = initialPhone
+        }
+    }
     var waMeUrl by remember(visible) { mutableStateOf("") }
     var verificationCode by remember(visible) { mutableStateOf("") }
     var verificationMessage by remember(visible) { mutableStateOf("") }
