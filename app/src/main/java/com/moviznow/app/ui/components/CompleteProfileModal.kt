@@ -137,35 +137,13 @@ fun CompleteProfileModal(
         ),
         dismissOnBackdropClick = false
     ) { animateAndDismiss ->
-        fun submitDetails() {
-            if (isSaving) return
-            val cleanName = fullName.trim()
-            val cleanWhatsappInput = whatsappNumber.trim()
-            val cleanDigits = cleanWhatsappInput.replace(Regex("\\D"), "")
-            val cleanCity = if (isCityLocked) existingCity else city.trim()
+        var showPhoneOtpModal by remember { mutableStateOf(false) }
+        var verifiedPhoneForSubmit by remember { mutableStateOf<String?>(null) }
 
-            when {
-                isPlaceholderFullName(cleanName) -> {
-                    errorMessage = "Please enter your Full Name (at least 2 characters)."
-                    return
-                }
-                cleanWhatsappInput.isBlank() || cleanDigits.length < 10 || cleanDigits.length > 15 -> {
-                    errorMessage = "Please enter a valid WhatsApp number (e.g. 03001234567)."
-                    return
-                }
-                cleanCity.length < 2 -> {
-                    errorMessage = "Please enter your City name."
-                    return
-                }
-            }
-
-            val standardizedPhone = FirestoreRepository.standardizePhone(cleanWhatsappInput)
-                .ifBlank { cleanWhatsappInput }
-
+        fun executeSave(cleanName: String, verifiedPhone: String, cleanCity: String) {
             errorMessage = null
             isSaving = true
-
-            onSave(cleanName, standardizedPhone, cleanCity) { success, err ->
+            onSave(cleanName, verifiedPhone, cleanCity) { success, err ->
                 isSaving = false
                 if (success) {
                     Toast.makeText(context, "Profile details saved!", Toast.LENGTH_SHORT).show()
@@ -175,6 +153,52 @@ fun CompleteProfileModal(
                 }
             }
         }
+
+        fun submitDetails() {
+            if (isSaving) return
+            val cleanName = fullName.trim()
+            val cleanWhatsappInput = whatsappNumber.trim()
+            val cleanCity = if (isCityLocked) existingCity else city.trim()
+            val fullCheck = com.moviznow.app.data.remote.WhatsAppOtpClient.validateFullWhatsAppPhone(cleanWhatsappInput)
+
+            when {
+                isPlaceholderFullName(cleanName) -> {
+                    errorMessage = "Please enter your Full Name (at least 2 characters)."
+                    return
+                }
+                !fullCheck.valid -> {
+                    errorMessage = fullCheck.error ?: "Enter your complete WhatsApp number with country code (e.g. +923001234567)."
+                    return
+                }
+                cleanCity.length < 2 -> {
+                    errorMessage = "Please enter your City name."
+                    return
+                }
+            }
+
+            if (verifiedPhoneForSubmit == fullCheck.normalized) {
+                executeSave(cleanName, fullCheck.normalized, cleanCity)
+            } else {
+                errorMessage = null
+                whatsappNumber = fullCheck.normalized
+                showPhoneOtpModal = true
+            }
+        }
+
+        com.moviznow.app.ui.components.WhatsAppOtpModal(
+            visible = showPhoneOtpModal,
+            isForgotPassword = false,
+            initialPhone = whatsappNumber,
+            title = "Verify WhatsApp Number",
+            subtitle = "Enter your complete WhatsApp number with country code (e.g. +923001234567) to verify via WhatsApp.",
+            onDismiss = { showPhoneOtpModal = false },
+            onVerified = { verifiedPhone ->
+                showPhoneOtpModal = false
+                whatsappNumber = verifiedPhone
+                verifiedPhoneForSubmit = verifiedPhone
+                executeSave(fullName.trim(), verifiedPhone, if (isCityLocked) existingCity else city.trim())
+            }
+        )
 
         Surface(
             shape = RoundedCornerShape(24.dp),

@@ -90,6 +90,8 @@ fun SettingsScreen(
     var name by remember(userProfile?.displayName) { mutableStateOf(userProfile?.displayName.orEmpty()) }
     var phone by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone.orEmpty()) }
     var city by remember(userProfile?.city) { mutableStateOf(userProfile?.city.orEmpty()) }
+    var showPhoneOtpModal by remember { mutableStateOf(false) }
+    var pendingOtpPhone by remember { mutableStateOf("") }
     val email = userProfile?.email.orEmpty()
     val isCityLocked = userProfile?.city?.isNotBlank() == true
 
@@ -290,15 +292,8 @@ fun SettingsScreen(
         runCatching { context.startActivity(intent) }
     }
 
-    val handleSaveProfile = {
-        if (name.isBlank()) {
-            Toast.makeText(context, "Please enter your name", Toast.LENGTH_SHORT).show()
-        } else if (newPassword.isNotBlank() && newPassword != confirmPassword) {
-            Toast.makeText(context, "New passwords do not match", Toast.LENGTH_SHORT).show()
-        } else if (newPassword.isNotBlank() && newPassword.length < 6) {
-            Toast.makeText(context, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show()
-        } else {
-            isSaving = true
+    val executeSaveProfile: (String) -> Unit = { phoneToSave ->
+        isSaving = true
             val androidChannelsMap = mapOf<String, Any>(
                 "all" to androidAllChannels,
                 "content" to channelContent,
@@ -329,7 +324,7 @@ fun SettingsScreen(
             if (onUpdateProfile != null) {
                 onUpdateProfile(
                     name.trim(),
-                    phone.trim(),
+                    phoneToSave,
                     if (!isCityLocked && city.isNotBlank()) city.trim() else null,
                     notifMap,
                     if (newPassword.isNotBlank()) newPassword else null,
@@ -362,7 +357,7 @@ fun SettingsScreen(
                     val repo = com.moviznow.app.data.repository.FirestoreRepository(context)
                     repo.updateUserProfile(
                         displayName = name.trim(),
-                        phone = phone.trim(),
+                        phone = phoneToSave,
                         city = if (!isCityLocked && city.isNotBlank()) city.trim() else null,
                         notificationPreferences = notifMap,
                         newPassword = if (newPassword.isNotBlank()) newPassword else null,
@@ -394,8 +389,60 @@ fun SettingsScreen(
                     Toast.makeText(context, "Profile settings saved locally", Toast.LENGTH_SHORT).show()
                 }
             }
+    }
+
+    val handleSaveProfile = {
+        if (name.isBlank()) {
+            Toast.makeText(context, "Please enter your name", Toast.LENGTH_SHORT).show()
+        } else if (newPassword.isNotBlank() && newPassword != confirmPassword) {
+            Toast.makeText(context, "New passwords do not match", Toast.LENGTH_SHORT).show()
+        } else if (newPassword.isNotBlank() && newPassword.length < 6) {
+            Toast.makeText(context, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show()
+        } else {
+            val trimmedPhone = phone.trim()
+            val prevPhone = userProfile?.phone?.trim().orEmpty()
+            val canonicalDigits: (String) -> String = { raw ->
+                val d = raw.filter { it.isDigit() }
+                when {
+                    d.startsWith("03") && d.length == 11 -> "92${d.drop(1)}"
+                    d.startsWith("3") && d.length == 10 -> "92$d"
+                    d.startsWith("9203") && d.length == 13 -> "92${d.drop(3)}"
+                    else -> d
+                }
+            }
+            val isPhoneChangedOrNew = trimmedPhone.isNotBlank() &&
+                canonicalDigits(trimmedPhone) != canonicalDigits(prevPhone)
+            if (isPhoneChangedOrNew) {
+                val fullCheck = com.moviznow.app.data.remote.WhatsAppOtpClient.validateFullWhatsAppPhone(trimmedPhone)
+                if (!fullCheck.valid) {
+                    Toast.makeText(
+                        context,
+                        fullCheck.error ?: "Enter your complete WhatsApp number with country code (e.g. +923001234567).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    pendingOtpPhone = fullCheck.normalized
+                    showPhoneOtpModal = true
+                }
+            } else {
+                executeSaveProfile(trimmedPhone)
+            }
         }
     }
+
+    com.moviznow.app.ui.components.WhatsAppOtpModal(
+        visible = showPhoneOtpModal,
+        isForgotPassword = false,
+        initialPhone = pendingOtpPhone.ifBlank { phone.trim() },
+        title = "Verify Your New WhatsApp Number",
+        subtitle = "Enter your complete WhatsApp number with country code (e.g. +923001234567) to verify via WhatsApp before saving.",
+        onDismiss = { showPhoneOtpModal = false },
+        onVerified = { verifiedPhone ->
+            showPhoneOtpModal = false
+            phone = verifiedPhone
+            executeSaveProfile(verifiedPhone)
+        }
+    )
 
     Scaffold(
         topBar = {

@@ -1342,221 +1342,31 @@ fun LoginScreen(
     }
 
     // ==========================================
-    // WHATSAPP ADMIN PASSWORD RESET MODAL
+    // WHATSAPP PASSWORD RESET VIA INBOUND VERIFICATION (with Admin WhatsApp fallback)
     // ==========================================
-    AnimatedModalDialog(
+    com.moviznow.app.ui.components.WhatsAppOtpModal(
         visible = isWhatsAppResetModalOpen,
-        onDismissRequest = { isWhatsAppResetModalOpen = false },
-        style = ModalAnimationStyle.CONTAINER,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        val configuration = LocalConfiguration.current
-        val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
-            configuration.screenWidthDp > configuration.screenHeightDp
-        val screenHeightDp = configuration.screenHeightDp.coerceAtLeast(300)
-        val btnHeight = if (isLandscape) (screenHeightDp * 0.11f).coerceIn(38f, 44f).dp else 44.dp
-        val modalScrollState = rememberScrollState()
-        val waBtnRequester = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            delay(80)
-            try { waBtnRequester.requestFocus() } catch (_: Exception) {}
+        isForgotPassword = true,
+        initialPhone = resolvedRecord?.phoneUser?.phone?.takeIf { it.isNotBlank() } ?: identifier,
+        title = "Reset via WhatsApp",
+        subtitle = "Enter your complete WhatsApp number with country code (e.g. +923001234567) to verify via WhatsApp and reset your password.",
+        onDismiss = { isWhatsAppResetModalOpen = false },
+        onVerified = { verifiedPhone ->
+            identifier = verifiedPhone
+            password = ""
+            errorMessage = null
+            isWhatsAppResetModalOpen = false
+            Toast.makeText(context, "Password reset! Please sign in with your new password.", Toast.LENGTH_LONG).show()
+            currentStep = LoginStep.PASSWORD
+        },
+        onFallbackAdminWhatsapp = {
+            var supportPhone = appSettings?.supportNumber ?: "3416286423"
+            if (supportPhone.startsWith("92")) supportPhone = supportPhone.substring(2)
+            if (supportPhone.startsWith("0")) supportPhone = supportPhone.substring(1)
+            val adminPhone = "92$supportPhone"
+            val contactName = resolvedRecord?.phoneUser?.displayName ?: identifier
+            val message = "Assalam O Alaikum! Admin,\n\nName: $contactName\nPhone: $identifier\nRole: ${resolvedRecord?.phoneUser?.role ?: "User"}\n\nI forgot my password for MovizNow and need help resetting it."
+            com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, adminPhone, message)
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .safeDrawingPadding()
-                .padding(if (isLandscape) 10.dp else 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Card(
-                shape = RoundedCornerShape(if (isLandscape) 20.dp else 24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = if (isLandscape) 580.dp else 440.dp)
-                    .heightIn(max = (screenHeightDp * 0.90f).dp)
-                    .clickable(enabled = false) {}
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(modalScrollState)
-                        .remoteStepScroll(modalScrollState, focusRequester = waBtnRequester)
-                        .padding(if (isLandscape) 16.dp else 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Reset WhatsApp Password",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        IconButton(
-                            onClick = { isWhatsAppResetModalOpen = false },
-                            modifier = Modifier.tvFocusTarget(
-                                label = "Close",
-                                category = "BUTTON",
-                                actionHint = "OK • Close",
-                                shape = CircleShape,
-                                scaleOnFocus = 1.12f
-                            )
-                        ) {
-                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
-                        }
-                    }
-
-                    // Account details card
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Account:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    text = resolvedRecord?.phoneUser?.displayName ?: identifier,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("WhatsApp Number:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = identifier, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "For WhatsApp and phone accounts, password resets are processed directly through Admin to guarantee account security.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp
-                    )
-
-                    // 3-Step Guidance
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = Emerald500.copy(alpha = 0.12f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Simple 3-Step Reset:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Emerald500)
-                            Text("1. Click below to message Admin on WhatsApp.", fontSize = 11.sp)
-                            Text("2. Admin will provide a temporary password.", fontSize = 11.sp)
-                            Text("3. Log in with the temporary password to set your new password.", fontSize = 11.sp)
-                        }
-                    }
-
-                    val onMessageAdminClick: () -> Unit = {
-                        var supportPhone = appSettings?.supportNumber ?: "3416286423"
-                        if (supportPhone.startsWith("92")) supportPhone = supportPhone.substring(2)
-                        if (supportPhone.startsWith("0")) supportPhone = supportPhone.substring(1)
-                        val adminPhone = "92$supportPhone"
-                        val contactName = resolvedRecord?.phoneUser?.displayName ?: identifier
-                        val message = "Assalam O Alaikum! Admin,\n\nName: $contactName\nPhone: $identifier\nRole: ${resolvedRecord?.phoneUser?.role ?: "User"}\n\nI forgot my password for MovizNow and need help resetting it."
-                        com.moviznow.app.util.ExternalAppLauncher.openWhatsApp(context, adminPhone, message)
-                    }
-
-                    if (isLandscape) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = onMessageAdminClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = btnHeight)
-                                    .focusRequester(waBtnRequester)
-                                    .tvFocusTarget(
-                                        label = "Message Admin on WhatsApp",
-                                        category = "BUTTON",
-                                        actionHint = "OK • WhatsApp",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.03f
-                                    )
-                            ) {
-                                Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Message Admin", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
-                            }
-
-                            OutlinedButton(
-                                onClick = { isWhatsAppResetModalOpen = false },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = btnHeight)
-                                    .tvFocusTarget(
-                                        label = "I Have My Temporary Password",
-                                        category = "BUTTON",
-                                        actionHint = "OK • Continue",
-                                        shape = RoundedCornerShape(12.dp),
-                                        scaleOnFocus = 1.03f
-                                    )
-                            ) {
-                                Text("Have Temp Password", fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                    } else {
-                        // Message Admin Button
-                        Button(
-                            onClick = onMessageAdminClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = btnHeight)
-                                .focusRequester(waBtnRequester)
-                                .tvFocusTarget(
-                                    label = "Message Admin on WhatsApp",
-                                    category = "BUTTON",
-                                    actionHint = "OK • WhatsApp",
-                                    shape = RoundedCornerShape(12.dp),
-                                    scaleOnFocus = 1.03f
-                                )
-                        ) {
-                            Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Message Admin on WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-
-                        // Dismiss to password step
-                        OutlinedButton(
-                            onClick = { isWhatsAppResetModalOpen = false },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = btnHeight)
-                                .tvFocusTarget(
-                                    label = "I Have My Temporary Password",
-                                    category = "BUTTON",
-                                    actionHint = "OK • Continue",
-                                    shape = RoundedCornerShape(12.dp),
-                                    scaleOnFocus = 1.03f
-                                )
-                        ) {
-                            Text("I Have My Temporary Password", fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    )
 }
