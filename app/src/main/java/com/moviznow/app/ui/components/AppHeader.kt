@@ -38,6 +38,8 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.theme.CrispCompactTextStyle
 import com.moviznow.app.ui.theme.CrispNumericTextStyle
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.ui.theme.ObsidianBg
 import com.moviznow.app.ui.theme.VipGold
 
@@ -71,6 +73,10 @@ fun AppHeader(
 ) {
     val currentLang by languageManager.currentLanguage.collectAsState()
     fun t(key: String): String = languageManager.getString(key)
+    val emeraldBtnBg = if (isDarkTheme) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDarkTheme) Color.Black else Color.White
+    val emeraldLabel = if (isDarkTheme) Emerald500 else Emerald700
+    val emeraldIcon = if (isDarkTheme) Emerald500 else Emerald600
     val isGuest = userProfile == null || userProfile.isGuest
     val profileFocusLabel = if (!isGuest && !userProfile?.displayName.isNullOrBlank()) {
         "Profile • ${userProfile?.displayName}"
@@ -307,12 +313,12 @@ fun AppHeader(
                                                     .offset(x = 5.dp, y = (-5).dp)
                                                     .size(14.dp)
                                                     .clip(CircleShape)
-                                                    .background(Emerald500),
+                                                    .background(emeraldBtnBg),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
                                                     text = cartItemCount.toString(),
-                                                    color = Color.Black,
+                                                    color = emeraldBtnFg,
                                                     fontSize = 8.sp,
                                                     fontWeight = FontWeight.Black,
                                                     style = CrispNumericTextStyle
@@ -327,7 +333,7 @@ fun AppHeader(
                         if (isGuest) {
                             Surface(
                                 shape = CircleShape,
-                                color = Emerald500,
+                                color = emeraldBtnBg,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 IconButton(
@@ -343,7 +349,7 @@ fun AppHeader(
                                     Icon(
                                         imageVector = Icons.Default.Login,
                                         contentDescription = t("Login"),
-                                        tint = Color.Black,
+                                        tint = emeraldBtnFg,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -386,7 +392,7 @@ fun AppHeader(
                                             text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
                                             fontWeight = FontWeight.Black,
                                             fontSize = 13.sp,
-                                            color = Emerald500
+                                            color = emeraldLabel
                                         )
                                     }
                                 } else {
@@ -489,7 +495,7 @@ fun AppHeader(
                         text = headerText,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
-                        color = Emerald500,
+                        color = emeraldLabel,
                         letterSpacing = (-0.5).sp,
                         maxLines = 1
                     )
@@ -506,7 +512,7 @@ fun AppHeader(
                     shape = CircleShape,
                     color = if (hasActiveFilter || isSearchActive) Emerald500.copy(alpha = 0.15f)
                             else MaterialTheme.colorScheme.surfaceVariant,
-                    border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(0.8.dp, Emerald500) else null,
+                    border = if (hasActiveFilter) androidx.compose.foundation.BorderStroke(0.8.dp, emeraldIcon) else null,
                     modifier = Modifier.size(36.dp)
                 ) {
                     IconButton(
@@ -522,7 +528,7 @@ fun AppHeader(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = t("Search and Filters"),
-                            tint = if (hasActiveFilter || isSearchActive) Emerald500 else MaterialTheme.colorScheme.onSurface,
+                            tint = if (hasActiveFilter || isSearchActive) emeraldIcon else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -629,12 +635,12 @@ fun AppHeader(
                                             .offset(x = 5.dp, y = (-5).dp)
                                             .size(14.dp)
                                             .clip(CircleShape)
-                                            .background(Emerald500),
+                                            .background(emeraldBtnBg),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = cartItemCount.toString(),
-                                            color = Color.Black,
+                                            color = emeraldBtnFg,
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.Black,
                                             style = CrispNumericTextStyle
@@ -649,7 +655,7 @@ fun AppHeader(
                 if (isGuest) {
                     Surface(
                         shape = CircleShape,
-                        color = Emerald500,
+                        color = emeraldBtnBg,
                         modifier = Modifier
                             .tvFocusTarget(
                                 label = t("Login"),
@@ -668,7 +674,7 @@ fun AppHeader(
                             Icon(
                                 imageVector = Icons.Default.Login,
                                 contentDescription = null,
-                                tint = Color.Black,
+                                tint = emeraldBtnFg,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -676,7 +682,7 @@ fun AppHeader(
                                 text = t("Login"),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color.Black,
+                                color = emeraldBtnFg,
                                 style = CrispCompactTextStyle
                             )
                         }

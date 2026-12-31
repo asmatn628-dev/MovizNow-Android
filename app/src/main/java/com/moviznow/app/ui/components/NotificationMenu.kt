@@ -42,7 +42,10 @@ import com.moviznow.app.data.model.InAppNotification
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.data.util.SafeStorage
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 @Composable
 fun NotificationMenu(
@@ -217,6 +220,9 @@ fun NotificationMenu(
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                                 .padding(horizontal = 18.dp, vertical = if (isLandscape) 10.dp else 14.dp)
                         ) {
+                            val isDarkModal = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                            val emeraldLabelModal = if (isDarkModal) Emerald500 else Emerald700
+                            val emeraldIconModal = if (isDarkModal) Emerald500 else Emerald600
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -227,7 +233,7 @@ fun NotificationMenu(
                                         Icon(
                                             imageVector = Icons.Default.Notifications,
                                             contentDescription = null,
-                                            tint = Emerald500,
+                                            tint = emeraldIconModal,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -248,7 +254,7 @@ fun NotificationMenu(
                                     ) {
                                         Text(
                                             text = "$modalUnreadCount ${t("new")}",
-                                            color = Emerald500,
+                                            color = emeraldLabelModal,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -496,6 +502,7 @@ private fun NotificationItemRow(
                 )
 
                 if (actionLabel != null) {
+                    val isDarkItem = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = Emerald500.copy(alpha = 0.15f),
@@ -503,7 +510,7 @@ private fun NotificationItemRow(
                     ) {
                         Text(
                             text = languageManager.getString(actionLabel),
-                            color = Emerald500,
+                            color = if (isDarkItem) Emerald500 else Emerald700,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Black,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

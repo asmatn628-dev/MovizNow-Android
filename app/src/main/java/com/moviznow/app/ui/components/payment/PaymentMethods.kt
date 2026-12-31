@@ -25,10 +25,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.data.context.AppSettings
 import com.moviznow.app.data.context.BankAccount
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 fun parseHexColor(hexStr: String?, fallback: Color = Emerald500): Color {
     if (hexStr.isNullOrBlank()) return fallback
@@ -101,6 +104,11 @@ fun PaymentMethods(
     onCopiedFeedback: () -> Unit = {}
 ) {
     val clipboardManager = LocalClipboardManager.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
     var copied by remember { mutableStateOf(false) }
 
     val accounts = remember(settings.bankAccounts) {
@@ -253,7 +261,7 @@ fun PaymentMethods(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
-                            tint = Emerald500,
+                            tint = emeraldIcon,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -281,7 +289,7 @@ fun PaymentMethods(
                                 text = currentBank!!.name.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Black,
-                                color = Emerald500
+                                color = emeraldLabel
                             )
                         }
                     }
@@ -304,7 +312,7 @@ fun PaymentMethods(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 modifier = Modifier.weight(1f)
                             )
 
@@ -318,8 +326,8 @@ fun PaymentMethods(
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (copied) Emerald500 else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (copied) Color.White else MaterialTheme.colorScheme.onSurface
+                                    containerColor = if (copied) emeraldBtnBg else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (copied) emeraldBtnFg else MaterialTheme.colorScheme.onSurface
                                 ),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier

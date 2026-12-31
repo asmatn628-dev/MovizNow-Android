@@ -33,7 +33,10 @@ import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.ContentCard
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 @Composable
 fun WatchLaterScreen(
@@ -46,6 +49,11 @@ fun WatchLaterScreen(
     lastOpenedContentId: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
     val sortedWatchLater = remember(watchLaterItems, userProfile) {
         RoleUtils.sortAccessibleFirst(watchLaterItems.distinctBy { it.id }, userProfile)
     }
@@ -151,7 +159,7 @@ fun WatchLaterScreen(
                             Icon(
                                 imageVector = Icons.Default.Bookmark,
                                 contentDescription = null,
-                                tint = Emerald500,
+                                tint = emeraldIcon,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -160,7 +168,7 @@ fun WatchLaterScreen(
                                 text = "PERSONAL QUEUE",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 letterSpacing = 1.sp
                             )
                             Text(
@@ -235,7 +243,10 @@ fun WatchLaterScreen(
 
                             Button(
                                 onClick = onExploreClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
+                                ),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                                 modifier = Modifier.tvFocusTarget(

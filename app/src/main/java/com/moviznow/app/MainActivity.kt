@@ -1562,7 +1562,6 @@ class MainActivity : AppCompatActivity() {
                         userProfile != null &&
                         userProfile?.uid == activeAuthUid &&
                         userProfile?.isGuest == false &&
-                        userProfile?.isPendingStandardUser == false &&
                         userProfile?.requirePasswordReset != true &&
                         currentRoute != "login" &&
                         !appSettings.isMaintenanceModeEnabled &&

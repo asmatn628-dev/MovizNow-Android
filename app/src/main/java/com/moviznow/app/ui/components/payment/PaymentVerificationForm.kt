@@ -37,7 +37,10 @@ import com.moviznow.app.data.model.OrderItemRecord
 import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,6 +200,9 @@ fun PaymentVerificationForm(
     val previewBitmap = remember(compressedScreenshotData) {
         decodeDataUriBitmap(compressedScreenshotData)
     }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
 
@@ -238,7 +244,7 @@ fun PaymentVerificationForm(
                                 text = "Rs. %,d".format(amount),
                                 fontWeight = FontWeight.Black,
                                 fontSize = 12.sp,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -278,7 +284,7 @@ fun PaymentVerificationForm(
                         Icon(
                             imageVector = Icons.Default.Image,
                             contentDescription = null,
-                            tint = Emerald500,
+                            tint = emeraldIcon,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -298,7 +304,7 @@ fun PaymentVerificationForm(
                             text = "Screenshot or TID Required",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Black,
-                            color = Emerald500,
+                            color = emeraldLabel,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -483,7 +489,7 @@ fun PaymentVerificationForm(
                         text = if (hasScreenshotAttached) "Optional (Screenshot attached)" else "* Required if no screenshot",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Emerald500
+                        color = emeraldLabel
                     )
                 }
 
@@ -676,7 +682,7 @@ fun PaymentVerificationForm(
                     scaleOnFocus = 1.02f
                 )
                 .clip(RoundedCornerShape(18.dp))
-                .background(Brush.horizontalGradient(listOf(Emerald500, Color(0xFF0D9488), Emerald500)))
+                .background(Brush.horizontalGradient(listOf(Emerald600, Color(0xFF0D9488), Emerald600)))
         ) {
             if (isSubmitting) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

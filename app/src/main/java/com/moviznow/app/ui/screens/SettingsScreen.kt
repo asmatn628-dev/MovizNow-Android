@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +56,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -85,17 +88,27 @@ fun SettingsScreen(
     androidx.activity.compose.BackHandler(onBack = onBackClick)
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val safeStorage = remember { com.moviznow.app.data.util.SafeStorage.getInstance(context) }
+    val emeraldLabel = if (!isDarkTheme) Emerald700 else Emerald500
+    val emeraldIcon = if (!isDarkTheme) Emerald600 else Emerald500
+    val emeraldBtnBg = if (!isDarkTheme) Emerald600 else Emerald500
+    val emeraldBtnFg = if (!isDarkTheme) Color.White else Color.Black
+    val amberLabel = if (!isDarkTheme) Color(0xFFB45309) else Color(0xFFF59E0B)
+
+    val currentUid = userProfile?.uid.orEmpty()
+    val serverPhone = userProfile?.phone?.trim().orEmpty()
+    val storedPrefillPhone = remember(currentUid, serverPhone) {
+        if (serverPhone.isBlank() && currentUid.isNotBlank()) safeStorage.getPrefillPhone(currentUid) else ""
+    }
 
     // Form fields
-    var name by remember(userProfile?.displayName) { mutableStateOf(userProfile?.displayName.orEmpty()) }
-    var phone by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone.orEmpty()) }
-    var city by remember(userProfile?.city) { mutableStateOf(userProfile?.city.orEmpty()) }
+    var name by remember(currentUid, userProfile?.displayName) { mutableStateOf(userProfile?.displayName.orEmpty()) }
+    var phone by remember(currentUid, serverPhone, storedPrefillPhone) { mutableStateOf(serverPhone.ifBlank { storedPrefillPhone }) }
+    var city by remember(currentUid, userProfile?.city) { mutableStateOf(userProfile?.city.orEmpty()) }
     var showPhoneOtpModal by remember { mutableStateOf(false) }
     var pendingOtpPhone by remember { mutableStateOf("") }
     val email = userProfile?.email.orEmpty()
     val isCityLocked = userProfile?.city?.isNotBlank() == true
-
-    val safeStorage = remember { com.moviznow.app.data.util.SafeStorage.getInstance(context) }
 
     fun readPrefBool(parentKey: String, childKey: String, defaultVal: Boolean, fallbackKey: String? = null): Boolean {
         val prefsMap = userProfile?.notificationPreferences ?: return defaultVal
@@ -333,6 +346,9 @@ fun SettingsScreen(
                 ) { success, err ->
                     isSaving = false
                     if (success) {
+                        if (phoneToSave.isNotBlank() && currentUid.isNotBlank()) {
+                            safeStorage.clearPrefillPhone(currentUid)
+                        }
                         Toast.makeText(context, "Profile updated successfully!", Toast.LENGTH_SHORT).show()
                         newPassword = ""
                         confirmPassword = ""
@@ -366,6 +382,9 @@ fun SettingsScreen(
                     ) { success, err ->
                         isSaving = false
                         if (success) {
+                            if (phoneToSave.isNotBlank() && currentUid.isNotBlank()) {
+                                safeStorage.clearPrefillPhone(currentUid)
+                            }
                             Toast.makeText(context, "Profile updated successfully!", Toast.LENGTH_SHORT).show()
                             newPassword = ""
                             confirmPassword = ""
@@ -575,7 +594,7 @@ fun SettingsScreen(
                                         text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = Emerald500
+                                        color = emeraldLabel
                                     )
                                 }
                             }
@@ -608,7 +627,7 @@ fun SettingsScreen(
                                         text = (userProfile?.role ?: "USER").uppercase(),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = Emerald500,
+                                        color = emeraldLabel,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
@@ -645,7 +664,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Person, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(20.dp))
                             Text(
                                 text = "Profile Information",
                                 fontWeight = FontWeight.Black,
@@ -782,7 +801,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Notifications, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Notifications, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(20.dp))
                                 Text(
                                     text = "Notification Center",
                                     fontWeight = FontWeight.Black,
@@ -806,7 +825,7 @@ fun SettingsScreen(
                                 text = "$activeChannelsCount / 2 Channels Active",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -886,7 +905,7 @@ fun SettingsScreen(
                                                     text = "$activePushCount / 4",
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Emerald500,
+                                                    color = emeraldLabel,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -917,15 +936,20 @@ fun SettingsScreen(
                             val hasSysPerm = fcmStatusSnapshot?.hasPermission
                                 ?: com.moviznow.app.data.service.MovizFirebaseMessagingService.hasSystemNotificationPermission(context)
                             val isTokenVerified = fcmStatusSnapshot?.registryMatchesLive == true
-                            val bannerTint = when {
+                            val bannerBgTint = when {
                                 !hasSysPerm -> Color(0xFFF59E0B)
                                 isTokenVerified -> Emerald500
                                 else -> Color(0xFFF59E0B)
                             }
+                            val bannerFgTint = when {
+                                !hasSysPerm -> amberLabel
+                                isTokenVerified -> emeraldLabel
+                                else -> amberLabel
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = bannerTint.copy(alpha = 0.12f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, bannerTint.copy(alpha = 0.28f)),
+                                color = bannerBgTint.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, bannerBgTint.copy(alpha = 0.28f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -945,7 +969,7 @@ fun SettingsScreen(
                                             Icon(
                                                 imageVector = if (hasSysPerm && isTokenVerified) Icons.Default.CheckCircle else Icons.Default.Warning,
                                                 contentDescription = null,
-                                                tint = bannerTint,
+                                                tint = bannerFgTint,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
@@ -957,7 +981,7 @@ fun SettingsScreen(
                                                 },
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = bannerTint
+                                                color = bannerFgTint
                                             )
                                         }
                                         TextButton(
@@ -978,7 +1002,7 @@ fun SettingsScreen(
                                                 },
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = bannerTint
+                                                color = bannerFgTint
                                             )
                                         }
                                     }
@@ -987,7 +1011,7 @@ fun SettingsScreen(
                                             text = msg,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Medium,
-                                            color = if (ok) Emerald500 else Color(0xFFF59E0B)
+                                            color = if (ok) emeraldLabel else amberLabel
                                         )
                                     }
                                 }
@@ -1052,7 +1076,7 @@ fun SettingsScreen(
                                             safeStorage.setAndroidChannelEnabled("general", it)
                                         },
                                         icon = Icons.Default.Notifications,
-                                        iconTint = Emerald500,
+                                        iconTint = emeraldIcon,
                                         onOpenChannelSettings = {
                                             openAndroidChannelSystemSettings(
                                                 com.moviznow.app.data.service.MovizFirebaseMessagingService.CHANNEL_ID
@@ -1133,7 +1157,7 @@ fun SettingsScreen(
                                                     text = "$activeEmailCount / 4",
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Emerald500,
+                                                    color = emeraldLabel,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1168,7 +1192,7 @@ fun SettingsScreen(
                                     Text(
                                         text = "Add a valid Gmail address via admin support to receive email notifications.",
                                         fontSize = 11.sp,
-                                        color = Color(0xFFF59E0B),
+                                        color = amberLabel,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
@@ -1183,7 +1207,7 @@ fun SettingsScreen(
                                         checked = emailLoginAlerts,
                                         onCheckedChange = { emailLoginAlerts = it },
                                         icon = Icons.Default.Security,
-                                        iconTint = Emerald500
+                                        iconTint = emeraldIcon
                                     )
                                     NotificationSubTile(
                                         title = "New Content Notify",
@@ -1231,7 +1255,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(20.dp))
                             Text(
                                 text = "Password Management",
                                 fontWeight = FontWeight.Black,
@@ -1287,7 +1311,10 @@ fun SettingsScreen(
                     onClick = handleSaveProfile,
                     enabled = !isSaving,
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = emeraldBtnBg,
+                        contentColor = emeraldBtnFg
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
@@ -1300,7 +1327,7 @@ fun SettingsScreen(
                         )
                 ) {
                     if (isSaving) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(color = emeraldBtnFg, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                         Text("Saving Changes...", fontWeight = FontWeight.Bold)
                     } else {
@@ -1363,7 +1390,7 @@ fun SettingsScreen(
                                 text = "Updated At: $contentVersionTimestamp",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 modifier = Modifier.padding(start = 30.dp, top = 2.dp)
                             )
                         }
@@ -1398,7 +1425,10 @@ fun SettingsScreen(
                     Button(
                         onClick = onLoginClick,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = emeraldBtnBg,
+                            contentColor = emeraldBtnFg
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -1743,7 +1773,8 @@ private fun PreferenceItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+            val prefIconTint = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Emerald600 else Emerald500
+            Icon(imageVector = icon, contentDescription = null, tint = prefIconTint, modifier = Modifier.size(20.dp))
             Text(text = title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
         }
         Row(

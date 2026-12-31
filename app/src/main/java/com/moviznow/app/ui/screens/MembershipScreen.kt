@@ -39,7 +39,9 @@ import com.moviznow.app.ui.components.buildPosterImageRequest
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 import com.moviznow.app.ui.theme.Emerald700
 
 @Composable
@@ -55,6 +57,11 @@ fun MembershipScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
     var selectedTier by remember { mutableStateOf("vip") }
     var selectedPlanId by remember { mutableStateOf("1m") }
 
@@ -161,12 +168,12 @@ fun MembershipScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.Check, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
-                                Text("Instant Activation", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Emerald500)
+                                Icon(Icons.Default.Check, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(16.dp))
+                                Text("Instant Activation", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = emeraldLabel)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
-                                Text("Daily Fresh HD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B))
+                                Icon(Icons.Default.Star, contentDescription = null, tint = if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309), modifier = Modifier.size(16.dp))
+                                Text("Daily Fresh HD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309))
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Default.Shield, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(16.dp))
@@ -211,7 +218,7 @@ fun MembershipScreen(
                                 text = activePlan.name,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 11.sp,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -378,7 +385,7 @@ fun MembershipScreen(
                                                 playBillingState.formattedPriceFor(plan.id) ?: "Rs. %,d".format(plan.price),
                                                 fontWeight = FontWeight.Black,
                                                 fontSize = 15.sp,
-                                                color = Emerald500
+                                                color = emeraldLabel
                                             )
                                         }
 
@@ -398,7 +405,7 @@ fun MembershipScreen(
                                                     color = Emerald500.copy(alpha = 0.15f),
                                                     border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f))
                                                 ) {
-                                                    Text(plan.saveBadge, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Emerald500, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                                    Text(plan.saveBadge, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = emeraldLabel, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
                                                 }
                                             }
                                         }
@@ -437,7 +444,7 @@ fun MembershipScreen(
                         ) {
                             Text(
                                 text = msg,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -532,7 +539,7 @@ fun MembershipScreen(
                                     text = if (playBillingState.isBusy) "Processing..." else "Pay with Google Play — $activePlayPrice",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
-                                    color = Emerald500
+                                    color = emeraldLabel
                                 )
                             }
                         }
@@ -570,9 +577,9 @@ fun MembershipScreen(
                         border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.25f))
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                            Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald500, modifier = Modifier.size(12.dp))
+                            Icon(Icons.Default.Shield, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("SIDE-BY-SIDE COMPARISON", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Emerald500)
+                            Text("SIDE-BY-SIDE COMPARISON", fontSize = 10.sp, fontWeight = FontWeight.Black, color = emeraldLabel)
                         }
                     }
 
@@ -783,7 +790,7 @@ fun MembershipScreen(
                                 .background(Emerald500.copy(alpha = 0.15f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Movie, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Movie, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(20.dp))
                         }
                         Column {
                             Text("Pay Per Title", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
@@ -801,19 +808,19 @@ fun MembershipScreen(
                             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.15f)) {
-                                        Text(itemPlan.badge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = Emerald500, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                        Text(itemPlan.badge, fontSize = 9.sp, fontWeight = FontWeight.Black, color = emeraldLabel, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                                     }
                                     Icon(if (itemPlan.id == "single_movie") Icons.Default.Movie else Icons.Default.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                 }
 
                                 Text(itemPlan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                                Text("PKR %,d".format(itemPlan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
+                                Text("PKR %,d".format(itemPlan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = emeraldLabel)
                                 Text(itemPlan.subtitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     itemPlan.features.forEach { feat ->
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(14.dp))
                                             Text(feat, fontSize = 12.sp)
                                         }
                                     }
@@ -871,12 +878,12 @@ fun MembershipScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald500, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Shield, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(20.dp))
                         Text(
                             text = "VIP Guarantee: Unlimited High-Speed HD Streaming & Direct Downloads",
                             fontWeight = FontWeight.Black,
                             fontSize = 12.sp,
-                            color = Emerald500
+                            color = emeraldLabel
                         )
                     }
                 }
@@ -896,12 +903,12 @@ fun MembershipScreen(
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(plan.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
                                 Surface(shape = CircleShape, color = Emerald500.copy(alpha = 0.15f)) {
-                                    Text("VIP PASS", fontSize = 9.sp, fontWeight = FontWeight.Black, color = Emerald500, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    Text("VIP PASS", fontSize = 9.sp, fontWeight = FontWeight.Black, color = emeraldLabel, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                                 }
                             }
 
                             val vipPlayPrice = playBillingState.formattedPriceFor(plan.id)
-                            Text(vipPlayPrice ?: "PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Emerald500)
+                            Text(vipPlayPrice ?: "PKR %,d".format(plan.price), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = emeraldLabel)
                             Text(
                                 if (vipPlayPrice != null) "${plan.durationLabel} • Google Play" else "≈ PKR %,d/month".format(plan.perMonth),
                                 fontSize = 11.sp,
@@ -911,23 +918,23 @@ fun MembershipScreen(
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(14.dp))
                                     Text("Unlimited HD Streaming & Downloads", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(14.dp))
                                     Text("Daily 6–7 HD movies", fontSize = 12.sp)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(14.dp))
                                     Text("Latest web series", fontSize = 12.sp)
                                 }
                                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.padding(top = 2.dp).size(14.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emeraldIcon, modifier = Modifier.padding(top = 2.dp).size(14.dp))
                                     Text("Free demanding: 1 movie per day (other movies or series charge extra)", fontSize = 12.sp, lineHeight = 16.sp)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(14.dp))
                                     Text("Priority WhatsApp support", fontSize = 12.sp)
                                 }
                             }
@@ -940,7 +947,8 @@ fun MembershipScreen(
                                 enabled = !usePlayDirect || !playBillingState.isBusy,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (plan.popular) Color(0xFFF59E0B) else Emerald500
+                                    containerColor = if (plan.popular) Color(0xFFF59E0B) else emeraldBtnBg,
+                                    contentColor = if (plan.popular) Color.Black else emeraldBtnFg
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()

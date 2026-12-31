@@ -35,7 +35,10 @@ import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.ContentCard
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +52,9 @@ fun FreeMoviesScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
     val appName = settings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
     val whatsappGreen = Color(0xFF25D366)
 
@@ -161,12 +167,12 @@ fun FreeMoviesScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(14.dp))
                                 Text(
                                     text = "FREE MOVIES IN PAKISTAN?",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Emerald500,
+                                    color = emeraldLabel,
                                     letterSpacing = 1.sp
                                 )
                             }
@@ -364,11 +370,12 @@ private fun StepTile(
                     .background(Emerald500.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
+                val isDarkTile = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 Text(
                     text = num,
                     fontWeight = FontWeight.Black,
                     fontSize = 16.sp,
-                    color = Emerald500
+                    color = if (isDarkTile) Emerald500 else Emerald700
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -411,8 +418,9 @@ private fun ComparisonRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
-                Text(text = movizNow, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Emerald500)
+                val isDarkRow = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = if (isDarkRow) Emerald500 else Emerald600, modifier = Modifier.size(14.dp))
+                Text(text = movizNow, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDarkRow) Emerald500 else Emerald700)
             }
         }
     }

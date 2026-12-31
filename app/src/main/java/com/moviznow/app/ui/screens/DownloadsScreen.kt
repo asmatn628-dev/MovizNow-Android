@@ -54,6 +54,8 @@ import com.moviznow.app.ui.components.buildPosterImageRequest
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import java.io.File
 import java.util.Locale
 
@@ -82,7 +84,9 @@ fun DownloadsScreen(
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val amberAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val emeraldAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val emeraldAccent = if (isDark) Color(0xFF34D399) else Emerald700
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
     val tasks by downloadManager.tasks.collectAsState()
     val extractionStatusMap by downloadManager.extractionStatus.collectAsState()
     val threadsPerTask by downloadManager.threadsPerTask.collectAsState()
@@ -224,7 +228,7 @@ fun DownloadsScreen(
                                 Icon(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = "Downloads",
-                                    tint = Color.Black,
+                                    tint = emeraldBtnFg,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -251,7 +255,7 @@ fun DownloadsScreen(
                                             text = "${threadsPerTask}x TURBO",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Black,
-                                            color = Emerald500,
+                                            color = emeraldAccent,
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -265,7 +269,7 @@ fun DownloadsScreen(
                                         "$activeTasksCount active • $completedTasksCount completed"
                                     },
                                     fontSize = 12.sp,
-                                    color = if (totalAggregateSpeed > 0L) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (totalAggregateSpeed > 0L) emeraldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = if (totalAggregateSpeed > 0L) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1132,7 +1136,7 @@ fun DownloadsScreen(
                                 Surface(
                                     onClick = { downloadManager.setThreadsPerTask(count) },
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isChosen) Emerald500 else MaterialTheme.colorScheme.surfaceVariant,
+                                    color = if (isChosen) emeraldBtnBg else MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
@@ -1143,7 +1147,7 @@ fun DownloadsScreen(
                                             text = "${count}x",
                                             fontWeight = FontWeight.Black,
                                             fontSize = 12.5.sp,
-                                            color = if (isChosen) Color.Black else MaterialTheme.colorScheme.onSurface
+                                            color = if (isChosen) emeraldBtnFg else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1168,7 +1172,7 @@ fun DownloadsScreen(
                                 Surface(
                                     onClick = { downloadManager.setMaxConcurrentTasks(count) },
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isChosen) Emerald500 else MaterialTheme.colorScheme.surfaceVariant,
+                                    color = if (isChosen) emeraldBtnBg else MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
@@ -1179,7 +1183,7 @@ fun DownloadsScreen(
                                             text = "$count",
                                             fontWeight = FontWeight.Black,
                                             fontSize = 12.5.sp,
-                                            color = if (isChosen) Color.Black else MaterialTheme.colorScheme.onSurface
+                                            color = if (isChosen) emeraldBtnFg else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }

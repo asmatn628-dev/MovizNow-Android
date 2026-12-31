@@ -255,7 +255,7 @@ fun UserProfileMenu(
                                             text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
                                             fontWeight = FontWeight.Black,
                                             fontSize = 20.sp,
-                                            color = Emerald500
+                                            color = emeraldAccent
                                         )
                                     }
                                 }

@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +65,7 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.FirestoreRepository
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald700
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -392,12 +394,14 @@ fun ExtractionErrorDialog(
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.width(8.dp))
+                            val isLightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+                            val emeraldAccent = if (isLightSurface) Emerald700 else Emerald500
                             Text(
                                 text = buildString {
                                     append(effectiveInfo.linkName.ifBlank { "Stream Link" })
                                     if (effectiveInfo.linkSize.isNotBlank()) append(" (${effectiveInfo.linkSize})")
                                 },
-                                color = Emerald500,
+                                color = emeraldAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.End,
@@ -416,7 +420,8 @@ fun ExtractionErrorDialog(
                     val bannerIsError = reportFeedbackIsError && !alreadyReported
 
                     if (!bannerText.isNullOrBlank()) {
-                        val bannerColor = if (bannerIsError) Color(0xFFEF4444) else Emerald500
+                        val isLightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+                        val bannerColor = if (bannerIsError) Color(0xFFEF4444) else if (isLightSurface) Emerald700 else Emerald500
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

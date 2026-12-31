@@ -47,7 +47,10 @@ import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.optimizeImageUrlForHd
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.util.RoleUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,6 +77,11 @@ fun MoreScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
 
     var showThemeDialog by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
@@ -168,7 +176,7 @@ fun MoreScreen(
                                     text = userProfile?.displayName?.firstOrNull()?.uppercase() ?: "U",
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Emerald500
+                                    color = emeraldLabel
                                 )
                             }
                         }
@@ -198,10 +206,10 @@ fun MoreScreen(
                             if (isGuest) "active" else RoleUtils.getEffectiveStatus(userProfile)
                         }
                         val pillColor = when {
-                            isGuest -> Emerald500
-                            effectiveStatus == "expired" -> Color(0xFFEF4444)
-                            effectiveStatus == "pending" -> Color(0xFFF59E0B)
-                            else -> Emerald500
+                            isGuest -> emeraldLabel
+                            effectiveStatus == "expired" -> if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+                            effectiveStatus == "pending" -> if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
+                            else -> emeraldLabel
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -240,7 +248,7 @@ fun MoreScreen(
             HubSection(title = "Preferences") {
                 HubMenuItem(
                     icon = Icons.Default.DarkMode,
-                    iconTint = Emerald500,
+                    iconTint = emeraldIcon,
                     title = "Theme Mode",
                     subtitle = when (currentThemeMode) {
                         AppThemeMode.DARK -> "Dark Cinema Mode"
@@ -251,7 +259,7 @@ fun MoreScreen(
                 )
                 HubMenuItem(
                     icon = Icons.Default.CleaningServices,
-                    iconTint = Emerald500,
+                    iconTint = emeraldIcon,
                     title = "Clear Cached Media",
                     subtitle = "Free up device storage",
                     onClick = { showClearCacheDialog = true }
@@ -284,7 +292,7 @@ fun MoreScreen(
                             text = "OTA SYNC",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
-                            color = Emerald500,
+                            color = emeraldLabel,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -376,7 +384,7 @@ fun MoreScreen(
                                     Text(
                                         text = if (contentVersionTimestamp.isNotBlank()) "Updated At: $contentVersionTimestamp" else "Bundled Offline Asset",
                                         fontSize = 11.sp,
-                                        color = if (contentVersionTimestamp.isNotBlank()) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (contentVersionTimestamp.isNotBlank()) emeraldLabel else MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontWeight = if (contentVersionTimestamp.isNotBlank()) FontWeight.Medium else FontWeight.Normal
                                     )
                                 }
@@ -386,7 +394,10 @@ fun MoreScreen(
                                 onClick = onSyncCatalog,
                                 enabled = !isSyncingCatalog,
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
+                                ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .height(32.dp)
@@ -399,7 +410,7 @@ fun MoreScreen(
                                     )
                             ) {
                                 if (isSyncingCatalog) {
-                                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                                    CircularProgressIndicator(color = emeraldBtnFg, modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
                                 } else {
                                     Text("Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -514,7 +525,10 @@ fun MoreScreen(
                 Button(
                     onClick = onLoginClick,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = emeraldBtnBg,
+                        contentColor = emeraldBtnFg
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -759,7 +773,10 @@ fun MoreScreen(
                                     Toast.makeText(context, "Storage cache cleared successfully!", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = emeraldBtnBg,
+                                contentColor = emeraldBtnFg
+                            ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             modifier = Modifier
@@ -775,7 +792,7 @@ fun MoreScreen(
                                 )
                         ) {
                             if (isClearingCache) {
-                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(color = emeraldBtnFg, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
                                 Text("Clear Storage", fontWeight = FontWeight.Bold)
                             }

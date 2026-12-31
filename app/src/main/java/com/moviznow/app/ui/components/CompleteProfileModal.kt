@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -57,7 +58,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.repository.FirestoreRepository
+import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 private fun isPlaceholderFullName(name: String?): Boolean {
     if (name.isNullOrBlank()) return true
@@ -97,38 +101,61 @@ fun CompleteProfileModal(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val safeStorage = remember { SafeStorage.getInstance(context) }
+    val isLightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val emeraldIcon = if (isLightSurface) Emerald600 else Emerald500
+    val emeraldBtnBg = if (isLightSurface) Emerald600 else Emerald500
+    val emeraldBtnFg = if (isLightSurface) Color.White else Color.Black
 
-    val initialName = remember(userProfile?.uid, userProfile?.displayName) {
+    val uid = userProfile?.uid.orEmpty()
+    val serverPhoneRaw = userProfile?.phone?.trim().orEmpty()
+    val existingServerValidPhone = remember(uid, serverPhoneRaw) {
+        if (serverPhoneRaw.isBlank()) null
+        else com.moviznow.app.data.remote.WhatsAppOtpClient.validateFullWhatsAppPhone(serverPhoneRaw)
+            .takeIf { it.valid }
+            ?.normalized
+    }
+    val storedPrefillPhone = remember(uid, serverPhoneRaw) {
+        if (serverPhoneRaw.isBlank() && uid.isNotBlank()) safeStorage.getPrefillPhone(uid) else ""
+    }
+
+    val initialName = remember(uid, userProfile?.displayName) {
         val raw = userProfile?.displayName?.trim().orEmpty()
         if (isPlaceholderFullName(raw)) "" else raw
     }
-    val initialPhone = remember(userProfile?.uid, userProfile?.phone) {
-        userProfile?.phone?.trim().orEmpty()
+    val initialPhone = remember(uid, serverPhoneRaw, storedPrefillPhone) {
+        serverPhoneRaw.ifBlank { storedPrefillPhone }
     }
-    val existingCity = remember(userProfile?.uid, userProfile?.city) {
+    val existingCity = remember(uid, userProfile?.city) {
         userProfile?.city?.trim().orEmpty()
     }
     val isCityLocked = existingCity.length >= 2
 
-    var fullName by remember(userProfile?.uid) { mutableStateOf(initialName) }
-    var whatsappNumber by remember(userProfile?.uid) { mutableStateOf(initialPhone) }
-    var city by remember(userProfile?.uid) { mutableStateOf(existingCity) }
-    var errorMessage by remember(userProfile?.uid) { mutableStateOf<String?>(null) }
-    var isSaving by remember(userProfile?.uid) { mutableStateOf(false) }
+    var fullName by remember(uid) { mutableStateOf(initialName) }
+    var whatsappNumber by remember(uid) { mutableStateOf(initialPhone) }
+    var city by remember(uid) { mutableStateOf(existingCity) }
+    var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
+    var isSaving by remember(uid) { mutableStateOf(false) }
 
-    LaunchedEffect(visible, userProfile?.uid, initialName, initialPhone, existingCity) {
+    var showPhoneOtpModal by remember(uid) { mutableStateOf(false) }
+    var verifiedPhoneForSubmit by remember(uid) { mutableStateOf<String?>(null) }
+    var pendingSaveAction by remember(uid) { mutableStateOf(false) }
+
+    LaunchedEffect(visible, uid, initialName, initialPhone, existingCity, serverPhoneRaw) {
+        if (serverPhoneRaw.isBlank()) {
+            verifiedPhoneForSubmit = null
+        }
         if (visible) {
             if (fullName.isBlank() && initialName.isNotBlank()) fullName = initialName
             if (whatsappNumber.isBlank() && initialPhone.isNotBlank()) whatsappNumber = initialPhone
             if (city.isBlank() && existingCity.isNotBlank()) city = existingCity
             errorMessage = null
             isSaving = false
+        } else {
+            verifiedPhoneForSubmit = null
+            showPhoneOtpModal = false
         }
     }
-
-    var showPhoneOtpModal by remember(userProfile?.uid) { mutableStateOf(false) }
-    var verifiedPhoneForSubmit by remember(userProfile?.uid) { mutableStateOf<String?>(null) }
-    var pendingSaveAction by remember(userProfile?.uid) { mutableStateOf(false) }
 
     fun executeSave(cleanName: String, verifiedPhone: String, cleanCity: String) {
         errorMessage = null
@@ -136,6 +163,9 @@ fun CompleteProfileModal(
         onSave(cleanName, verifiedPhone, cleanCity) { success, err ->
             isSaving = false
             if (success) {
+                if (uid.isNotBlank()) {
+                    safeStorage.clearPrefillPhone(uid)
+                }
                 Toast.makeText(context, "Profile details saved!", Toast.LENGTH_SHORT).show()
                 pendingSaveAction = true
             } else {
@@ -166,7 +196,9 @@ fun CompleteProfileModal(
             }
         }
 
-        if (verifiedPhoneForSubmit == fullCheck.normalized) {
+        val matchesVerifiedServerPhone =
+            existingServerValidPhone != null && fullCheck.normalized == existingServerValidPhone
+        if (verifiedPhoneForSubmit == fullCheck.normalized || matchesVerifiedServerPhone) {
             executeSave(cleanName, fullCheck.normalized, cleanCity)
         } else {
             errorMessage = null
@@ -235,14 +267,14 @@ fun CompleteProfileModal(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Emerald500.copy(alpha = 0.14f))
-                            .border(1.dp, Emerald500.copy(alpha = 0.35f), CircleShape),
+                            .background(emeraldIcon.copy(alpha = 0.14f))
+                            .border(1.dp, emeraldIcon.copy(alpha = 0.35f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = null,
-                            tint = Emerald500,
+                            tint = emeraldIcon,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -309,7 +341,7 @@ fun CompleteProfileModal(
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = null,
-                            tint = Emerald500
+                            tint = emeraldIcon
                         )
                     },
                     singleLine = true,
@@ -344,7 +376,7 @@ fun CompleteProfileModal(
                         Icon(
                             imageVector = Icons.Default.Phone,
                             contentDescription = null,
-                            tint = Emerald500
+                            tint = emeraldIcon
                         )
                     },
                     singleLine = true,
@@ -385,7 +417,7 @@ fun CompleteProfileModal(
                         Icon(
                             imageVector = Icons.Default.Place,
                             contentDescription = null,
-                            tint = Emerald500
+                            tint = emeraldIcon
                         )
                     },
                     trailingIcon = {
@@ -431,8 +463,8 @@ fun CompleteProfileModal(
                     onClick = { submitDetails() },
                     enabled = !isSaving,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Emerald500,
-                        contentColor = Color.Black
+                        containerColor = emeraldBtnBg,
+                        contentColor = emeraldBtnFg
                     ),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(vertical = 13.dp),
@@ -448,7 +480,7 @@ fun CompleteProfileModal(
                 ) {
                     if (isSaving) {
                         CircularProgressIndicator(
-                            color = Color.Black,
+                            color = emeraldBtnFg,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )

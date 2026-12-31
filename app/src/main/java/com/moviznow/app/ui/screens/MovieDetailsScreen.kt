@@ -68,7 +68,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -183,6 +186,9 @@ fun MovieDetailsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
 
     // Instant cached lookup on Frame 1 (5-day IMDb/OTT + 3-day TMDB/MovieDetails cache)
     val initialCachedMeta = remember(content.id) {
@@ -1741,8 +1747,8 @@ fun MovieDetailsScreen(
                                     Button(
                                         onClick = onLoginPrompt,
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFF10B981),
-                                            contentColor = Color.Black
+                                            containerColor = emeraldBtnBg,
+                                            contentColor = emeraldBtnFg
                                         ),
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -2823,8 +2829,8 @@ fun MovieDetailsScreen(
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF10B981),
-                                        contentColor = Color.Black
+                                        containerColor = emeraldBtnBg,
+                                        contentColor = emeraldBtnFg
                                     ),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
@@ -2859,8 +2865,8 @@ fun MovieDetailsScreen(
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (!isGuestOrUnauth && lockedCartCandidate != null) Color(0xFFF59E0B) else Color(0xFF10B981),
-                                        contentColor = Color.Black
+                                        containerColor = if (!isGuestOrUnauth && lockedCartCandidate != null) Color(0xFFF59E0B) else emeraldBtnBg,
+                                        contentColor = if (!isGuestOrUnauth && lockedCartCandidate != null) Color.Black else emeraldBtnFg
                                     ),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier

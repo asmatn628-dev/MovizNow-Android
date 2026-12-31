@@ -362,6 +362,19 @@ object SyncUserDataManager {
                             "notification", "isFcmDisabled", "fcmToken", "webFcmToken", "androidFcmToken", "lastSyncTime" -> {
                                 // Legacy fields are not written back to users/{uid}
                             }
+                            "phone" -> {
+                                val serverPhone = (serverData?.get("phone") as? String)?.trim().orEmpty()
+                                val pendingPhoneStr = v.toString().trim()
+                                if (serverData != null && serverPhone.isBlank()) {
+                                    // Server phone was deleted or is missing; never silently restore unverified phone.
+                                    // Store as prefill so the user still completes WhatsApp OTP verification.
+                                    if (pendingPhoneStr.isNotBlank()) {
+                                        safeStorage.setPrefillPhone(currentUserUid, pendingPhoneStr)
+                                    }
+                                } else if (pendingPhoneStr.isNotBlank()) {
+                                    updatesToPush[k] = pendingPhoneStr
+                                }
+                            }
                             else -> updatesToPush[k] = v
                         }
                     }

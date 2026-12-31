@@ -1052,6 +1052,22 @@ class FirestoreRepository(private val context: Context) {
                         parsed.clickHistory
                     }
                     val cachedForUid = safeStorage.getCachedProfile()?.takeIf { it.uid == uid }
+                    if (parsed.phone.isBlank()) {
+                        val priorPendingPhone = safeStorage.getPendingUserUpdates(uid)
+                            ?.get("phone")?.toString()?.trim().orEmpty()
+                        val prefillCandidate = listOf(
+                            cachedForUid?.phone?.trim().orEmpty(),
+                            priorPendingPhone,
+                            rawAuthPhone.trim(),
+                            dummyPhone.trim()
+                        ).firstOrNull { it.isNotBlank() }.orEmpty()
+                        if (prefillCandidate.isNotBlank()) {
+                            safeStorage.setPrefillPhone(uid, prefillCandidate)
+                        }
+                        safeStorage.removePendingUserUpdateField(uid, "phone")
+                    } else {
+                        safeStorage.clearPrefillPhone(uid)
+                    }
                     val profileWithDefaults = parsed.copy(
                         email = cleanOwnEmail,
                         photoURL = mergedPhoto,
@@ -1346,6 +1362,9 @@ class FirestoreRepository(private val context: Context) {
                 .await()
 
             safeStorage.clearPendingUserUpdates(uid)
+            if ((updatesWithMeta["phone"] as? String)?.isNotBlank() == true) {
+                safeStorage.clearPrefillPhone(uid)
+            }
             safeStorage.setItem("android_flag_synced_$uid", "true")
         } catch (e: Exception) {
             e.printStackTrace()
@@ -2456,6 +2475,10 @@ class FirestoreRepository(private val context: Context) {
                 firestore.collection("users").document(uid)
                     .set(updates, com.google.firebase.firestore.SetOptions.merge())
                     .await()
+
+                if (cleanPhone.isNotBlank()) {
+                    safeStorage.clearPrefillPhone(uid)
+                }
 
                 if (freshData != null) {
                     val combined = freshData.toMutableMap()

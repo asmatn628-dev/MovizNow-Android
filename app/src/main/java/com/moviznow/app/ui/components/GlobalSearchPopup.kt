@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -40,6 +41,7 @@ import com.moviznow.app.ui.components.home.HomeFilters
 import com.moviznow.app.ui.screens.HomeUiState
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 @Composable
 fun GlobalSearchPopup(
@@ -281,6 +283,7 @@ fun GlobalSearchPopup(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val headerEmerald = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Emerald700 else Emerald500
                     Text(
                         text = if (hasActiveFilters) {
                             "Results"
@@ -289,7 +292,7 @@ fun GlobalSearchPopup(
                         },
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Emerald500
+                        color = headerEmerald
                     )
 
                     Row(

@@ -53,6 +53,8 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.model.WhitelistedPhoneRecord
 import com.moviznow.app.data.repository.FirestoreRepository
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.ui.theme.Zinc800
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,6 +96,10 @@ fun LoginScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDarkSurface) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDarkSurface) Color.Black else Color.White
+    val emeraldLabel = if (isDarkSurface) Emerald500 else Emerald700
+    val emeraldIcon = if (isDarkSurface) Emerald500 else Emerald600
 
     var currentStep by remember {
         mutableStateOf(
@@ -472,7 +478,7 @@ fun LoginScreen(
                         text = appSettings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Emerald500
+                        color = emeraldLabel
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -559,7 +565,7 @@ fun LoginScreen(
                             )
                             Button(
                                 onClick = onGoogleSignInClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                                colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -605,7 +611,7 @@ fun LoginScreen(
 
                             Button(
                                 onClick = onGoogleSignInClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                                colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -699,7 +705,7 @@ fun LoginScreen(
                                         Icon(
                                             imageVector = icon,
                                             contentDescription = null,
-                                            tint = Emerald500,
+                                            tint = emeraldIcon,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
@@ -717,8 +723,8 @@ fun LoginScreen(
                         Button(
                             onClick = onGoogleSignInClick,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Emerald500,
-                                contentColor = Color.Black
+                                containerColor = emeraldBtnBg,
+                                contentColor = emeraldBtnFg
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -758,7 +764,7 @@ fun LoginScreen(
                                 Icon(
                                     imageVector = Icons.Default.Phone,
                                     contentDescription = null,
-                                    tint = Emerald500,
+                                    tint = emeraldIcon,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -803,7 +809,7 @@ fun LoginScreen(
                                 Icon(
                                     imageVector = Icons.Default.Phone,
                                     contentDescription = null,
-                                    tint = Emerald500
+                                    tint = emeraldIcon
                                 )
                             },
                             singleLine = true,
@@ -833,7 +839,7 @@ fun LoginScreen(
                         Button(
                             onClick = { handleIdentifierNext() },
                             enabled = !isLoading && identifier.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -846,7 +852,7 @@ fun LoginScreen(
                                 )
                         ) {
                             if (isLoading) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = emeraldBtnFg, strokeWidth = 2.dp)
                             } else {
                                 Text("Next", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             }
@@ -919,8 +925,8 @@ fun LoginScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
-                                        Text("Password reset link sent!", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Emerald500)
+                                        Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(16.dp))
+                                        Text("Password reset link sent!", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = emeraldLabel)
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
@@ -993,7 +999,7 @@ fun LoginScreen(
                                     text = if (resetCooldown > 0) "Send again in ${resetCooldown}s" else "Forgot Password?",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Emerald500
+                                    color = emeraldLabel
                                 )
                             }
                         }
@@ -1002,7 +1008,7 @@ fun LoginScreen(
                         Button(
                             onClick = { handlePasswordLogin() },
                             enabled = !isLoading && password.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1015,7 +1021,7 @@ fun LoginScreen(
                                 )
                         ) {
                             if (isLoading) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = emeraldBtnFg, strokeWidth = 2.dp)
                             } else {
                                 Text("Login", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             }
@@ -1225,7 +1231,7 @@ fun LoginScreen(
                         Button(
                             onClick = { handleCreatePasswordSubmit() },
                             enabled = !isLoading && password.isNotBlank() && confirmPassword.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1238,7 +1244,7 @@ fun LoginScreen(
                                 )
                         ) {
                             if (isLoading) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = emeraldBtnFg, strokeWidth = 2.dp)
                             } else {
                                 Text(
                                     text = if (resolvedRecord?.uid != null) "Set Password & Log In" else "Create Password",
@@ -1317,7 +1323,7 @@ fun LoginScreen(
                                 }
                             },
                             enabled = !isLoading && newPassword.length >= 6,
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1330,7 +1336,7 @@ fun LoginScreen(
                                 )
                         ) {
                             if (isLoading) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = emeraldBtnFg, strokeWidth = 2.dp)
                             } else {
                                 Text("Update Password", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             }

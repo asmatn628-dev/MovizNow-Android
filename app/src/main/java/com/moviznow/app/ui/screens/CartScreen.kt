@@ -31,7 +31,9 @@ import com.moviznow.app.ui.components.payment.PaymentVerificationForm
 import com.moviznow.app.ui.components.payment.PreviousOrders
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 import com.moviznow.app.ui.theme.Emerald700
 
 @Composable
@@ -47,6 +49,11 @@ fun CartScreen(
     onCancelOrder: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
     var completedOrder by remember { mutableStateOf<OrderRecord?>(null) }
 
     val pendingContentOrders = remember(userProfile?.orders) {
@@ -277,7 +284,10 @@ fun CartScreen(
                             Button(
                                 onClick = onBrowseContent,
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .tvFocusTarget(
@@ -334,7 +344,7 @@ fun CartScreen(
                                                 Icon(
                                                     imageVector = if (item.type == "season") Icons.Default.Tv else Icons.Default.Movie,
                                                     contentDescription = null,
-                                                    tint = Emerald500,
+                                                    tint = emeraldIcon,
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                             }
@@ -359,7 +369,7 @@ fun CartScreen(
                                                 text = "Rs. %,d".format(item.price),
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 13.sp,
-                                                color = Emerald500
+                                                color = emeraldLabel
                                             )
                                             IconButton(
                                                 onClick = { onRemoveItem(item) },
@@ -401,7 +411,7 @@ fun CartScreen(
                                     text = "Rs. %,d".format(totalPrice),
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Emerald500
+                                    color = emeraldLabel
                                 )
                             }
                         } else {
@@ -448,7 +458,10 @@ fun CartScreen(
                                 Button(
                                     onClick = onBrowseContent,
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = emeraldBtnBg,
+                                        contentColor = emeraldBtnFg
+                                    ),
                                     modifier = Modifier.tvFocusTarget(
                                         label = "Browse Content",
                                         category = "BUTTON",

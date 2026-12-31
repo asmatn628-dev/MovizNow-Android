@@ -33,7 +33,10 @@ import com.moviznow.app.ui.components.LocalTvFocusController
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.ui.theme.Zinc800
 import com.moviznow.app.ui.theme.Zinc900
 
@@ -45,6 +48,9 @@ fun AboutScreen(
     settings: AppSettings? = null,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
     val appName = settings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
     val listState = rememberLazyListState()
     val listFocusRequester = remember { FocusRequester() }
@@ -159,14 +165,14 @@ fun AboutScreen(
                                 Icon(
                                     imageVector = Icons.Default.AutoAwesome,
                                     contentDescription = null,
-                                    tint = Emerald500,
+                                    tint = emeraldIcon,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "OUR STORY & VISION",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Emerald500,
+                                    color = emeraldLabel,
                                     letterSpacing = 1.sp
                                 )
                             }
@@ -286,7 +292,7 @@ fun AboutScreen(
                             StatChip(
                                 number = "100%",
                                 label = "Fast & Virus-Free",
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 modifier = Modifier.weight(1f)
                             )
                             StatChip(
@@ -298,7 +304,7 @@ fun AboutScreen(
                             StatChip(
                                 number = "24/7",
                                 label = "WhatsApp Support",
-                                color = Color(0xFFF59E0B),
+                                color = if (isDark) Color(0xFFF59E0B) else Color(0xFFB45309),
                                 modifier = Modifier.weight(1f)
                             )
                         }

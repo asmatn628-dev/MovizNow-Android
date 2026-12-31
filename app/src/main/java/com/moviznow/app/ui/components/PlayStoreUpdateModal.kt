@@ -44,8 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.data.model.PlayStoreUpdateInfo
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.util.ExternalAppLauncher
 
 @Composable
@@ -58,6 +61,11 @@ fun PlayStoreUpdateModal(
 
     val context = LocalContext.current
     val packageId = rememberPlayStorePackageId(updateInfo.playUrl)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -82,7 +90,7 @@ fun PlayStoreUpdateModal(
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 0.dp,
                 shadowElevation = 20.dp,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             ) {
                 Column(
                     modifier = Modifier
@@ -107,7 +115,7 @@ fun PlayStoreUpdateModal(
                             Icon(
                                 imageVector = Icons.Default.Shop,
                                 contentDescription = null,
-                                tint = Emerald500,
+                                tint = emeraldIcon,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -166,7 +174,7 @@ fun PlayStoreUpdateModal(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.8.sp,
-                                color = Emerald500
+                                color = emeraldLabel
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -174,7 +182,7 @@ fun PlayStoreUpdateModal(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
-                                color = Emerald500
+                                color = emeraldLabel
                             )
                         }
                     }
@@ -201,7 +209,7 @@ fun PlayStoreUpdateModal(
                             Icon(
                                 imageVector = Icons.Default.NewReleases,
                                 contentDescription = null,
-                                tint = Emerald500,
+                                tint = emeraldIcon,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -262,8 +270,8 @@ fun PlayStoreUpdateModal(
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Emerald500,
-                                contentColor = Color.White
+                                containerColor = emeraldBtnBg,
+                                contentColor = emeraldBtnFg
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier.weight(0.6f)

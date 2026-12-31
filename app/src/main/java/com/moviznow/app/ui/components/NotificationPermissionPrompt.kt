@@ -35,10 +35,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.data.context.LanguageManager
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.util.SafeStorage
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 import com.moviznow.app.ui.theme.VipGold
 import com.moviznow.app.ui.theme.VipGoldLight
 import kotlinx.coroutines.delay
@@ -88,6 +90,11 @@ fun NotificationPermissionPrompt(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val safeStorage = remember { SafeStorage.getInstance(context) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
+    val amberLabel = if (isDark) VipGoldLight else Color(0xFFB45309)
 
     var isVisible by remember { mutableStateOf(false) }
     var isGranted by remember { mutableStateOf(false) }
@@ -298,7 +305,7 @@ fun NotificationPermissionPrompt(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = Emerald500,
+                                    tint = emeraldIcon,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -335,7 +342,7 @@ fun NotificationPermissionPrompt(
                                         Icon(
                                             imageVector = Icons.Default.Warning,
                                             contentDescription = null,
-                                            tint = VipGoldLight,
+                                            tint = amberLabel,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -352,7 +359,7 @@ fun NotificationPermissionPrompt(
                                         text = t("Enable in Android Settings"),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp,
-                                        color = VipGoldLight
+                                        color = amberLabel
                                     )
                                 }
                             }
@@ -437,7 +444,7 @@ fun NotificationPermissionPrompt(
                                         Icon(
                                             imageVector = Icons.Default.Notifications,
                                             contentDescription = null,
-                                            tint = Emerald500,
+                                            tint = emeraldIcon,
                                             modifier = Modifier.size(19.dp)
                                         )
                                     }
@@ -454,7 +461,7 @@ fun NotificationPermissionPrompt(
                                         text = promptSubtitle,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp,
-                                        color = VipGoldLight
+                                        color = amberLabel
                                     )
                                 }
                             }
@@ -507,8 +514,8 @@ fun NotificationPermissionPrompt(
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Emerald500,
-                                    contentColor = Color.Black
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
                                 ),
                                 modifier = Modifier.weight(1f).height(40.dp)
                             ) {

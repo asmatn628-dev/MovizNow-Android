@@ -35,6 +35,8 @@ import com.moviznow.app.data.model.VIP_PLANS
 import com.moviznow.app.data.model.formatPkrPrice
 import androidx.compose.ui.platform.LocalContext
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.data.util.RoleUtils
 import kotlinx.coroutines.delay
 
@@ -408,9 +410,11 @@ fun MembershipReminderBanner(
                                         }
                                     }
 
+                                    val tabEmeraldBg = if (isDark) Emerald500 else Emerald600
+                                    val tabEmeraldFg = if (isDark) Color.Black else Color.White
                                     Surface(
                                         shape = RoundedCornerShape(11.dp),
-                                        color = if (selectedTier == "basic") Emerald500 else Color.Transparent,
+                                        color = if (selectedTier == "basic") tabEmeraldBg else Color.Transparent,
                                         modifier = Modifier
                                             .tvFocusTarget(
                                                 label = "Basic Plans",
@@ -428,7 +432,7 @@ fun MembershipReminderBanner(
                                             Icon(
                                                 imageVector = Icons.Default.Bolt,
                                                 contentDescription = null,
-                                                tint = if (selectedTier == "basic") Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (selectedTier == "basic") tabEmeraldFg else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -436,7 +440,7 @@ fun MembershipReminderBanner(
                                                 text = "Basic Plans",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (selectedTier == "basic") Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (selectedTier == "basic") tabEmeraldFg else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -600,7 +604,7 @@ private fun PlanCardItem(
                         Icon(
                             imageVector = plan.icon,
                             contentDescription = null,
-                            tint = if (isVip) (if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)) else Emerald500,
+                            tint = if (isVip) (if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)) else (if (isDark) Emerald500 else Emerald600),
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -613,7 +617,7 @@ private fun PlanCardItem(
                     ) {
                         Text(
                             text = plan.saveBadge,
-                            color = Emerald500,
+                            color = if (isDark) Emerald500 else Emerald700,
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Black,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)

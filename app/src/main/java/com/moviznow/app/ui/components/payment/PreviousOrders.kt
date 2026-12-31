@@ -36,7 +36,10 @@ import com.moviznow.app.ui.components.AnimatedModalDialog
 import com.moviznow.app.ui.components.ModalAnimationStyle
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import kotlinx.coroutines.delay
 
 private fun formatPlayStateShort(state: String?): String {
@@ -209,6 +212,10 @@ fun PreviousOrders(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        val isDarkOrder = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        val emeraldLabelOrder = if (isDarkOrder) Emerald500 else Emerald700
+                        val emeraldIconOrder = if (isDarkOrder) Emerald500 else Emerald600
+
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = "#${order.id}",
@@ -232,7 +239,7 @@ fun PreviousOrders(
                                             text = "Google Play",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Emerald500,
+                                            color = emeraldLabelOrder,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
@@ -245,7 +252,7 @@ fun PreviousOrders(
                                                 text = "TEST",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFFF59E0B),
+                                                color = if (isDarkOrder) Color(0xFFF59E0B) else Color(0xFFB45309),
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
@@ -256,7 +263,7 @@ fun PreviousOrders(
                                     text = "Rs. %,d".format(order.amount),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Emerald500
+                                    color = emeraldLabelOrder
                                 )
                             }
                         }
@@ -359,7 +366,7 @@ fun PreviousOrders(
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
                                             contentDescription = null,
-                                            tint = Emerald500,
+                                            tint = emeraldIconOrder,
                                             modifier = Modifier.size(12.dp)
                                         )
                                         Spacer(modifier = Modifier.width(3.dp))
@@ -367,7 +374,7 @@ fun PreviousOrders(
                                             text = "Approved",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Emerald500
+                                            color = emeraldLabelOrder
                                         )
                                     }
                                 }
@@ -532,10 +539,11 @@ fun PreviousOrders(
                                 }
 
                                 if (order.scrnsht == "yes" || !order.paymentScreenshotUrl.isNullOrBlank()) {
+                                    val isDarkSc = MaterialTheme.colorScheme.background.luminance() < 0.5f
                                     Text(
                                         text = "Screenshot: Attached",
                                         fontSize = 11.sp,
-                                        color = Emerald500
+                                        color = if (isDarkSc) Emerald500 else Emerald700
                                     )
                                 }
                             }

@@ -578,6 +578,44 @@ class SafeStorage private constructor(context: Context) {
         }
     }
 
+    fun removePendingUserUpdateField(uid: String, field: String) {
+        val str = getItem("pending_user_updates") ?: return
+        try {
+            val rootObj = JSONObject(str)
+            if (!rootObj.has(uid)) return
+            val userObj = rootObj.getJSONObject(uid)
+            if (!userObj.has(field)) return
+            userObj.remove(field)
+            if (userObj.length() == 0) {
+                rootObj.remove(uid)
+            } else {
+                rootObj.put(uid, userObj)
+            }
+            if (rootObj.length() == 0) {
+                removeItem("pending_user_updates")
+            } else {
+                setItem("pending_user_updates", rootObj.toString())
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun getPrefillPhone(uid: String): String {
+        if (uid.isBlank()) return ""
+        return getItem("prefill_phone_$uid")?.trim().orEmpty()
+    }
+
+    fun setPrefillPhone(uid: String, phone: String) {
+        if (uid.isBlank()) return
+        val clean = phone.trim()
+        if (clean.isBlank()) return
+        setItem("prefill_phone_$uid", clean)
+    }
+
+    fun clearPrefillPhone(uid: String) {
+        if (uid.isBlank()) return
+        removeItem("prefill_phone_$uid")
+    }
+
     // CLICK HISTORY DELTAS (BATCHED FOR USER SYNC)
     fun getPendingClickHistory(): MutableMap<String, PendingClickHistoryDelta> {
         val str = getItem("pending_click_history") ?: return linkedMapOf()

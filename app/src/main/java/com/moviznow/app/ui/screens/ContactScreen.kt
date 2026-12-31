@@ -29,7 +29,10 @@ import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -508,12 +511,15 @@ private fun FaqTile(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val emeraldLabel = if (isDark) Emerald500 else Emerald700
+            val emeraldIcon = if (isDark) Emerald500 else Emerald600
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Default.Bolt, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
-                Text(text = question, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Emerald500)
+                Icon(Icons.Default.Bolt, contentDescription = null, tint = emeraldIcon, modifier = Modifier.size(16.dp))
+                Text(text = question, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = emeraldLabel)
             }
             Text(
                 text = answer,

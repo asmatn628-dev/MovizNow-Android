@@ -54,6 +54,7 @@ import com.moviznow.app.ui.theme.BadgeImdb
 import com.moviznow.app.ui.theme.Emerald400
 import com.moviznow.app.ui.theme.Emerald500
 import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.ui.theme.Zinc800
 import com.moviznow.app.ui.theme.Zinc900
 
@@ -190,6 +191,10 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
     var showEmptyRequestDialog by remember { mutableStateOf(false) }
     var emptyRequestTitle by remember { mutableStateOf("") }
     var emptyRequestType by remember { mutableStateOf("movie") }
@@ -883,7 +888,6 @@ fun HomeScreen(
             }
     }
 
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val featuredHeroItems = remember(trendingItems, newlyAddedItems, permittedContentList) {
         (trendingItems + newlyAddedItems + permittedContentList)
             .distinctBy { it.id }
@@ -1058,8 +1062,8 @@ fun HomeScreen(
                                 Button(
                                     onClick = onNavigateToMembership,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Emerald500,
-                                        contentColor = Color.Black
+                                        containerColor = emeraldBtnBg,
+                                        contentColor = emeraldBtnFg
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -1596,8 +1600,8 @@ fun HomeScreen(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Emerald500,
-                                contentColor = Color.Black
+                                containerColor = emeraldBtnBg,
+                                contentColor = emeraldBtnFg
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -1812,7 +1816,7 @@ fun HomeScreen(
                             }
                         },
                         enabled = currentPage < totalPages,
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = emeraldBtnBg, contentColor = emeraldBtnFg),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.tvFocusTarget(
@@ -1865,7 +1869,7 @@ fun HomeScreen(
                     text = "WhatsApp: +923416286423",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Emerald500,
+                    color = emeraldLabel,
                     modifier = Modifier
                         .tvFocusTarget(
                             label = "WhatsApp Support",
@@ -1944,7 +1948,7 @@ fun HomeScreen(
                     ) {
                         Text(
                             text = "For Updates",
-                            color = Emerald500,
+                            color = emeraldLabel,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
@@ -2184,8 +2188,8 @@ fun HomeScreen(
                 Button(
                     enabled = emptyRequestTitle.isNotBlank() && !emptyRequestSubmitting,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Emerald500,
-                        contentColor = Color.Black
+                        containerColor = emeraldBtnBg,
+                        contentColor = emeraldBtnFg
                     ),
                     onClick = {
                         emptyRequestSubmitting = true

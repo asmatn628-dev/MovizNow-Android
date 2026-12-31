@@ -31,7 +31,9 @@ import com.moviznow.app.ui.components.LocalTvFocusController
 import com.moviznow.app.ui.components.details.ContactSupportButtons
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald700
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,6 +43,8 @@ fun PrivacyPolicyScreen(
     settings: AppSettings? = null,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
     val appName = settings?.headerText?.ifBlank { "MovizNow" } ?: "MovizNow"
     val listState = rememberLazyListState()
     val listFocusRequester = remember { FocusRequester() }
@@ -147,7 +151,7 @@ fun PrivacyPolicyScreen(
                                 text = "UPDATED FOR 2027",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Emerald500,
+                                color = emeraldLabel,
                                 letterSpacing = 1.sp,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                             )

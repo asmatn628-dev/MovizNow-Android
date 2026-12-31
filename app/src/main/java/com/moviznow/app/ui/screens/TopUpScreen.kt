@@ -30,7 +30,9 @@ import com.moviznow.app.ui.components.payment.PaymentVerificationForm
 import com.moviznow.app.ui.components.payment.PreviousOrders
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 import com.moviznow.app.ui.theme.Emerald700
 
 @Composable
@@ -48,6 +50,10 @@ fun TopUpScreen(
     onClearCart: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
     var selectedTier by remember(initialPlanId) { mutableStateOf(if (initialPlanId?.startsWith("basic") == true) "basic" else "vip") }
     var selectedPlanId by remember(initialPlanId) { mutableStateOf(initialPlanId ?: "1m") }
 
@@ -292,7 +298,7 @@ fun TopUpScreen(
                                         text = "Rs. %,d".format(completedOrder!!.amount),
                                         fontWeight = FontWeight.Black,
                                         fontSize = 14.sp,
-                                        color = Emerald500
+                                        color = emeraldLabel
                                     )
                                 }
                             }
@@ -300,7 +306,10 @@ fun TopUpScreen(
                             Button(
                                 onClick = onNavigateHome,
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .tvFocusTarget(
@@ -398,7 +407,7 @@ fun TopUpScreen(
                                         text = activePlan.name,
                                         fontWeight = FontWeight.Black,
                                         fontSize = 11.sp,
-                                        color = Emerald500,
+                                        color = emeraldLabel,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -647,7 +656,7 @@ fun TopUpScreen(
                                                         fontSize = 15.sp,
                                                         maxLines = 1,
                                                         softWrap = false,
-                                                        color = Emerald500
+                                                        color = emeraldLabel
                                                     )
                                                 }
 
@@ -671,7 +680,7 @@ fun TopUpScreen(
                                                                 text = plan.saveBadge,
                                                                 fontSize = 9.sp,
                                                                 fontWeight = FontWeight.ExtraBold,
-                                                                color = Emerald500,
+                                                                color = emeraldLabel,
                                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                             )
                                                         }
@@ -701,7 +710,7 @@ fun TopUpScreen(
                                     text = playBillingState.formattedPriceFor(activePlan.id) ?: "Rs. %,d".format(activePlan.price),
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Emerald500
+                                    color = emeraldLabel
                                 )
                             }
                         }
@@ -745,32 +754,34 @@ fun TopUpScreen(
                                     Text(text = err, fontSize = 12.sp, color = Color(0xFFEF4444))
                                 }
                                 playBillingState.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
-                                    Text(text = msg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Emerald500)
+                                    Text(text = msg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = emeraldLabel)
                                 }
 
                                 Button(
                                     onClick = { onPurchaseWithPlay(activePlan.id) },
                                     enabled = !playBillingState.isBusy,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = emeraldBtnBg,
+                                        contentColor = emeraldBtnFg
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(50.dp)
                                 ) {
                                     if (playBillingState.isBusy) {
                                         CircularProgressIndicator(
-                                            color = Color.White,
+                                            color = emeraldBtnFg,
                                             strokeWidth = 2.dp,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Processing...", fontWeight = FontWeight.Bold, color = Color.White)
+                                        Text("Processing...", fontWeight = FontWeight.Bold)
                                     } else {
                                         Text(
                                             text = "Subscribe with Google Play — $playPrice",
                                             fontWeight = FontWeight.Black,
-                                            fontSize = 14.sp,
-                                            color = Color.White
+                                            fontSize = 14.sp
                                         )
                                     }
                                 }

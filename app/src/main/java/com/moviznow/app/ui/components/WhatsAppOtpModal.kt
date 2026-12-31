@@ -37,8 +37,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.data.remote.WhatsAppOtpClient
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
+import com.moviznow.app.ui.theme.Emerald700
 import com.moviznow.app.util.ExternalAppLauncher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -60,6 +63,11 @@ fun WhatsAppOtpModal(
     val clipboardManager = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
+    val emeraldLabel = if (isDark) Emerald500 else Emerald700
+    val emeraldIcon = if (isDark) Emerald500 else Emerald600
 
     var step by remember(visible) { mutableStateOf("phone") }
     var phone by remember(visible) { mutableStateOf(initialPhone) }
@@ -317,7 +325,7 @@ fun WhatsAppOtpModal(
                             Icon(
                                 imageVector = if (isForgotPassword) Icons.Default.Key else Icons.Default.VerifiedUser,
                                 contentDescription = null,
-                                tint = Emerald500
+                                tint = emeraldIcon
                             )
                             Text(
                                 text = title ?: if (isForgotPassword) "Reset via WhatsApp" else "Verify WhatsApp Number",
@@ -369,12 +377,12 @@ fun WhatsAppOtpModal(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = Emerald500,
+                                    tint = emeraldIcon,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = infoMsg!!,
-                                    color = Emerald500,
+                                    color = emeraldLabel,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -399,14 +407,14 @@ fun WhatsAppOtpModal(
                                 text = "Send the prefilled WhatsApp message from this same number without editing the code.",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Emerald500
+                                color = emeraldLabel
                             )
                             Button(
                                 onClick = { startVerification() },
                                 enabled = !loading && phone.isNotBlank(),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Emerald500,
-                                    contentColor = Color.Black
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth().height(46.dp)
@@ -415,7 +423,7 @@ fun WhatsAppOtpModal(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = Color.Black
+                                        color = emeraldBtnFg
                                     )
                                 } else {
                                     Icon(
@@ -469,7 +477,7 @@ fun WhatsAppOtpModal(
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(16.dp),
                                                 strokeWidth = 2.dp,
-                                                color = Emerald500
+                                                color = emeraldIcon
                                             )
                                             Text(
                                                 text = "Waiting for message from $phone...",
@@ -494,7 +502,7 @@ fun WhatsAppOtpModal(
                                                     ) {
                                                         Text(
                                                             text = "Code: $verificationCode",
-                                                            color = Emerald500,
+                                                            color = emeraldLabel,
                                                             fontFamily = FontFamily.Monospace,
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 12.sp
@@ -502,12 +510,12 @@ fun WhatsAppOtpModal(
                                                         Icon(
                                                             imageVector = if (copiedTarget == "code") Icons.Default.Check else Icons.Default.ContentCopy,
                                                             contentDescription = "Copy verification code",
-                                                            tint = Emerald500,
+                                                            tint = emeraldIcon,
                                                             modifier = Modifier.size(13.dp)
                                                         )
                                                         Text(
                                                             text = if (copiedTarget == "code") "Copied" else "Copy",
-                                                            color = Emerald500,
+                                                            color = emeraldLabel,
                                                             fontWeight = FontWeight.SemiBold,
                                                             fontSize = 11.sp
                                                         )
@@ -563,12 +571,12 @@ fun WhatsAppOtpModal(
                                                                 Icon(
                                                                     imageVector = if (copiedTarget == "message") Icons.Default.Check else Icons.Default.ContentCopy,
                                                                     contentDescription = "Copy verification message",
-                                                                    tint = Emerald500,
+                                                                    tint = emeraldIcon,
                                                                     modifier = Modifier.size(12.dp)
                                                                 )
                                                                 Text(
                                                                     text = if (copiedTarget == "message") "Copied Message" else "Copy Message",
-                                                                    color = Emerald500,
+                                                                    color = emeraldLabel,
                                                                     fontWeight = FontWeight.SemiBold,
                                                                     fontSize = 11.sp
                                                                 )
@@ -597,8 +605,8 @@ fun WhatsAppOtpModal(
                                     onClick = { startVerification() },
                                     enabled = !loading,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Emerald500,
-                                        contentColor = Color.Black
+                                        containerColor = emeraldBtnBg,
+                                        contentColor = emeraldBtnFg
                                     ),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth().height(46.dp)
@@ -607,7 +615,7 @@ fun WhatsAppOtpModal(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(16.dp),
                                             strokeWidth = 2.dp,
-                                            color = Color.Black
+                                            color = emeraldBtnFg
                                         )
                                     } else {
                                         Icon(
@@ -633,8 +641,8 @@ fun WhatsAppOtpModal(
                                             openWhatsAppUrl(waMeUrl)
                                         },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = Emerald500,
-                                            contentColor = Color.Black
+                                            containerColor = emeraldBtnBg,
+                                            contentColor = emeraldBtnFg
                                         ),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth().height(46.dp)
@@ -752,8 +760,8 @@ fun WhatsAppOtpModal(
                                 onClick = { submitNewPassword() },
                                 enabled = !loading && newPassword.length >= 6,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Emerald500,
-                                    contentColor = Color.Black
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth().height(46.dp)
@@ -762,7 +770,7 @@ fun WhatsAppOtpModal(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = Color.Black
+                                        color = emeraldBtnFg
                                     )
                                 } else {
                                     Text("Update Password", fontWeight = FontWeight.Bold)

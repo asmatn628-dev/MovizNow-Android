@@ -33,7 +33,9 @@ import com.moviznow.app.data.util.RoleUtils
 import com.moviznow.app.ui.components.ContentCard
 import com.moviznow.app.ui.components.remoteStepScroll
 import com.moviznow.app.ui.components.tvFocusTarget
+import androidx.compose.ui.graphics.luminance
 import com.moviznow.app.ui.theme.Emerald500
+import com.moviznow.app.ui.theme.Emerald600
 
 @Composable
 fun FavoritesScreen(
@@ -46,6 +48,9 @@ fun FavoritesScreen(
     lastOpenedContentId: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldBtnBg = if (isDark) Emerald500 else Emerald600
+    val emeraldBtnFg = if (isDark) Color.Black else Color.White
     val sortedFavorites = remember(favoriteItems, userProfile) {
         RoleUtils.sortAccessibleFirst(favoriteItems.distinctBy { it.id }, userProfile)
     }
@@ -235,7 +240,10 @@ fun FavoritesScreen(
 
                             Button(
                                 onClick = onExploreClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emeraldBtnBg,
+                                    contentColor = emeraldBtnFg
+                                ),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                                 modifier = Modifier.tvFocusTarget(
