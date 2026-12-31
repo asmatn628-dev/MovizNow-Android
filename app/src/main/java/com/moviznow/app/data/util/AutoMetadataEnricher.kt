@@ -863,7 +863,7 @@ object AutoMetadataEnricher {
         val normForceType = if (forceType == "series") "tv" else forceType
         val normItemType = if (type == "series") "tv" else type
         val isSeriesItem = normForceType == "tv" || normItemType == "tv" || item.optString("first_air_date").isNotBlank()
-        val skipYearScore = isSeriesItem && searchYear == "2026"
+        val skipYearScore = isSeriesItem && (searchYear == "2026" || searchYear == "2027")
 
         if (searchYear.isNotBlank() && !skipYearScore) {
             val targetYear = searchYear.toIntOrNull()
@@ -1014,7 +1014,7 @@ object AutoMetadataEnricher {
             }
             if (searchTv) {
                 jobs.add(async {
-                    val tvYr = yr.takeIf { it.isNotBlank() && it != "2026" }
+                    val tvYr = yr.takeIf { it.isNotBlank() && it != "2026" && it != "2027" }
                     val data = fetchTmdbJson("search/tv", mapOf("query" to finalQuery, "first_air_date_year" to tvYr))
                     addFromArr(data?.optJSONArray("results"), "tv")
                 })

@@ -126,8 +126,72 @@ fun CompleteProfileModal(
         }
     }
 
+    var showPhoneOtpModal by remember(userProfile?.uid) { mutableStateOf(false) }
+    var verifiedPhoneForSubmit by remember(userProfile?.uid) { mutableStateOf<String?>(null) }
+    var pendingSaveAction by remember(userProfile?.uid) { mutableStateOf(false) }
+
+    fun executeSave(cleanName: String, verifiedPhone: String, cleanCity: String) {
+        errorMessage = null
+        isSaving = true
+        onSave(cleanName, verifiedPhone, cleanCity) { success, err ->
+            isSaving = false
+            if (success) {
+                Toast.makeText(context, "Profile details saved!", Toast.LENGTH_SHORT).show()
+                pendingSaveAction = true
+            } else {
+                errorMessage = err ?: "Could not save profile details. Please try again."
+            }
+        }
+    }
+
+    fun submitDetails() {
+        if (isSaving) return
+        val cleanName = fullName.trim()
+        val cleanWhatsappInput = whatsappNumber.trim()
+        val cleanCity = if (isCityLocked) existingCity else city.trim()
+        val fullCheck = com.moviznow.app.data.remote.WhatsAppOtpClient.validateFullWhatsAppPhone(cleanWhatsappInput)
+
+        when {
+            isPlaceholderFullName(cleanName) -> {
+                errorMessage = "Please enter your Full Name (at least 2 characters)."
+                return
+            }
+            !fullCheck.valid -> {
+                errorMessage = fullCheck.error ?: "Enter your complete WhatsApp number with country code (e.g. +923001234567)."
+                return
+            }
+            cleanCity.length < 2 -> {
+                errorMessage = "Please enter your City name."
+                return
+            }
+        }
+
+        if (verifiedPhoneForSubmit == fullCheck.normalized) {
+            executeSave(cleanName, fullCheck.normalized, cleanCity)
+        } else {
+            errorMessage = null
+            whatsappNumber = fullCheck.normalized
+            showPhoneOtpModal = true
+        }
+    }
+
+    com.moviznow.app.ui.components.WhatsAppOtpModal(
+        visible = visible && showPhoneOtpModal,
+        isForgotPassword = false,
+        initialPhone = whatsappNumber,
+        title = "Verify WhatsApp Number",
+        subtitle = "Enter your complete WhatsApp number with country code (e.g. +923001234567) to verify via WhatsApp.",
+        onDismiss = { showPhoneOtpModal = false },
+        onVerified = { verifiedPhone ->
+            showPhoneOtpModal = false
+            whatsappNumber = verifiedPhone
+            verifiedPhoneForSubmit = verifiedPhone
+            executeSave(fullName.trim(), verifiedPhone, if (isCityLocked) existingCity else city.trim())
+        }
+    )
+
     AnimatedModalDialog(
-        visible = visible,
+        visible = visible && !showPhoneOtpModal,
         onDismissRequest = {},
         style = ModalAnimationStyle.CONTAINER,
         properties = DialogProperties(
@@ -137,75 +201,18 @@ fun CompleteProfileModal(
         ),
         dismissOnBackdropClick = false
     ) { animateAndDismiss ->
-        var showPhoneOtpModal by remember { mutableStateOf(false) }
-        var verifiedPhoneForSubmit by remember { mutableStateOf<String?>(null) }
-
-        fun executeSave(cleanName: String, verifiedPhone: String, cleanCity: String) {
-            errorMessage = null
-            isSaving = true
-            onSave(cleanName, verifiedPhone, cleanCity) { success, err ->
-                isSaving = false
-                if (success) {
-                    Toast.makeText(context, "Profile details saved!", Toast.LENGTH_SHORT).show()
-                    animateAndDismiss()
-                } else {
-                    errorMessage = err ?: "Could not save profile details. Please try again."
-                }
+        LaunchedEffect(pendingSaveAction) {
+            if (pendingSaveAction) {
+                pendingSaveAction = false
+                animateAndDismiss()
             }
         }
-
-        fun submitDetails() {
-            if (isSaving) return
-            val cleanName = fullName.trim()
-            val cleanWhatsappInput = whatsappNumber.trim()
-            val cleanCity = if (isCityLocked) existingCity else city.trim()
-            val fullCheck = com.moviznow.app.data.remote.WhatsAppOtpClient.validateFullWhatsAppPhone(cleanWhatsappInput)
-
-            when {
-                isPlaceholderFullName(cleanName) -> {
-                    errorMessage = "Please enter your Full Name (at least 2 characters)."
-                    return
-                }
-                !fullCheck.valid -> {
-                    errorMessage = fullCheck.error ?: "Enter your complete WhatsApp number with country code (e.g. +923001234567)."
-                    return
-                }
-                cleanCity.length < 2 -> {
-                    errorMessage = "Please enter your City name."
-                    return
-                }
-            }
-
-            if (verifiedPhoneForSubmit == fullCheck.normalized) {
-                executeSave(cleanName, fullCheck.normalized, cleanCity)
-            } else {
-                errorMessage = null
-                whatsappNumber = fullCheck.normalized
-                showPhoneOtpModal = true
-            }
-        }
-
-        com.moviznow.app.ui.components.WhatsAppOtpModal(
-            visible = showPhoneOtpModal,
-            isForgotPassword = false,
-            initialPhone = whatsappNumber,
-            title = "Verify WhatsApp Number",
-            subtitle = "Enter your complete WhatsApp number with country code (e.g. +923001234567) to verify via WhatsApp.",
-            onDismiss = { showPhoneOtpModal = false },
-            onVerified = { verifiedPhone ->
-                showPhoneOtpModal = false
-                whatsappNumber = verifiedPhone
-                verifiedPhoneForSubmit = verifiedPhone
-                executeSave(fullName.trim(), verifiedPhone, if (isCityLocked) existingCity else city.trim())
-            }
-        )
 
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.28f)),
-            tonalElevation = 8.dp,
-            shadowElevation = 24.dp,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .safeDrawingPadding()
                 .imePadding()

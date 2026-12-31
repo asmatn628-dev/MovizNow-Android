@@ -144,7 +144,7 @@ fun PrivacyPolicyScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Emerald500.copy(alpha = 0.3f))
                         ) {
                             Text(
-                                text = "UPDATED FOR 2026",
+                                text = "UPDATED FOR 2027",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Emerald500,
