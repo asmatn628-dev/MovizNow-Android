@@ -161,12 +161,13 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Firebase Firestore, Auth & Cloud Messaging (FCM)
+    // Firebase Firestore, Auth, Cloud Messaging (FCM) & Analytics (GA4)
     val firebaseBom = platform("com.google.firebase:firebase-bom:33.7.0")
     implementation(firebaseBom)
     implementation("com.google.firebase:firebase-firestore-ktx")
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-messaging-ktx")
+    implementation("com.google.firebase:firebase-analytics-ktx")
 
     // Google Sign-In with Credential Manager & People API Authorization
     implementation("androidx.credentials:credentials:1.3.0")

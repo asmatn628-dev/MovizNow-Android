@@ -63,6 +63,9 @@ class MovizNowApp : Application(), ImageLoaderFactory {
             }
         }
 
+        // Initialize Firebase Analytics (GA4 Android stream under app-moviznow)
+        com.moviznow.app.data.util.AnalyticsHelper.init(this)
+
         // Configure Firestore cache
         try {
             val firestore = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "moviznow-app")

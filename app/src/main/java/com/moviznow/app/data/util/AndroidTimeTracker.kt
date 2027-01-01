@@ -65,6 +65,7 @@ object AndroidTimeTracker {
         if (wholeSeconds > 0L) {
             val bounded = wholeSeconds.coerceAtMost(12L * 3600L)
             SafeStorage.getInstance(context).addAccumulatedAndroidTimeSeconds(uid, bounded)
+            AnalyticsHelper.logTimeSpent(context, bounded)
         }
         sessionStartElapsedMs = if (keepSessionRunning) {
             val remainderMs = elapsedMs % 1000L

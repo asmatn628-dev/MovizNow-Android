@@ -493,6 +493,19 @@ class MainActivity : AppCompatActivity() {
 
                 // Navigation Stack State
                 var currentRoute by remember { mutableStateOf("home") }
+                LaunchedEffect(currentRoute, selectedContentId, userProfile?.uid, userProfile?.isGuest, userProfile?.role) {
+                    com.moviznow.app.data.util.AnalyticsHelper.setUserContext(
+                        context = this@MainActivity,
+                        uid = userProfile?.uid,
+                        isGuest = userProfile?.isGuest == true,
+                        isOwner = userProfile?.role?.equals("owner", ignoreCase = true) == true
+                    )
+                    com.moviznow.app.data.util.AnalyticsHelper.logScreenView(
+                        context = this@MainActivity,
+                        screenName = currentRoute,
+                        contentId = if (currentRoute == "details") selectedContentId else null
+                    )
+                }
                 LaunchedEffect(repoAuthError, currentRoute) {
                     val err = repoAuthError
                     if (!err.isNullOrBlank() && currentRoute != "login" && currentRoute != "auth_login") {

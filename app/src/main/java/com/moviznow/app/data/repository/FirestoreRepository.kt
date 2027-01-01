@@ -18,6 +18,7 @@ import com.moviznow.app.data.model.OrderRecord
 import com.moviznow.app.data.model.ReportedLinkRecord
 import com.moviznow.app.data.model.UserProfile
 import com.moviznow.app.data.model.WhitelistedPhoneRecord
+import com.moviznow.app.data.util.AnalyticsHelper
 import com.moviznow.app.data.util.ChunkMetaUtils
 import com.moviznow.app.data.util.ClickHistoryUtils
 import com.moviznow.app.data.util.DeviceInfoUtils
@@ -4150,6 +4151,8 @@ class FirestoreRepository(private val context: Context) {
             return
         }
 
+        AnalyticsHelper.logContentClick(context, cleanId, cleanTitle)
+
         val nowIso = ClickHistoryUtils.nowIsoUtc()
         val key = ClickHistoryUtils.deltaKey(cleanId, cleanTitle)
         val pending = safeStorage.getPendingClickHistory()
@@ -4210,6 +4213,8 @@ class FirestoreRepository(private val context: Context) {
         if (profile.isGuest || profile.uid.isBlank() || profile.role.equals("owner", ignoreCase = true)) {
             return
         }
+
+        AnalyticsHelper.logLinkClick(context, cleanId, cleanTitle, cleanLink)
 
         val nowIso = ClickHistoryUtils.nowIsoUtc()
         val key = ClickHistoryUtils.deltaKey(cleanId, cleanTitle)
