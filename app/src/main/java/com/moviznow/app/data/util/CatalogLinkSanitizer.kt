@@ -278,11 +278,45 @@ object CatalogLinkSanitizer {
             }
 
             val filtered = filterPrimaryExtractedLinks(rawCandidates, fallbackUrl)
+            val hasPixeldrain = filtered.any { c ->
+                val t = c.text.lowercase(Locale.ROOT)
+                val h = c.url.lowercase(Locale.ROOT)
+                t.contains("pixeldrain") || t.contains("pixelserver") ||
+                    h.contains("pixeldrain") || h.contains("pixel.drain") || h.contains("pixeldra.in")
+            }
+            val rawGofile = if (!hasPixeldrain) {
+                val explicit = json.optString("gofileUrl", "").trim()
+                if (com.moviznow.app.data.extractor.GofileResolver.isGofilePageUrl(explicit)) {
+                    com.moviznow.app.data.extractor.GofileResolver.canonicalPageUrl(explicit)
+                } else {
+                    rawCandidates.firstOrNull {
+                        com.moviznow.app.data.extractor.GofileResolver.isGofilePageUrl(it.url)
+                    }?.let { com.moviznow.app.data.extractor.GofileResolver.canonicalPageUrl(it.url) }.orEmpty()
+                }
+            } else {
+                ""
+            }
+
             if (filtered.isNotEmpty()) {
+                val merged = if (rawGofile.isNotBlank() && filtered.none { it.url == rawGofile }) {
+                    filtered + CandidateLink(text = "Gofile Server", url = rawGofile)
+                } else {
+                    filtered
+                }
                 return ExtractionResult(
                     originalUrl = slotKey,
-                    directUrl = filtered.first().url,
-                    candidates = filtered,
+                    directUrl = merged.first().url,
+                    candidates = merged,
+                    size = safeSize,
+                    isSuccess = true,
+                    failureReason = ExtractionFailureReason.NONE
+                )
+            }
+            if (rawGofile.isNotBlank()) {
+                return ExtractionResult(
+                    originalUrl = slotKey,
+                    directUrl = rawGofile,
+                    candidates = listOf(CandidateLink(text = "Gofile Server", url = rawGofile)),
                     size = safeSize,
                     isSuccess = true,
                     failureReason = ExtractionFailureReason.NONE

@@ -43,7 +43,7 @@ object StreamExtractor {
                 u != cleanOriginal &&
                 !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(u) &&
                 HubcloudExtractor.isDirectPlayableUrl(u) &&
-                (!requiresPrimaryServer || isPrimaryServerCandidate(cand.text, u))
+                (!requiresPrimaryServer || isPrimaryServerCandidate(cand.text, u) || GofileResolver.isAnyGofileUrl(u))
         }
         if (hasDirectCandidate) return true
         val topUrl = result.directUrl?.let { HubcloudExtractor.cleanHref(it) }.orEmpty()
@@ -51,7 +51,7 @@ object StreamExtractor {
             topUrl != cleanOriginal &&
             !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(topUrl) &&
             HubcloudExtractor.isDirectPlayableUrl(topUrl) &&
-            (!requiresPrimaryServer || isPrimaryServerCandidate("", topUrl))
+            (!requiresPrimaryServer || isPrimaryServerCandidate("", topUrl) || GofileResolver.isAnyGofileUrl(topUrl))
     }
 
     suspend fun extractCatalogSlot(
@@ -137,6 +137,7 @@ object StreamExtractor {
                     t.contains("pixeldrain") || t.contains("pixelserver") || u.contains("pixeldrain") -> 0
                     t.contains("fslv2") || t.contains("fsl v2") || u.contains("fslv2") -> 1
                     t.contains("fsl") || u.contains("fsl") || u.contains("r2.cloudflarestorage") || u.contains("r2.dev") -> 2
+                    GofileResolver.isAnyGofileUrl(u) -> 4
                     else -> 3
                 }
             }

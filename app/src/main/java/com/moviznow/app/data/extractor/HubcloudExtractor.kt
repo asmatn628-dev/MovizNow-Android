@@ -569,10 +569,21 @@ object HubcloudExtractor {
 
             candidates.removeAll { !isDirectPlayableUrl(it.url) }
 
+            val hasPixeldrain = candidates.any {
+                val t = it.text.lowercase()
+                val u = it.url.lowercase()
+                t.contains("pixeldrain") || t.contains("pixelserver") ||
+                    u.contains("pixeldrain") || u.contains("pixel.drain") || u.contains("pixeldra.in")
+            }
+            if (hasPixeldrain) {
+                candidates.removeAll { GofileResolver.isGofilePageUrl(it.url) }
+            }
+
             val hasPrimaryCandidate = candidates.any { StreamExtractor.isPrimaryServerCandidate(it.text, it.url) }
+            val hasGofileFallback = !hasPixeldrain && candidates.any { GofileResolver.isGofilePageUrl(it.url) }
             val bestDirectUrl = candidates.firstOrNull()?.url
 
-            if (!bestDirectUrl.isNullOrBlank() && hasPrimaryCandidate) {
+            if (!bestDirectUrl.isNullOrBlank() && (hasPrimaryCandidate || hasGofileFallback)) {
                 return@withContext ExtractionResult(
                     originalUrl = rawUrl,
                     directUrl = bestDirectUrl,
@@ -723,6 +734,20 @@ object HubcloudExtractor {
                     parsedCandidates.none { it.url == normalizedTop }
                 ) {
                     parsedCandidates.add(0, CandidateLink("Direct Server", normalizedTop))
+                }
+
+                val gofileFallback = cleanHref(obj.optString("gofileUrl"))
+                val hasPixInParsed = parsedCandidates.any {
+                    val t = it.text.lowercase()
+                    val u = it.url.lowercase()
+                    t.contains("pixeldrain") || t.contains("pixelserver") ||
+                        u.contains("pixeldrain") || u.contains("pixel.drain") || u.contains("pixeldra.in")
+                }
+                if (!hasPixInParsed && GofileResolver.isGofilePageUrl(gofileFallback)) {
+                    val canonGofile = GofileResolver.canonicalPageUrl(gofileFallback)
+                    if (parsedCandidates.none { it.url == canonGofile }) {
+                        parsedCandidates.add(CandidateLink("Gofile Server", canonGofile))
+                    }
                 }
 
                 if (parsedCandidates.isEmpty()) {
@@ -1022,7 +1047,11 @@ object HubcloudExtractor {
                     onFsl(resolvedHref)
                 }
             }
-            // 7. Buzz Server / FastDL / workers.dev / direct video streams
+            // 7. GoFile fallback link (kept when Pixeldrain is missing)
+            else if (GofileResolver.isGofilePageUrl(resolvedHref)) {
+                onOther("Gofile Server", GofileResolver.canonicalPageUrl(resolvedHref))
+            }
+            // 8. Buzz Server / FastDL / workers.dev / direct video streams
             else if (
                 lowerText.contains("buzz") ||
                 lowerHref.contains("fuckingfast.net") ||

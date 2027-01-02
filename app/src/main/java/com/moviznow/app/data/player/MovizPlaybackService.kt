@@ -11,6 +11,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -22,6 +24,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.moviznow.app.data.extractor.GofileResolver
 import com.moviznow.app.data.util.PlaybackProgressStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,12 +91,29 @@ class MovizPlaybackService : MediaSessionService() {
         super.onCreate()
         syncDialogueBoostFromPrefs(this)
 
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        val baseHttpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(PLAYER_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setKeepPostFor302Redirects(true)
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(25_000)
+
+        // Attach GoFile accountToken cookie & matching Referer/UA dynamically on GoFile CDN streams
+        val httpDataSourceFactory = DataSource.Factory {
+            val delegate = baseHttpDataSourceFactory.createDataSource()
+            object : DataSource by delegate {
+                override fun open(dataSpec: DataSpec): Long {
+                    val uriStr = dataSpec.uri.toString()
+                    val gofileHeaders = GofileResolver.getHeadersForUrl(uriStr)
+                    if (gofileHeaders.isNotEmpty()) {
+                        gofileHeaders.forEach { (k, v) ->
+                            delegate.setRequestProperty(k, v)
+                        }
+                    }
+                    return delegate.open(dataSpec)
+                }
+            }
+        }
 
         // Wrap HttpDataSource inside DefaultDataSource so both HTTP(S) streams and local file:// downloads work seamlessly
         val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)

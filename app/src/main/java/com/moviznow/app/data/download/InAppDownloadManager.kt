@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import com.moviznow.app.MainActivity
 import com.moviznow.app.MovizNowApp
 import com.moviznow.app.R
+import com.moviznow.app.data.extractor.GofileResolver
 import com.moviznow.app.data.extractor.HubcloudExtractor
 import com.moviznow.app.data.extractor.StreamExtractor
 import com.moviznow.app.data.model.ContentItem
@@ -1269,6 +1270,7 @@ class InAppDownloadManager private constructor(private val context: Context) {
         }
         val cleanSourceUrl = HubcloudExtractor.cleanHref(sourceUrl).let { src ->
             when {
+                GofileResolver.isGofilePageUrl(rawCleanUrl) -> GofileResolver.canonicalPageUrl(rawCleanUrl)
                 src.isNotBlank() && !CatalogLinkSanitizer.isHubcloudOrIntermediateUrl(src) -> src
                 else -> ""
             }
@@ -1965,23 +1967,49 @@ class InAppDownloadManager private constructor(private val context: Context) {
     private suspend fun probeServer(
         url: String,
         isImage: Boolean,
-        pauseFlag: AtomicBoolean
+        pauseFlag: AtomicBoolean,
+        gofilePageUrl: String? = null
     ): ProbeResult {
-        val cleanUrl = HubcloudExtractor.cleanHref(url)
-        val originReferer = buildOriginReferer(cleanUrl)
+        var cleanUrl = HubcloudExtractor.cleanHref(url)
+        var didRefreshGofile = false
+        val isGofileInputPage = GofileResolver.isGofilePageUrl(cleanUrl)
+        val gofileOriginPage = when {
+            isGofileInputPage -> GofileResolver.canonicalPageUrl(cleanUrl)
+            !gofilePageUrl.isNullOrBlank() && GofileResolver.isGofilePageUrl(gofilePageUrl) ->
+                GofileResolver.canonicalPageUrl(gofilePageUrl)
+            else -> GofileResolver.getSessionForCdnUrl(cleanUrl)?.pageUrl
+        }
+
+        // Resolve page URL OR re-resolve expired/missing-session CDN URL after restart
+        if (isGofileInputPage || (GofileResolver.isGofileCdnUrl(cleanUrl) && GofileResolver.getSessionForCdnUrl(cleanUrl) == null && gofileOriginPage != null)) {
+            val session = GofileResolver.resolve(gofileOriginPage ?: cleanUrl, force = false)
+                ?: throw HttpStatusException(404, "GoFile link unavailable or expired")
+            cleanUrl = session.directUrl
+            didRefreshGofile = true
+        }
+
+        val originReferer = if (GofileResolver.isGofileCdnUrl(cleanUrl)) {
+            "https://gofile.io/"
+        } else {
+            buildOriginReferer(cleanUrl)
+        }
         var attempt = 0
         while (true) {
             try {
                 if (!isNetworkAvailable()) {
                     awaitNetworkAvailable(pauseFlag, maxWaitMs = 180_000L)
                 }
+                val gofileHeaders = GofileResolver.getHeadersForUrl(cleanUrl)
                 val req = Request.Builder()
                     .url(cleanUrl)
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", gofileHeaders["User-Agent"] ?: USER_AGENT)
                     .header("Accept", "*/*")
                     .header("Range", "bytes=0-0")
                     .header("Accept-Encoding", "identity")
-                    .apply { if (originReferer != null) header("Referer", originReferer) }
+                    .apply {
+                        if (originReferer != null) header("Referer", originReferer)
+                        gofileHeaders["Cookie"]?.let { header("Cookie", it) }
+                    }
                     .get()
                     .build()
 
@@ -1990,15 +2018,35 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     val respContentType = resp.header("Content-Type").orEmpty()
                     val respDisposition = resp.header("Content-Disposition").orEmpty()
 
+                    // GoFile expired-link / missing-token auto-refresh (CDN redirects to gofile.io/d/ HTML or returns 401/403/404)
+                    val gofileLooksExpired = GofileResolver.isGofileCdnUrl(cleanUrl) && (
+                        resp.code in listOf(301, 302, 401, 403, 404, 410) ||
+                            respContentType.contains("text/html", ignoreCase = true) ||
+                            GofileResolver.isGofilePageUrl(finalUrl)
+                        )
+                    if (gofileLooksExpired && !didRefreshGofile && gofileOriginPage != null) {
+                        didRefreshGofile = true
+                        GofileResolver.invalidate(cleanUrl)
+                        val refreshed = GofileResolver.resolve(gofileOriginPage, force = true)
+                        if (refreshed != null) {
+                            cleanUrl = refreshed.directUrl
+                            continue
+                        }
+                    }
+
                     // Many CDNs / Cloudflare workers / Pixeldrain edges reject Range: bytes=0-0 with 400/403/404/405/416/501.
                     // Always fall back to a plain GET (no Range) on the original canonical URL before failing!
                     if (resp.code == 416 || resp.code == 400 || resp.code == 403 || resp.code == 404 || resp.code == 405 || resp.code == 501) {
+                        val fallbackHeaders = GofileResolver.getHeadersForUrl(cleanUrl)
                         val fallbackReq = Request.Builder()
                             .url(cleanUrl)
-                            .header("User-Agent", USER_AGENT)
+                            .header("User-Agent", fallbackHeaders["User-Agent"] ?: USER_AGENT)
                             .header("Accept", "*/*")
                             .header("Accept-Encoding", "identity")
-                            .apply { if (originReferer != null) header("Referer", originReferer) }
+                            .apply {
+                                if (originReferer != null) header("Referer", originReferer)
+                                fallbackHeaders["Cookie"]?.let { header("Cookie", it) }
+                            }
                             .get()
                             .build()
                         httpClient.newCall(fallbackReq).execute().use { fbResp ->
@@ -2186,7 +2234,10 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
             try {
                 // Step 1: Probe URL (always probe when switching mirror or missing metadata; fast skip ONLY if using original saved URL with partial ranges)
+                val isGofileMissingSession = GofileResolver.isGofileCdnUrl(nextUrl) &&
+                    GofileResolver.getSessionForCdnUrl(nextUrl) == null
                 val isResumingOriginalSameUrl = nextUrl == currentTask.streamUrl &&
+                    !isGofileMissingSession &&
                     attemptedUrls.size == 1 &&
                     currentTask.totalBytes > 0L &&
                     currentTask.parts.isNotEmpty() &&
@@ -2200,7 +2251,12 @@ class InAppDownloadManager private constructor(private val context: Context) {
                         supportsRange = currentTask.supportsRange
                     )
                 } else {
-                    probeServer(nextUrl, currentTask.isImage, pauseFlag)
+                    probeServer(
+                        url = nextUrl,
+                        isImage = currentTask.isImage,
+                        pauseFlag = pauseFlag,
+                        gofilePageUrl = currentTask.sourceUrl.takeIf { GofileResolver.isGofilePageUrl(it) }
+                    )
                 }
 
                 // Auto-detect ZIP archive from HTTP headers if file hasn't started writing bytes yet
@@ -2589,7 +2645,11 @@ class InAppDownloadManager private constructor(private val context: Context) {
 
         var activeRequestUrl = primaryUrl
         var triedRedirectUrlFallback = false
-        val originReferer = buildOriginReferer(primaryUrl)
+        val originReferer = if (GofileResolver.isGofileCdnUrl(primaryUrl)) {
+            "https://gofile.io/"
+        } else {
+            buildOriginReferer(primaryUrl)
+        }
         var currentByteOffset = part.currentByte
         var consecutiveZeroByteFailures = 0
         val maxConsecutiveFailures = 12
@@ -2602,14 +2662,18 @@ class InAppDownloadManager private constructor(private val context: Context) {
                     if (pauseFlag.get()) break
                 }
 
+                val gofileHeaders = GofileResolver.getHeadersForUrl(activeRequestUrl)
                 val reqBuilder = Request.Builder()
                     .url(activeRequestUrl)
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", gofileHeaders["User-Agent"] ?: USER_AGENT)
                     .header("Accept", "*/*")
                     .header("Accept-Encoding", "identity")
                     .header("Connection", "keep-alive")
                 if (originReferer != null) {
                     reqBuilder.header("Referer", originReferer)
+                }
+                gofileHeaders["Cookie"]?.let {
+                    reqBuilder.header("Cookie", it)
                 }
 
                 val shouldSendRange = supportsRange || currentByteOffset > 0L || part.startByte > 0L
